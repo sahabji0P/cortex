@@ -27,6 +27,7 @@ from app.main import app
 from app.routers.gems.service import GemsServiceV1Class, get_gems_service_v1
 from app.routers.link.service import LinkServiceV1Class
 from tests.test_chat import _chat, _close, _eventually_asked, _open, _said
+from tests.test_one_conversation import _hang_up, _said_and_heard, _spoken, _world
 from tests.test_voice_conversation import _completed, _delta
 from tests.time_lines import TIME_LINE, set_clock
 
@@ -231,6 +232,78 @@ async def test_identifiers_of_what_is_summed_up_are_copied_after_the_summary(
     await _close(socket, linked)
 
 
+async def test_a_cold_gem_is_compacted_from_its_latest_sitting_and_starts_cold_first(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    setup = await _a_new_sitting(monkeypatch)
+    through = await _sitting_starts(setup)
+    setup.move(_START + timedelta(minutes=31 + 31))
+    setup.llm.then(_summary())
+    setup.llm.starts_cold()
+
+    compacted = await setup.compactions.compact(str(setup.gem.id))
+
+    log = await _log(setup)
+    opened = _of(log, "turn.opened")[-1]
+    colds = _of(log, "cache.cold")
+    assert compacted.through == through
+    # The compaction's request is the gem's next: it started cold, first.
+    assert len(colds) == 2
+    assert colds[-1]["seq"] < opened["seq"]
+    [sent] = [e for e in _of(log, "request.sent") if e["turn"] == opened["turn"]]
+    service = GemsServiceV1Class(setup.gems, setup.conversations)
+    assert (await service.get_log_sent(str(setup.gem.id), sent["seq"]))["exact"]
+    await _close(setup.socket, setup.linked)
+
+
+async def test_a_cold_gem_whose_summary_failed_is_compacted_the_same_when_asked_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    setup = await _a_new_sitting(monkeypatch)
+    through = await _sitting_starts(setup)
+    setup.move(_START + timedelta(minutes=31 + 31))
+    failed = SimpleNamespace(
+        type="response.failed",
+        response=SimpleNamespace(error=SimpleNamespace(message="overloaded")),
+    )
+    setup.llm.then([failed], _summary())
+    setup.llm.starts_cold()
+
+    with pytest.raises(UpstreamError):
+        await setup.compactions.compact(str(setup.gem.id))
+    # The cold start it wrote stays: nothing remembered follows it, so the sitting is
+    # still the one before it.
+    compacted = await setup.compactions.compact(str(setup.gem.id))
+
+    assert compacted.through == through
+    await _close(setup.socket, setup.linked)
+
+
+async def test_a_second_compaction_sums_up_the_first_and_moves_the_line_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    setup = await _a_new_sitting(monkeypatch)
+    setup.llm.then(_summary("First."), _said("Four."), _summary("Second."), _said("Five."))
+    first = await setup.compactions.compact(str(setup.gem.id))
+    setup.move(_START + timedelta(minutes=31 + 31))
+    setup.llm.starts_cold()
+    setup.socket.send(setup.gem.id, "message 4")
+    await setup.socket.until("chat.done", 4)
+
+    second = await setup.compactions.compact(str(setup.gem.id))
+    setup.socket.send(setup.gem.id, "message 5")
+    await setup.socket.until("chat.done", 5)
+
+    assert second.through > first.through
+    # The second summary request was sent the first summary, to sum up with the rest.
+    summary_request = setup.llm.requests[-2]
+    assert summary_request["input"][0] == summed_up("First.")
+    assert setup.llm.requests[-1]["input"][0] == summed_up("Second.")
+    assert {"role": "user", "content": "message 3"} not in setup.llm.requests[-1]["input"]
+    assert {"role": "user", "content": "message 4"} in setup.llm.requests[-1]["input"]
+    await _close(setup.socket, setup.linked)
+
+
 async def test_a_gem_in_a_call_is_not_compacted(monkeypatch: pytest.MonkeyPatch) -> None:
     setup = await _a_new_sitting(monkeypatch)
     setup.conversations.gem(str(setup.gem.id)).call = cast("Any", SimpleNamespace())
@@ -419,6 +492,34 @@ async def test_a_compaction_set_to_run_is_stopped_by_a_call_and_never_runs_in_on
     assert kept.auto is None
     assert _of(await _log(setup), "context.compacted") == []
     await _close(setup.socket, setup.linked)
+
+
+@pytest.mark.usefixtures("_small")
+async def test_a_compaction_is_set_to_run_after_a_call_ends(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    set_clock(monkeypatch, _START)
+    world = await _world(_spoken("Hello."))
+    sleeper = _Sleeper()
+    compactions = CompactionEntityClass(
+        gems=world.chat._gems,
+        darbar=DarbarEntityClass(world.store._docdb),
+        store=world.store,
+        conversations=world.conversations,
+        chat=world.chat,
+        sleep=sleeper,
+    )
+
+    call, f, keeping = await world.call()
+    await _said_and_heard(f, "hello")
+    await _quiet(compactions)
+    assert sleeper.waits == []  # never while the call holds the gem
+    await _hang_up(call, keeping)
+    await _quiet(compactions)
+
+    assert sleeper.waits == [pytest.approx(28 * 60)]
+    sleeper.go.set()
+    await _quiet(compactions)
 
 
 @pytest.mark.usefixtures("_small")

@@ -60,6 +60,7 @@ from app.entities.compaction import (
 from app.entities.conversation_ent import (
     ConversationEntityClass,
     Settled,
+    Stored,
     gem_key,
     numbered,
 )
@@ -214,7 +215,10 @@ class CompactionEntityClass:
         if quiet is not None:
             before = stored.cache.sent
         line = through(
-            stored.entries, cold=stored.cache.cold_at, before=before, compacted=stored.compacted
+            stored.entries,
+            cold=await self._sitting(gem_id, stored),
+            before=before,
+            compacted=stored.compacted,
         )
         if line is None:
             raise ConflictError("nothing to compact")
@@ -260,6 +264,19 @@ class CompactionEntityClass:
             raise
         turn.closed(finished=True, kept=None)
         return Compacted(summary, line)
+
+    async def _sitting(self, gem_id: ObjectId, stored: Stored) -> int | None:
+        """The number of the cold start the latest sitting begins after, or None.
+
+        A cold start nothing remembered follows began no sitting: it was written by a
+        compaction or a reply that then failed. The sitting is the one before it.
+        """
+        cold_at = stored.cache.cold_at
+        while cold_at is not None and not any(
+            entry.seq is not None and entry.seq > cold_at for entry in stored.entries
+        ):
+            cold_at = (await self._store.cache(gem_id, before=cold_at)).cold_at
+        return cold_at
 
     def _release(self, key: str, holding: _Compacting, done: bool) -> None:
         """A compaction is over, done or not: let the gem go."""
@@ -334,6 +351,10 @@ class CompactionEntityClass:
             return  # stopped: something took the gem
         except Exception:
             _log.warning("a compaction of gem %s could not start", key, exc_info=True)
+            kept = self._conversations.find(key)
+            if kept is not None and kept.auto is me:
+                kept.auto = None
+                self._conversations.let_go(key)
             return
         done = False
         try:
