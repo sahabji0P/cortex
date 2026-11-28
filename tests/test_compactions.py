@@ -31,6 +31,7 @@ from app.entities.compaction import (
     written,
 )
 from app.entities.compaction_ent import CompactionEntityClass
+from app.entities.conversation_ent import gem_key
 from app.entities.darbar_ent import DarbarEntityClass
 from app.entities.model import Structured, Usage
 from app.main import app
@@ -333,14 +334,20 @@ async def test_what_the_summary_request_was_sent_is_read_back_exactly(
     await _close(setup.socket, setup.linked)
 
 
-async def _compacted_the_old_way(setup: Any) -> tuple[int, int]:
+async def _compacted_the_old_way(setup: Any, *, described: bool = False) -> tuple[int, int]:
     """A compaction as an older backend wrote it: in a turn of its own, opened `by`
     `compaction`, with its `context.compacted` in that turn. Its request's number, and
-    its turn's."""
+    its turn's. `described`: it writes down a change of settings first, as it did."""
     gem_id = ObjectId(str(setup.gem.id))
     log = setup.conversations.log
     stored = await setup.conversations.load(gem_id)
     record = setup.conversations.recording(gem_id, "chat")
+    if described:
+        ready = await setup.chat.ready(str(gem_id))
+        await setup.chat.next_request(
+            ready, gem_key(str(gem_id)), stored, record=record, check_cold=False
+        )
+        setup.conversations.let_go(gem_key(str(gem_id)))
     turn = log.turn_number(gem_id)
     record.note("turn.opened", turn, {"by": "compaction", "mode": "chat"})
     items = [*setup.conversations.sent(record, stored, changed=False), asked()]
@@ -384,6 +391,27 @@ async def test_a_compaction_written_the_old_way_still_reads(
     log = await _log(setup)
     assert _of(log, "turn.opened")[-1]["turn"] == turn + 1
     await _close(setup.socket, setup.linked)
+
+
+async def test_a_change_of_settings_in_a_compaction_written_the_old_way_starts_cold(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    setup = await _a_new_sitting(monkeypatch)
+    await setup.gems.update(str(setup.gem.id), {"instructions": "You are terse."})
+    await _compacted_the_old_way(setup, described=True)
+    await _close(setup.socket, setup.linked)
+    colds = len(_of(await _log(setup), "cache.cold"))
+
+    # After a restart, its request, in a turn, is known as a compaction's own: the
+    # change still holds against the reply before it.
+    setup.llm.then(_said("Four."))
+    socket, linked = await _open(setup.again().service())
+    socket.send(setup.gem.id, "message 4")
+    await socket.until("chat.done")
+
+    [cold] = _of(await _log(setup), "cache.cold")[colds:]
+    assert cold["reason"] == "settings"
+    await _close(socket, linked)
 
 
 async def test_identifiers_of_what_is_summed_up_are_copied_after_the_summary(
