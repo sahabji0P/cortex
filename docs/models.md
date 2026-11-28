@@ -88,7 +88,7 @@ more than input (see [Cost](#cost)).
   wrote nothing. So it is not checked for a cold start, and is not counted for when the
   cache expires: a compaction that fails leaves the cache as old as it was. The request
   after a compaction starts with the summary, so it writes the cache again: it is a cold
-  start, with the reason `compaction`.
+  start, with the reason `compaction` (or `settings`, when they changed too).
 - **A summary request is one structured call.** Tool use is off (`tool_choice` none),
   and it writes JSON held to a schema: on Anthropic by `output_config.format`
   (`json_schema`), on OpenAI by `text.format` (`json_schema`, strict). A refusal raises

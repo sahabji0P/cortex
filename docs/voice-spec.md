@@ -316,7 +316,7 @@ words in the call (and with a tool result before it, if the written part ended i
   stored is ever rewritten. A call checks once, as it opens, whether it starts cold: the
   gem's last request was sent longer ago than its provider keeps a cache (see
   [Caching](models.md#caching)), or the model, the instructions or the
-  tools changed. If it does, the cache is gone anyway, so long tool results that were
+  tools changed since the gem's last request that is not a compaction's own. If it does, the cache is gone anyway, so long tool results that were
   sent before are sent expired, for the whole call, and the log says `cache.cold`.
   Some results are never expired ([which](chat-contract.md#a-cold-start)).
   Never during a call: from its first request on, each starts with the whole of the one
@@ -325,7 +325,8 @@ words in the call (and with a tool result before it, if the written part ended i
 - **A call starts from the compacted conversation.** (Enforced) With a compaction in
   force, a call is sent its summary, as a note, then only what was remembered after the
   compaction, as a reply in writing is. A call that is the first request after a
-  compaction starts cold, with the reason `compaction`. A compaction is only ever the
+  compaction starts cold, with the reason `compaction` (or `settings`, when they changed
+  since the last request before the compaction). A compaction is only ever the
   user's, and never happens during a call: it is refused with a 409. A call started while
   one runs opens once it is done (see [Compaction](chat-contract.md#compaction)).
 - **The instructions and the tool list are the same for the whole call.** (Enforced)
@@ -620,11 +621,9 @@ measurements, not guarantees. All but scenario 17 and the deferred tools were ru
 - **A summary is held to its shape, not its truth.** The schema keeps the headings, and
   a refusal fails the compaction, but nothing checks what the points say. A refusal
   written inside the fields would be stored.
-- **A change of settings is lost to a compaction that fails.** Its `settings.changed` is
-  written inside the compaction, which writes no cold start, so the next reply finds
-  the settings unchanged and starts cold only if the gem was quiet. So does a second
-  compaction that fails straight after one that was stored: its request comes after the
-  `context.compacted`, so the next reply is not cold for the compaction.
+- **A compaction that fails straight after one that was stored hides the first.** Its
+  request comes after the `context.compacted`, so the next reply is not cold for the
+  compaction, and starts cold only if the gem was quiet or its settings changed.
 - **One context with both speaking and writing in it has no recorded live run.** Whether
   a gem keeps to its call rules after a written stretch, and to its writing rules after
   a call, is to be tried out.

@@ -38,7 +38,7 @@ it. Every kind of entry and its fields are in
   may hold one as a turn opened `by` `compaction`, and is still read. The request's `request.done` `text` is
   the JSON the model wrote; the summary is what the backend wrote from it. Its `/sent`
   shows our instructions, not the gem's. The next request's `cache.cold` has the reason
-  `compaction`.
+  `compaction`, or `settings` when they changed since the request before the compaction.
 - **How big is the gem's next request?** The size the app is shown
   ([`/context`](chat-contract.md#get-v1gemsgem_idcontext)) is read from the log: what the
   latest `request.done` was billed, and what was remembered after its `request.sent`.
