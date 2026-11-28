@@ -94,7 +94,7 @@ Things that came up while planning. One line each, as a reminder. Started 2026-1
 - The Darbar text does not mention the time line: the line explains itself.
 - To watch: a zone changed by the user may show only once the ten minutes are up.
 - Compaction: only when the user asks, from the app's pill, offered past 100,000 estimated tokens. Everything before it is sent as a summary the gem's own model wrote; nothing is kept whole. Built 2026-11-27, made manual the same day.
-- The first request after a compaction starts cold, with the reason `compaction`.
+- The first request after a compaction starts cold, with the reason `compaction` (or `settings`, when they changed too).
 - A compaction's own request is never checked for a cold start, and keeps no cache alive: it reads none. No `cache.cold` inside a compaction. Fixed 2026-11-27.
 - A change of settings is judged against the last request that is not a compaction's own, so one written inside a compaction, stored or failed, still makes the next reply cold for `settings`. Fixed 2026-11-28.
 - To fix: a compaction that fails straight after a stored one leaves the next reply not cold for the compaction (cold only if quiet or the settings changed).
