@@ -734,7 +734,8 @@ the time, the user's next message, and so on), and anything stored while the sum
 was written (a late result, an event), which it does not hold. Nothing before `through`
 is sent, not even a `tool_search` and its result: the tools stay declared as they were,
 and a deferred tool is loaded again by a search. The first request after it starts cold
-(`cache.cold` with `reason` `compaction`), so a cold start's expiry applies as usual.
+(`cache.cold` with `reason` `compaction`, or `settings` when they changed too), so a
+cold start's expiry applies as usual.
 From then on a request starts with the same bytes as the one before it, until the next
 compaction or cold start.
 
