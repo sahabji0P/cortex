@@ -307,6 +307,28 @@ class ConversationStoreClass:
         )
         return opened is not None and opened.data.get("by") == "compaction"
 
+    async def last_request(self, gem_id: ObjectId) -> LogEntry | None:
+        """The last `request.sent` since the gem was last reset that is not a compaction's own."""
+        seq = await self._since(gem_id, None)
+        while True:
+            found = await self._docdb.get_many(
+                LogEntry,
+                filters={
+                    "gem_id": gem_id,
+                    "kind": "request.sent",
+                    "seq": seq,
+                    "data.compaction": None,
+                },
+                sort=[("seq", -1)],
+                limit=1,
+            )
+            if not found:
+                return None
+            if not await self.of_compaction(gem_id, found[0]):
+                return found[0]
+            # A compaction written the old way, in a turn of its own: the one before it.
+            seq = {**seq, "$lt": found[0].seq}
+
     async def pending_events(self, gem_id: ObjectId) -> list[LogEntry]:
         """The events that came in since the gem was last reset and wait to be told, in order.
 
