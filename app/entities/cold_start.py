@@ -11,8 +11,10 @@ It is a cold start (`cold`) when a gem has had a request since it was last reset
 one of these holds, the first that does giving the reason:
 
 - `settings`: the model (or the way to its provider), the instructions or the tools
-  changed. Any of them changes the start of the request, so nothing after it is read
-  from the cache.
+  differ from those the last request was made with. Any of them changes the start of
+  the request, so nothing after it is read from the cache. A compaction's own request
+  is not counted: it caches nothing, so a change it was made with (and wrote down) still
+  holds against the request before it, whether the compaction was stored or failed.
 - `compaction`: the conversation was compacted since the last request (a
   `context.compacted` after its `request.sent`). The last request was the compaction's
   own, which caches nothing, and the cache the gem had starts with what is now summed
@@ -111,8 +113,9 @@ def cold(cache: Cache, provider: Provider, *, changed: bool, now: datetime) -> R
     """Why a conversation starts cold now, or None if it does not.
 
     `provider` is the one the conversation's model belongs to, and `changed` whether the
-    model, the instructions or the tools differ from what was last written down. When
-    more than one reason holds, `settings` comes first, then `compaction`, then `quiet`.
+    model, the instructions or the tools differ from those the last request that is not a
+    compaction's own was made with (see `gem_log.Recording.describe`). When more than
+    one reason holds, `settings` comes first, then `compaction`, then `quiet`.
     """
     if cache.sent is None or cache.sent_at is None:
         return None  # nothing was sent, so nothing could be cached

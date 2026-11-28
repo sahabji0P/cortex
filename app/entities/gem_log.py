@@ -181,12 +181,22 @@ type OpenedBy = Literal["user", "gem", "background_result", "event"]
 class _Gem:
     """What is kept in memory of one gem's log."""
 
-    def __init__(self, seq: int, turn: int, request: int, settings: dict[str, Any]) -> None:
+    def __init__(
+        self,
+        seq: int,
+        turn: int,
+        request: int,
+        settings: dict[str, Any],
+        requested: dict[str, Any] | None,
+    ) -> None:
         self.next = seq  # the next entry's number
         self.turn = turn  # the last turn's number
         self.request = request  # the last request's number
         # The model, instructions and tools as they were last written down.
         self.settings = settings
+        # Those the gem's last request was made with, since it was last reset, but for a
+        # compaction's own: what a cache could hold. None if there was none.
+        self.requested = requested
         # Entries not written to the database yet, in order.
         self.pending: list[LogEntry] = []
         self.writing: asyncio.Task[None] | None = None
@@ -225,17 +235,27 @@ class LogEntityClass:
         # Asked together: this is waited for before a call opens. A turn's or a
         # request's own entry may have been lost while others that name it were
         # stored, so its number is read from every entry that could name it.
-        last, turn, changes, *requests = await asyncio.gather(
+        last, turn, changes, requested, requests = await asyncio.gather(
             self._store.last(gem_id),
             self._store.last_turn(gem_id),
             self._store.of_kind(gem_id, "settings.changed"),
-            self._store.last(gem_id, "request.sent"),
-            self._store.last(gem_id, "request.done"),
-            self._store.last(gem_id, "tool.started"),
+            self._store.last_request(gem_id),
+            asyncio.gather(
+                self._store.last(gem_id, "request.sent"),
+                self._store.last(gem_id, "request.done"),
+                self._store.last(gem_id, "tool.started"),
+            ),
         )
         settings: dict[str, Any] = {}
+        # What the last request that could keep a cache was made with: the changes
+        # written before it.
+        at_request: dict[str, Any] | None = None
         for changed in changes:
+            if requested is not None and at_request is None and changed.seq > requested.seq:
+                at_request = dict(settings)
             settings.update(changed.data)
+        if requested is not None and at_request is None:
+            at_request = dict(settings)
         # Another task may have read it, and counted on, while this one waited.
         self._gems.setdefault(
             gem_id,
@@ -251,6 +271,7 @@ class LogEntityClass:
                     default=0,
                 ),
                 settings=settings,
+                requested=at_request,
             ),
         )
 
@@ -338,7 +359,9 @@ class LogEntityClass:
         (seq,) = self.take(gem_id)
         entry = LogEntry(gem_id=gem_id, kind=RESET, seq=seq, at=datetime.now(UTC))
         await self._store.write([entry])
-        self._gems[gem_id].reset = max(self._gems[gem_id].reset, seq)
+        kept = self._gems[gem_id]
+        kept.reset = max(kept.reset, seq)
+        kept.requested = None
         self._tell(gem_id, entry.shown())
         return seq
 
@@ -457,6 +480,24 @@ class LogEntityClass:
         kept.settings.update(changed)
         return changed
 
+    def changed_since_request(self, gem_id: ObjectId, current: dict[str, Any]) -> bool:
+        """Whether `current` differs from what the gem's last request was made with.
+
+        A compaction's own request is not counted: it reads no cache and writes none.
+        False if the gem has had no other request since it was last reset.
+        """
+        kept = self._gems.get(gem_id)
+        if kept is None or kept.requested is None:
+            return False
+        requested = kept.requested
+        return any(requested.get(part) != value for part, value in current.items())
+
+    def sent_with(self, gem_id: ObjectId, current: dict[str, Any]) -> None:
+        """The gem's request, not a compaction's own, is made with `current`."""
+        kept = self._gems.get(gem_id)
+        if kept is not None:
+            kept.requested = dict(current)
+
     def _add(self, entry: LogEntry) -> None:
         """Tell whoever listens of an entry, and have it written."""
         kept = self._gems[entry.gem_id]
@@ -554,7 +595,9 @@ class Recording:
 
         `via` is asked again at every request: the way to a provider can change while a
         call is open. The rest is fixed for the conversation. Returns whether anything
-        differs from what was last written down: the conversation then starts cold.
+        differs from what the gem's last request was made with, not counting a
+        compaction's own: the conversation then starts cold. That is not always what was
+        last written down: a compaction writes down a change too, and caches nothing.
         """
         self._model = model
         provider = self.provider = next(info.provider for info in MODELS if info.name == model)
@@ -583,20 +626,19 @@ class Recording:
         # The instructions and the tools are the first thing a model is sent, so a change
         # of them is written down first too: before the turn, and before anything of the
         # conversation is remembered. It belongs to no turn, and holds from here on.
-        return self._changes(None)
+        self._changes(None)
+        with contextlib.suppress(Exception):
+            if self._log is not None and self._gem_id is not None:
+                return self._log.changed_since_request(self._gem_id, settings())
+        return False
 
-    def _changes(self, turn: int | None) -> bool:
-        """Write down what the requests are made with now, if it differs from the last.
-
-        Returns whether it did.
-        """
+    def _changes(self, turn: int | None) -> None:
+        """Write down what the requests are made with now, if it differs from the last."""
         with contextlib.suppress(Exception):
             if self._log is not None and self._gem_id is not None and self._settings is not None:
                 changed = self._log.settings_changed(self._gem_id, self._settings())
                 if changed:
                     self.note("settings.changed", turn, changed)
-                    return True
-        return False
 
     def cold(self, reason: Reason, before: int) -> None:
         """The conversation starts cold: results before `before` are sent expired from here on."""
@@ -666,6 +708,8 @@ class Recording:
                 if compaction is not None:
                     data["compaction"] = compaction
                 seq = self.note("request.sent", turn, data)
+                if compaction is None and self._settings is not None:
+                    self._log.sent_with(self._gem_id, self._settings())
         record = RequestRecord(self, turn, number, self._model, compaction)
         record.seq = seq
         return record

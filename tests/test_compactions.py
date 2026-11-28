@@ -499,7 +499,62 @@ async def test_a_change_of_settings_is_written_in_a_compaction_and_the_next_repl
     assert kinds == ["settings.changed", "request.sent", "request.done", "context.compacted"]
     setup.socket.send(setup.gem.id, "message 4")
     await setup.socket.until("chat.done", 4)
-    assert _of(await _log(setup), "cache.cold")[-1]["reason"] == "compaction"
+    # It was the change, not the compaction, that made the cache cold first.
+    assert _of(await _log(setup), "cache.cold")[-1]["reason"] == "settings"
+    await _close(setup.socket, setup.linked)
+
+
+_FAILED = SimpleNamespace(
+    type="response.failed",
+    response=SimpleNamespace(error=SimpleNamespace(message="overloaded")),
+)
+
+
+@pytest.mark.parametrize("restarted", [False, True])
+async def test_a_change_of_settings_written_in_a_failed_compaction_starts_the_next_reply_cold(
+    monkeypatch: pytest.MonkeyPatch, restarted: bool
+) -> None:
+    setup = await _a_new_sitting(monkeypatch)
+    await setup.gems.update(str(setup.gem.id), {"instructions": "You are terse."})
+    setup.llm.then([_FAILED], _said("Four."))
+    with pytest.raises(UpstreamError):
+        await setup.compactions.compact(str(setup.gem.id))
+    log = await _log(setup)
+    inside = _compaction(log)
+    assert [e["kind"] for e in log if inside[0]["seq"] < e["seq"] < inside[-1]["seq"]] == [
+        "settings.changed",
+        "request.sent",
+        "request.done",
+    ]
+    colds = len(_of(log, "cache.cold"))
+    socket, linked, done = setup.socket, setup.linked, 4
+    if restarted:
+        # What the last request was made with is read from what is stored.
+        await _close(socket, linked)
+        socket, linked, done = *(await _open(setup.again().service())), 1
+
+    # Straight after it, well within the cache's lifetime.
+    socket.send(setup.gem.id, "message 4")
+    await socket.until("chat.done", done)
+
+    [cold] = _of(await _log(setup), "cache.cold")[colds:]
+    assert cold["reason"] == "settings"
+    await _close(socket, linked)
+
+
+async def test_a_failed_compaction_with_nothing_changed_leaves_the_next_reply_warm(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    setup = await _a_new_sitting(monkeypatch)
+    colds = len(_of(await _log(setup), "cache.cold"))
+    setup.llm.then([_FAILED], _said("Four."))
+    with pytest.raises(UpstreamError):
+        await setup.compactions.compact(str(setup.gem.id))
+
+    setup.socket.send(setup.gem.id, "message 4")
+    await setup.socket.until("chat.done", 4)
+
+    assert len(_of(await _log(setup), "cache.cold")) == colds
     await _close(setup.socket, setup.linked)
 
 

@@ -744,15 +744,31 @@ async def test_the_log_is_read_back_in_pages_newest_first() -> None:
 # ---- a cold start
 
 
-async def test_describing_says_whether_anything_changed() -> None:
-    _, _, _, recording = await _recording()
+async def test_describing_says_whether_anything_changed_since_the_last_request() -> None:
+    docdb, conversations, _, recording = await _recording()
     layers = [Layer("gem", "You are X.\n")]
+    terse = [Layer("gem", "You are terse.\n")]
 
-    assert recording.describe(model="6 Luna", via=lambda: "api", layers=layers, tools=[])
+    # Nothing was sent yet, so nothing could be cached: written down, but no change.
+    assert not recording.describe(model="6 Luna", via=lambda: "api", layers=layers, tools=[])
+    recording.request(1, [], False)
     assert not recording.describe(model="6 Luna", via=lambda: "api", layers=layers, tools=[])
     # The way to the provider is part of the model.
     assert recording.describe(model="6 Luna", via=lambda: "proxy", layers=layers, tools=[])
     assert recording.provider == "OpenAI"
+    # A compaction's own request writes the change down, but caches nothing: the
+    # change still holds against the last request that could.
+    assert recording.describe(model="6 Luna", via=lambda: "api", layers=terse, tools=[])
+    recording.request(None, [asked()], False, compaction=7)
+    assert recording.describe(model="6 Luna", via=lambda: "api", layers=terse, tools=[])
+    recording.request(2, [], False)
+    assert not recording.describe(model="6 Luna", via=lambda: "api", layers=terse, tools=[])
+    await conversations.log.written()
+    assert [e["kind"] for e in _log(docdb) if e["kind"] == "settings.changed"] == [
+        "settings.changed",
+        "settings.changed",
+        "settings.changed",
+    ]
 
 
 async def test_a_cold_start_is_written_down_in_order_and_must_be_stored() -> None:
