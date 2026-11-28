@@ -443,7 +443,7 @@ A compaction (see [A compaction](chat-contract.md#a-compaction)) is not a reply,
 not told the Darbar text or the gem's own instructions. It is no turn either: its
 request is written down in the log with no turn, naming the compaction. It reads no
 cache, so it is not checked for a cold start: it is sent the conversation with the
-expiry of the latest `cache.cold`, and the first request after it starts cold for it.
+expiry of the latest `cache.cold`, and the first request after it starts cold.
 Its instructions are these
 (`INSTRUCTIONS` in [`compaction.py`](../app/entities/compaction.py)), in full:
 
