@@ -37,8 +37,8 @@ it. Every kind of entry and its fields are in
   `request.sent`) and who asked (always `user`). It takes no turn number. An older log
   may hold one as a turn opened `by` `compaction`, and is still read. The request's `request.done` `text` is
   the JSON the model wrote; the summary is what the backend wrote from it. Its `/sent`
-  shows our instructions, not the gem's. The next request's `cache.cold` has the reason
-  `compaction`, or `settings` when they changed since the request before the compaction.
+  shows our instructions, not the gem's. The next request starts cold for it (its
+  reasons are in [the contract](chat-contract.md#a-cold-start)).
 - **How big is the gem's next request?** The size the app is shown
   ([`/context`](chat-contract.md#get-v1gemsgem_idcontext)) is read from the log: what the
   latest `request.done` was billed, and what was remembered after its `request.sent`.
@@ -109,7 +109,7 @@ entry it is, at the moment it is final.
 | | Kinds | Sent to a model? |
 | --- | --- | --- |
 | **What the gem remembers** | `user.said`, `note.written`, `gem.said`, `tool.called`, `tool.result`, `event.received` | Yes. The gem's conversation is these entries since the latest reset, in order, and nothing else |
-| **What happened** | `call.opened`, `call.closed`, `gem.reset`, `turn.opened`, `turn.closed`, `settings.changed`, `cache.cold`, `context.compacted`, `request.sent`, `request.done`, `tool.started`, `tool.backgrounded`, `tool.done`, `event.came`, `watch.added`, `watch.removed` | Never, but the `summary` of the latest `context.compacted`, which is sent in place of what it sums up |
+| **What happened** | `call.opened`, `call.closed`, `gem.reset`, `turn.opened`, `turn.closed`, `settings.changed`, `cache.cold`, `compaction.started`, `context.compacted`, `compaction.ended`, `request.sent`, `request.done`, `tool.started`, `tool.backgrounded`, `tool.done`, `event.came`, `watch.added`, `watch.removed` | Never, but the `summary` of the `context.compacted` in force (the latest since the latest reset), which is sent in place of what it sums up |
 
 So the log is not a copy kept beside the conversation: it *is* the conversation, with
 everything else that happened written in between. A `gem.reset` is where the user reset

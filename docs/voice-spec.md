@@ -325,8 +325,8 @@ words in the call (and with a tool result before it, if the written part ended i
 - **A call starts from the compacted conversation.** (Enforced) With a compaction in
   force, a call is sent its summary, as a note, then only what was remembered after the
   compaction, as a reply in writing is. A call that is the first request after a
-  compaction starts cold, with the reason `compaction` (or `settings`, when they changed
-  since the last request before the compaction). A compaction is only ever the
+  compaction starts cold (see [A cold start](chat-contract.md#a-cold-start)). A
+  compaction is only ever the
   user's, and never happens during a call: it is refused with a 409. A call started while
   one runs opens once it is done (see [Compaction](chat-contract.md#compaction)).
 - **The instructions and the tool list are the same for the whole call.** (Enforced)
@@ -621,9 +621,6 @@ measurements, not guarantees. All but scenario 17 and the deferred tools were ru
 - **A summary is held to its shape, not its truth.** The schema keeps the headings, and
   a refusal fails the compaction, but nothing checks what the points say. A refusal
   written inside the fields would be stored.
-- **A compaction that fails straight after one that was stored hides the first.** Its
-  request comes after the `context.compacted`, so the next reply is not cold for the
-  compaction, and starts cold only if the gem was quiet or its settings changed.
 - **One context with both speaking and writing in it has no recorded live run.** Whether
   a gem keeps to its call rules after a written stretch, and to its writing rules after
   a call, is to be tried out.
