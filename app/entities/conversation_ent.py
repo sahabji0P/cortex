@@ -86,9 +86,10 @@ class Message:
     """One message of a gem's conversation, as it is shown.
 
     An event the gem was told is a message of its own, `event`: it is not the user's.
+    Nor is a task a worker's boss sent it, `boss`.
     """
 
-    role: Literal["user", "gem", "tool", "event"]
+    role: Literal["user", "boss", "gem", "tool", "event"]
     text: str
     at: datetime
 
@@ -321,7 +322,8 @@ class ConversationEntityClass:
                 shown.append(Message("event", stored.data.shown or "", stored.at))
             elif "role" in item:
                 if item["role"] == "user":
-                    shown.append(Message("user", item["content"], stored.at))
+                    by = "boss" if stored.data.source == "boss" else "user"
+                    shown.append(Message(by, item["content"], stored.at))
                 elif item["role"] == "assistant":
                     shown.append(Message("gem", item["content"], stored.at))
             # Stubs and cancels are stored with nothing to show.

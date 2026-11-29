@@ -77,6 +77,8 @@ type Mode = Literal["call", "chat"]
 # item, so that what is stored can be told apart without reading its wording.
 #
 # - `user`         the user's words, typed or spoken
+# - `boss`         for a worker, a task its boss sent it: told as a user message, but
+#                  not the user's words
 # - `gem`          the gem's own text, or a tool call it made
 # - `tool`         a tool's result
 # - `placeholder`  the result we gave a call left running when its reply was cut
@@ -91,6 +93,7 @@ type Mode = Literal["call", "chat"]
 #                  event tag: outside data, not the user's words
 type Source = Literal[
     "user",
+    "boss",
     "gem",
     "tool",
     "placeholder",
@@ -154,13 +157,21 @@ class Added:
     delivers: str | int | None = None
 
 
-def said(text: str, at: datetime | None = None, turn: int | None = None) -> Added:
+def said(
+    text: str,
+    at: datetime | None = None,
+    turn: int | None = None,
+    source: Literal["user", "boss"] = "user",
+) -> Added:
     """What the user said, typed or spoken, as it joins the history: one item, final.
 
     `at` is when it arrived, if not now. `turn` is the number of the turn it opened in
-    the gem's log, if it has one.
+    the gem's log, if it has one. For a worker, a task from its boss is said the same
+    way, by the `boss`.
     """
-    return Added({"role": "user", "content": text}, at or datetime.now(UTC), turn=turn)
+    return Added(
+        {"role": "user", "content": text}, at or datetime.now(UTC), turn=turn, source=source
+    )
 
 
 def line(text: str, source: Source, at: datetime | None = None) -> Added:

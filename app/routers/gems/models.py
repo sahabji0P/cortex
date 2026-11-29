@@ -78,8 +78,8 @@ class GemsModels:
             class ChatMessage(BaseModel):
                 # `tool`: the gem used a tool. `text` is what its `chat.tool` frame said.
                 # `event`: an event one of the gem's watches caught. `text` is what its
-                # `chat.event` frame said.
-                role: Literal["user", "gem", "tool", "event"]
+                # `chat.event` frame said. `boss`: for a worker, a task its boss sent it.
+                role: Literal["user", "boss", "gem", "tool", "event"]
                 # A reply that was cut ends in "…".
                 text: str
                 at: datetime
