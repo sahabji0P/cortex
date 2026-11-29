@@ -10,9 +10,10 @@ its instructions say. Three sources make events:
 - a timer.
 
 Each watch belongs to one gem. Whatever its source, an event that comes in is handed to
-an `EventSink` as a `GemEvent`. The sink makes it part of the gem's one conversation: it
-never cuts a reply, it waits for the gem's next turn and goes in ahead of what the user
-says, and a gem that is quiet is woken by it.
+an `EventSink` as a `GemEvent`. So is the answer of a gem's worker (see `worker_ent.py`):
+an event of its own source, `worker`, caught by no watch. The sink makes it part of the
+gem's one conversation: it never cuts a reply, it waits for the gem's next turn and goes
+in ahead of what the user says, and a gem that is quiet is woken by it.
 
 This file holds only the shapes that cross between those parts, so each can be built
 and tested on its own:
@@ -32,6 +33,7 @@ from bson import ObjectId
 __all__ = [
     "EVENT_TEXT_LIMIT",
     "EventSink",
+    "EventSource",
     "GemEvent",
     "McpEventKind",
     "McpEvents",
@@ -43,8 +45,10 @@ __all__ = [
     "WatchSource",
 ]
 
-# Where an event comes from.
+# Where a watch's events come from.
 type WatchSource = Literal["mcp", "webhook", "timer"]
+# Where an event comes from: a watch's source, or one of the gem's workers.
+type EventSource = WatchSource | Literal["worker"]
 # How a watch's events reach us, in the words of MCP events: pushed down a stream held
 # open, posted to an address of ours, or polled for again and again.
 type WatchDelivery = Literal["push", "webhook", "poll"]
@@ -58,27 +62,33 @@ EVENT_TEXT_LIMIT = 20_000
 class GemEvent:
     """One thing that happened, that a gem watches for."""
 
-    # The gem whose watch it is.
+    # The gem whose watch it is, or whose worker.
     gem_id: ObjectId
-    # The watch that caught it.
-    watch_id: str
-    source: WatchSource
+    # The watch that caught it. None for a worker's.
+    watch_id: str | None
+    source: EventSource
     # What happened, as its source names it: an MCP event's name, a webhook's own name
     # for it (GitHub's `X-GitHub-Event`, else "webhook"), or "timer". Or a change of the
-    # watch's own state: "watch.failing", "watch.paused" or "watch.recovered".
+    # watch's own state: "watch.failing", "watch.paused" or "watch.recovered". For a
+    # worker: "worker.done" or "worker.failed".
     name: str
     # What the watch is for, in the gem's own words, as it said when it made the watch.
+    # For a worker, its name.
     about: str
     # What happened, as text for the model: an MCP event's data or a webhook's body,
     # cut to `EVENT_TEXT_LIMIT`. Why, for a watch failing or paused. Empty for a timer
-    # and for a watch that works again.
+    # and for a watch that works again. A worker's answer, or why it failed.
     data: str
     # When it happened, by its source, or when it came in if its source does not say.
     at: datetime
     # The source's own id for it, if it has one (an MCP `eventId`, a webhook's delivery
     # id), so the same event delivered twice can be known. For a change of the watch's
-    # state, the change's own: its name and when it changed.
+    # state, the change's own: its name and when it changed. For a worker's, its task's
+    # own: the worker and its turn.
     event_id: str | None = None
+    # For a worker's: the worker's id, and the turn of its log that answered.
+    worker: str | None = None
+    worker_turn: int | None = None
 
 
 class EventSink(Protocol):

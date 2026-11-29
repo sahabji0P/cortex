@@ -618,3 +618,75 @@ async def test_an_event_delivered_again_by_its_own_id_is_kept_and_told_once() ->
         ("w1", None),
         ("w1", None),
     ]
+
+
+# ---- a worker's answer, an event of its own
+
+
+def _worker_event(world: _World, name: str = "worker.done", data: str = "") -> GemEvent:
+    return GemEvent(
+        gem_id=world.gem.id,
+        watch_id=None,
+        source="worker",
+        name=name,
+        about="reader",
+        data=data,
+        at=datetime(2026, 11, 26, 9, 30, tzinfo=UTC),
+        event_id="worker:w9:3",
+        worker="w9",
+        worker_turn=3,
+    )
+
+
+def _worker_tag(name: str, said: str, data: str) -> dict[str, str]:
+    """A worker's answer as its gem is told it. THE OWNER HAS NOT RULED ON THIS WORDING."""
+    return _user(
+        f'<event worker="reader" name="{name}" at="2026-11-26T09:30:00.000Z">\n'
+        f'Your worker "reader" {said} It is not a message from the user.\n{data}\n</event>'
+    )
+
+
+async def test_a_workers_answer_wakes_its_gem_in_a_tag_that_names_the_worker() -> None:
+    world = await _world(_said("The reader found it."))
+
+    assert await _sink(world).arrived(_worker_event(world, data="The 9:10 train.")) is True
+    await _quiet(world)
+
+    came = (await _log(world))[0]
+    assert {key: came[key] for key in ("watch_id", "source", "name", "about", "data")} == {
+        "watch_id": None,
+        "source": "worker",
+        "name": "worker.done",
+        "about": "reader",
+        "data": "The 9:10 train.",
+    }
+    # Beside the fields every event has: the worker, and its turn that answered.
+    assert (came["worker"], came["worker_turn"], came["event_id"]) == ("w9", 3, "worker:w9:3")
+    assert _requests(world)[0]["input"] == [
+        _worker_tag("worker.done", "finished its task, and this is its answer.", "The 9:10 train.")
+    ]
+    assert await world.stored() == [
+        _worker_tag("worker.done", "finished its task, and this is its answer.", "The 9:10 train."),
+        _gem_said("The reader found it."),
+    ]
+    # A watch's event names no worker.
+    assert all("worker" not in e for e in await _log(world) if e.get("source") == "webhook")
+
+
+async def test_a_worker_that_failed_is_told_with_why_and_kept_once_by_its_own_id() -> None:
+    world = await _world(_said("The reader could not do it."))
+    sink = _sink(world)
+    failed = _worker_event(world, "worker.failed", "lost when the backend restarted")
+
+    assert await sink.arrived(failed) is True
+    # Handed over again, as after a second restart: there is no watch to know it by.
+    assert await sink.arrived(failed) is False
+    await _quiet(world)
+
+    assert _requests(world)[0]["input"] == [
+        _worker_tag(
+            "worker.failed",
+            "could not finish its task, and this is why.",
+            "lost when the backend restarted",
+        )
+    ]
