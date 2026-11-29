@@ -435,7 +435,7 @@ Where the gem's context stands:
   `cache_until` is then the `at` of the first such `settings.changed`, or the expiry if
   that is earlier. It is in the past, as for a gem gone quiet.
 - `compact_from` is when to start offering a compaction (the "Compact" pill):
-  `cache_until`, if `tokens` is over 100,000. Otherwise null, so null too after a
+  `cache_until`, if `tokens` is over 70,000. Otherwise null, so null too after a
   compaction until the next request.
 - `keep_cost_usd` is what the next request would cost, in US dollars, if the
   conversation is kept as it is and the cache is cold: writing `tokens` to the cache, at

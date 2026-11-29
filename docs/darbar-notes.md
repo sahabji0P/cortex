@@ -93,7 +93,7 @@ Things that came up while planning. One line each, as a reminder. Started 2026-1
 - When it is written: as a call opens, and in writing before a message when there is none yet, the last is over ten minutes old, or the date has changed.
 - The Darbar text does not mention the time line: the line explains itself.
 - To watch: a zone changed by the user may show only once the ten minutes are up.
-- Compaction: only when the user asks, from the app's pill, offered past 100,000 estimated tokens. Everything before it is sent as a summary the gem's own model wrote; nothing is kept whole. Built 2026-11-27, made manual the same day.
+- Compaction: only when the user asks, from the app's pill, offered past 70,000 estimated tokens. Everything before it is sent as a summary the gem's own model wrote; nothing is kept whole. Built 2026-11-27, made manual the same day.
 - The first request after a compaction starts cold; its reasons are the contract's ("A cold start").
 - A compaction's own request is never checked for a cold start, and keeps no cache alive: it reads none. No `cache.cold` inside a compaction. Fixed 2026-11-27.
 - A cold start and the app's context judge the settings and a compaction against the last request that is not a compaction's own. Fixed 2026-11-28 (settings) and 2026-11-29 (a failed compaction after a stored one, and the context).

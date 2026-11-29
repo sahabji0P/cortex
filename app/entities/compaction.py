@@ -75,7 +75,7 @@ __all__ = [
 ]
 
 # Past this many estimated tokens, a gem's conversation is to be compacted.
-COMPACT_OVER = 100_000
+COMPACT_OVER = 70_000
 
 # The most the summary request may write, thinking included, where a provider needs a
 # ceiling (Anthropic's). A reply's is far lower (see `model.py`): a summary that ran out
