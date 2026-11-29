@@ -16,7 +16,7 @@ from app.entities.compaction import (
     SCHEMA,
     Compacted,
     anything_new,
-    asked,
+    closing,
     costs,
     read,
     size,
@@ -267,15 +267,46 @@ def test_a_deferred_tool_called_after_the_summary_with_no_search_is_sent_on_anth
     assert "tool_reference" not in json.dumps(messages)
 
 
-def test_the_ask_is_a_plain_message_and_the_job_is_in_our_own_instructions() -> None:
-    # A plain user message: no note, nothing of ours around it.
-    assert asked() == {"role": "user", "content": "Summarise the conversation above."}
-    messages = cast("list[dict[str, Any]]", to_messages([asked()]))
-    assert messages == [{"role": "user", "content": [{"type": "text", "text": asked()["content"]}]}]
+def test_the_conversation_is_closed_by_a_line_of_ours_that_asks_nothing() -> None:
+    # A line of ours, never the user's, and no request: the job is in the instructions.
+    assert closing() == {"role": "developer", "content": "End of the conversation."}
+    assert f'everything before the line "{closing()["content"]}"' in INSTRUCTIONS
+    assert "Never mention it, or the summary you are writing." in INSTRUCTIONS
+    assert "where the conversation itself left off" in INSTRUCTIONS
     assert "the latest exchange included" in INSTRUCTIONS
     assert "carried on from the summary alone" in INSTRUCTIONS
     for words in ("exactly", '"open"', '"unverified"'):
         assert words in INSTRUCTIONS
+
+
+_NOTE_END = {"type": "text", "text": "<note>End of the conversation.</note>"}
+
+
+def test_on_anthropic_the_closing_line_ends_the_request_on_the_user_s_side_as_a_note() -> None:
+    reply: Item = {"role": "assistant", "content": "Booked for Friday."}
+    message: Item = {"role": "user", "content": "And the bill?"}
+
+    # After the gem's own reply: a user turn of its own, holding only our note.
+    after_reply = cast("list[dict[str, Any]]", to_messages([message, reply, closing()]))
+    # After a message with no reply yet: the note joins that turn, after the user's words.
+    after_message = cast("list[dict[str, Any]]", to_messages([reply, message, closing()]))
+
+    assert after_reply[-2:] == [
+        {"role": "assistant", "content": [{"type": "text", "text": "Booked for Friday."}]},
+        {"role": "user", "content": [_NOTE_END]},
+    ]
+    assert after_message[-1] == {
+        "role": "user",
+        "content": [{"type": "text", "text": "And the bill?"}, _NOTE_END],
+    }
+
+
+def test_on_openai_the_closing_line_is_a_developer_message_after_whatever_came_last() -> None:
+    reply: Item = {"role": "assistant", "content": "Booked for Friday."}
+
+    sent = to_input([reply, closing()], {})
+
+    assert sent == [reply, {"role": "developer", "content": "End of the conversation."}]
 
 
 def test_the_schema_has_one_list_for_each_heading_and_nothing_else() -> None:

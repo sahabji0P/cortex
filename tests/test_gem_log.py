@@ -8,7 +8,7 @@ import pytest
 from bson import ObjectId
 
 from app.entities.cold_start import Cache
-from app.entities.compaction import Compacted, asked
+from app.entities.compaction import Compacted, closing
 from app.entities.conversation_ent import ConversationEntityClass, Stored
 from app.entities.conversation_store import (
     REMEMBERED,
@@ -759,7 +759,7 @@ async def test_describing_says_whether_anything_changed_since_the_last_request()
     # A compaction's own request writes the change down, but caches nothing: the
     # change still holds against the last request that could.
     assert recording.describe(model="6 Luna", via=lambda: "api", layers=terse, tools=[])
-    recording.request(None, [asked()], False, compaction=7)
+    recording.request(None, [closing()], False, compaction=7)
     assert recording.describe(model="6 Luna", via=lambda: "api", layers=terse, tools=[])
     recording.request(2, [], False)
     assert not recording.describe(model="6 Luna", via=lambda: "api", layers=terse, tools=[])
@@ -855,7 +855,7 @@ async def test_a_compaction_is_no_turn_and_its_entries_name_it() -> None:
     recording = conversations.recording(gem_id, "chat")
 
     compaction = recording.compaction()  # 0
-    request = compaction.sent([asked()])  # 1
+    request = compaction.sent([closing()])  # 1
     request.done("{}", [], Usage(input=10, cache_read=0, cache_write=0, output=2))  # 2
     compaction.ended(done=True)  # 3
     compaction.ended(done=False)  # written once
