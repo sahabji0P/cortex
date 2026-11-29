@@ -1075,6 +1075,28 @@ async def test_the_history_is_shown_oldest_first_with_times_in_utc() -> None:
     }
 
 
+async def test_a_task_from_a_workers_boss_is_shown_as_the_bosss_never_the_users() -> None:
+    setup = await _chat()
+    await setup.store.write(
+        [
+            _kept(
+                setup.gem.id, 0, {"role": "user", "content": "Find the train times."}, source="boss"
+            ),
+            _kept(setup.gem.id, 1, {"role": "assistant", "content": "The 9:10 and the 9:40."}),
+        ]
+    )
+
+    chat = await GemsServiceV1Class(setup.gems, setup.conversations).get_chat(str(setup.gem.id))
+
+    assert [(message.role, message.text) for message in chat.messages] == [
+        ("boss", "Find the train times."),
+        ("gem", "The 9:10 and the 9:40."),
+    ]
+    # Stored as what a user says is, by its own source.
+    stored = _stored_items(setup.docdb)[0]
+    assert (stored["kind"], stored["data"]["source"]) == ("user.said", "boss")
+
+
 @pytest.mark.parametrize("gem_id", [str(ObjectId()), "not-an-id"])
 async def test_the_history_of_a_gem_that_is_not_there_is_a_404(gem_id: str) -> None:
     setup = await _chat()
