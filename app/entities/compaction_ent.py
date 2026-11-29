@@ -172,7 +172,7 @@ class CompactionEntityClass:
             # A reply being written is not cut: it is stored first.
             if previous is not None:
                 await previous.over.wait()
-            compacted = await self._compact(key)
+            compacted = await self._compact(key, ObjectId(gem_id))
             done = True
             return compacted
         finally:
@@ -242,15 +242,15 @@ class CompactionEntityClass:
         since = [entry.item for entry in entries if entry.seq is not None and entry.seq > sent.seq]
         return usage["input"] + usage["cache_read"] + usage["cache_write"] + size("", since)
 
-    async def _compact(self, key: str) -> Compacted:
+    async def _compact(self, key: str, gem_id: ObjectId) -> Compacted:
         """Write the summary and store the compaction. The gem must be held."""
+        stored = await self._conversations.load(gem_id)
+        # Before the model is asked for: with nothing to compact, it is not needed.
+        if not anything_new(stored.entries, stored.compacted):
+            raise ConflictError("nothing to compact")
         ready = await self._chat.ready(key)
         if isinstance(ready, str):
             raise UpstreamError(f"the summary could not be written: {ready}")
-        gem_id = ready.gem.id
-        stored = await self._conversations.load(gem_id)
-        if not anything_new(stored.entries, stored.compacted):
-            raise ConflictError("nothing to compact")
         # Read before the request: the gem is held, so nothing the user says comes between.
         said = await self._said(gem_id, stored.compacted)
         # Begun before its request is made: a change of settings it brings is written after

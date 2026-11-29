@@ -738,6 +738,23 @@ async def test_a_gem_that_remembers_nothing_new_is_not_compacted(
     await _close(socket, linked)
 
 
+async def test_nothing_to_compact_is_said_before_whether_the_model_can_be_asked() -> None:
+    # No Anthropic key is set.
+    setup = await _chat(model="Haiku 5.5")
+    compactions = await _compactions(setup)
+    gem_id = str(setup.gem.id)
+
+    with pytest.raises(ConflictError, match="nothing to compact"):
+        await compactions.compact(gem_id)
+    # With something to compact, it is the model that cannot be asked.
+    record = setup.conversations.recording(ObjectId(gem_id), "chat")
+    record.remember(Added(Message(role="user", content="message 1"), _START))
+    await setup.conversations.log.written()
+    with pytest.raises(UpstreamError, match="no Anthropic key is set"):
+        await compactions.compact(gem_id)
+    assert _of(await _log(setup), "compaction.started") == []
+
+
 @pytest.mark.parametrize("gem_id", [str(ObjectId()), "not-an-id"])
 async def test_a_gem_that_is_not_there_is_not_found(gem_id: str) -> None:
     setup = await _chat()
