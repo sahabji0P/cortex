@@ -20,6 +20,7 @@ import math
 import re
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
+from datetime import UTC, date, datetime
 from typing import cast
 
 from app.adapters.openai_adp import OpenAIAdapterClass, WebAnswer
@@ -229,13 +230,18 @@ _log = logging.getLogger(__name__)
 
 # The model that runs OpenAI's own search, whatever the gem's model is: the fastest.
 _NATIVE_MODEL = "6 Luna"
-# What the model that runs OpenAI's own search is told. It writes for the gem, not for
-# the user: the gem says it in its own words.
+# What the model that runs OpenAI's own search is told, then today's date, so that it
+# looks for what is current. It writes for the gem, not for the user: the gem says it in
+# its own words.
 _NATIVE_INSTRUCTIONS = (
     "Search the web for what is asked, and report what you found: the facts that answer "
     "it, with names, numbers and dates exactly as the sources give them. Be brief. Write "
     "plain text, with no markdown and no links."
 )
+
+
+def _native_instructions(today: date) -> str:
+    return f"{_NATIVE_INSTRUCTIONS} Today is {today.day} {today:%B %Y} (UTC)."
 
 
 def web_search_tool(search: ParallelAdapterClass, native: OpenAIAdapterClass | None = None) -> Tool:
@@ -254,7 +260,7 @@ def web_search_tool(search: ParallelAdapterClass, native: OpenAIAdapterClass | N
                 answer = await native.search_web(
                     model=_NATIVE_MODEL,
                     query=query,
-                    instructions=_NATIVE_INSTRUCTIONS,
+                    instructions=_native_instructions(datetime.now(UTC).date()),
                     reasoning={"effort": "none"},
                 )
                 return _format_answer(answer)

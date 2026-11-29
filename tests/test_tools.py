@@ -1,6 +1,7 @@
 """The tools a conversation's model may call, without a conversation around them."""
 
 import json
+import re
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
@@ -208,6 +209,8 @@ async def test_on_an_openai_model_a_search_is_openais_own_with_its_sources() -> 
     assert request["model"] == "6 Luna"
     assert request["query"] == "who won the race"
     assert request["reasoning"] == {"effort": "none"}
+    # Told today's date, so that it looks for what is current.
+    assert re.search(r"Today is \d{1,2} [A-Z][a-z]+ \d{4} \(UTC\)\.$", str(request["instructions"]))
     assert search.searches == []
     # Nothing in it names the service. The sources keep the numbers the text marks.
     assert output == (
