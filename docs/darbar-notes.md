@@ -94,10 +94,10 @@ Things that came up while planning. One line each, as a reminder. Started 2026-1
 - The Darbar text does not mention the time line: the line explains itself.
 - To watch: a zone changed by the user may show only once the ten minutes are up.
 - Compaction: only when the user asks, from the app's pill, offered past 100,000 estimated tokens. Everything before it is sent as a summary the gem's own model wrote; nothing is kept whole. Built 2026-11-27, made manual the same day.
-- The first request after a compaction starts cold, with the reason `compaction` (or `settings`, when they changed too).
+- The first request after a compaction starts cold; its reasons are the contract's ("A cold start").
 - A compaction's own request is never checked for a cold start, and keeps no cache alive: it reads none. No `cache.cold` inside a compaction. Fixed 2026-11-27.
-- A change of settings is judged against the last request that is not a compaction's own, so one written inside a compaction, stored or failed, still makes the next reply cold for `settings`. Fixed 2026-11-28.
-- To fix: a compaction that fails straight after a stored one leaves the next reply not cold for the compaction (cold only if quiet or the settings changed).
+- A cold start and the app's context judge the settings and a compaction against the last request that is not a compaction's own. Fixed 2026-11-28 (settings) and 2026-11-29 (a failed compaction after a stored one, and the context).
+- To watch: whether OpenAI bills a compaction's summary request a cache write, which the estimate does not count. Not measured: the OpenAI key was refused (2026-11-29).
 - A compaction is no turn: `compaction.started` (its id) to `compaction.ended`, its entries name it; turn numbers count only replies. Ruled by the owner 2026-11-27.
 - The app's prompt shows what keeping the conversation and compacting it would cost, from the price table.
 - A compaction's size starts from what the latest request was billed. Counted from the text alone it came to about half of what Anthropic billed.
