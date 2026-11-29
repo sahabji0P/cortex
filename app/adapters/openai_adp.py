@@ -381,9 +381,10 @@ class OpenAIAdapterClass:
         early raises, with no retry, and so does an answer with no text.
 
         The model marks each page it cites inline, as a link, at the span its citation
-        gives. The text is returned without those marks, and the pages in `sources`, each
-        once, with the tag the provider adds to their address (`utm_source=openai`)
-        taken off.
+        gives. Each such mark is replaced by the page's number, as "[1]": the pages are in
+        `sources` in that order, numbered from 1, each once, with the tag the provider adds
+        to their address (`utm_source=openai`) taken off. A page cited where the text
+        holds no link of it keeps its number in `sources` and gets no mark.
         """
         client = self.client.with_options(timeout=_SEARCH_TIMEOUT_SECONDS, max_retries=0)
         response = await client.responses.create(
@@ -406,16 +407,21 @@ class OpenAIAdapterClass:
                 if part.type != "output_text":
                     continue
                 text = part.text
-                cited = [
-                    note for note in part.annotations if isinstance(note, AnnotationURLCitation)
-                ]
-                # From the end, so each span is still where its citation says.
-                for note in sorted(cited, key=lambda note: note.start_index, reverse=True):
-                    # Only a span that is the mark itself: one that holds the address.
-                    if note.url in text[note.start_index : note.end_index]:
-                        text = text[: note.start_index].rstrip(" ") + text[note.end_index :]
+                cited = sorted(
+                    (note for note in part.annotations if isinstance(note, AnnotationURLCitation)),
+                    key=lambda note: note.start_index,
+                )
+                # Numbered in the order they are first cited.
                 for note in cited:
                     sources.setdefault(_untagged(note.url), note.title)
+                numbers = {url: number for number, url in enumerate(sources, 1)}
+                # From the end, so each span is still where its citation says.
+                for note in reversed(cited):
+                    # Only a span that is the mark itself: one that holds the address.
+                    if note.url in text[note.start_index : note.end_index]:
+                        number = numbers[_untagged(note.url)]
+                        before = text[: note.start_index].rstrip(" ")
+                        text = f"{before} [{number}]{text[note.end_index :]}"
                 texts.append(text)
         text = "".join(texts).strip()
         if not text:

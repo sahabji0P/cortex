@@ -197,17 +197,22 @@ def _cited(text: str, mark: str, url: str, title: str) -> AnnotationURLCitation:
     )
 
 
-async def test_a_web_search_answers_without_its_inline_links_and_with_clean_sources() -> None:
+async def test_a_web_search_marks_its_inline_links_by_number_with_clean_sources() -> None:
     tagged = "https://example.com/race?utm_source=openai"
-    mark = f"([example.com]({tagged}))"
-    text = f"Norris won the race. {mark} Piastri was second. {mark}"
-    marks = [_cited(text, mark, tagged, "Race report")]
-    second = text.rindex(mark)
+    race = f"([example.com]({tagged}))"
+    other = "([x.org](https://x.org/grid?utm_source=openai&lang=en))"
+    text = f"Norris won the race {race}. Piastri was second {other}, as before {race}."
+    # Given out of order: the numbers follow the text.
+    marks = [
+        _cited(text, other, "https://x.org/grid?utm_source=openai&lang=en", "Grid"),
+        _cited(text, race, tagged, "Race report"),
+    ]
+    last = text.rindex(race)
     marks.append(
         AnnotationURLCitation(
             type="url_citation",
-            start_index=second,
-            end_index=second + len(mark),
+            start_index=last,
+            end_index=last + len(race),
             url=tagged,
             title="Race report",
         )
@@ -228,8 +233,11 @@ async def test_a_web_search_answers_without_its_inline_links_and_with_clean_sour
     )
 
     assert answer == WebAnswer(
-        "Norris won the race. Piastri was second.",
-        [WebSource("Race report", "https://example.com/race")],
+        "Norris won the race [1]. Piastri was second [2], as before [1].",
+        [
+            WebSource("Race report", "https://example.com/race"),
+            WebSource("Grid", "https://x.org/grid?lang=en"),
+        ],
     )
     [request] = responses.calls
     assert request["tools"] == [{"type": "web_search"}]
