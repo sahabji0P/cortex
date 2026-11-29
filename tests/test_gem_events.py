@@ -381,7 +381,7 @@ async def test_a_reply_about_an_event_that_a_noise_cuts_unheard_is_made_again() 
     world = await _world([_delta("New commits"), never], _spoken("New commits are in."))
     call, f, keeping = await world.call()
 
-    await _came_in(world, "push")
+    came = await _came_in(world, "push")
     await _read_until(f.conversation, "assistant.word")
     f.stt.say("")
     await _read_until(f.conversation, "assistant.done")
@@ -392,13 +392,38 @@ async def test_a_reply_about_an_event_that_a_noise_cuts_unheard_is_made_again() 
     assert _requests(world)[1]["input"] == _requests(world)[0]["input"]
     opened = [e for e in await _log(world) if e["kind"] == "turn.opened"]
     assert [e["by"] for e in opened] == ["event", "event"]
+    # Both name the event, though only the first told it.
+    assert [e["cause"] for e in opened] == [{"events": [came.seq]}, {"events": [came.seq]}]
+
+
+async def test_a_reply_made_again_with_a_new_event_names_both() -> None:
+    never = asyncio.Event()
+    world = await _world([_delta("New commits"), never], _spoken("Two pushes."))
+    call, f, keeping = await world.call()
+
+    first = await _came_in(world, "push", "one")
+    await _read_until(f.conversation, "assistant.word")
+    # Another comes in while the reply about the first is said, and a noise cuts that
+    # reply off unheard: the one made again tells both.
+    second = await _came_in(world, "push", "two")
+    f.stt.say("")
+    await _read_until(f.conversation, "assistant.done")
+    f.clock.advance(60)
+    await _hang_up(call, keeping)
+
+    assert _requests(world)[1]["input"][-2:] == [_event("push", "one"), _event("push", "two")]
+    opened = [e for e in await _log(world) if e["kind"] == "turn.opened"]
+    assert [(e["by"], e["cause"]) for e in opened] == [
+        ("event", {"events": [first.seq]}),
+        ("event", {"events": [first.seq, second.seq]}),
+    ]
 
 
 async def test_a_quiet_call_is_woken_by_an_event() -> None:
     world = await _world(_spoken("New commits are in."))
     call, f, keeping = await world.call()
 
-    await _came_in(world, "push")
+    came = await _came_in(world, "push")
     await _read_until(f.conversation, "assistant.done")
     f.clock.advance(60)
     await _hang_up(call, keeping)
@@ -413,7 +438,9 @@ async def test_a_quiet_call_is_woken_by_an_event() -> None:
         _gem_said("New commits are in."),
     ]
     opened = [e for e in await _log(world) if e["kind"] == "turn.opened"]
-    assert [(e["by"], e["mode"]) for e in opened] == [("event", "call")]
+    assert [(e["by"], e["mode"], e["cause"]) for e in opened] == [
+        ("event", "call", {"events": [came.seq]})
+    ]
 
 
 async def test_events_waiting_when_a_call_ends_are_told_in_writing_after_it() -> None:
