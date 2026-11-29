@@ -191,17 +191,17 @@ def gem_toolbox(
     the gem's calls that outlive their replies, `history` is the conversation the tools
     are offered in, and `connected` are the tools of the connections the gem may use
     (see `connection_ent.py`), followed by its tools to watch with (see
-    `watch_ent.py`). `native` is the OpenAI adapter when the gem's model is OpenAI's,
-    whose own search `web_search` then runs first (see `web_search_tool`). Web search is
-    offered when the config names it and it can run: Parallel's key is set, or `native`
-    is.
+    `watch_ent.py`) and its tools for its workers (see `worker_ent.py`). `native` is
+    the OpenAI adapter when the gem's model is OpenAI's, whose own search `web_search`
+    then runs first (see `web_search_tool`). Web search is offered when the config names
+    it and it can run: Parallel's key is set, or `native` is.
     `cancel_tool_call` is offered with any other tool. `tool_search` is offered when
     any connected tool is deferred. A name with no tool behind it here is passed over,
     so a config saved before a tool went still works.
 
     The order is always the same: web search, `cancel_tool_call`, `tool_search`, the
-    connections' tools, the tools to watch with, then the tools that are only declared
-    (below).
+    connections' tools, the tools to watch with, the tools for workers, then the tools
+    that are only declared (below).
     """
     search_tool = web_search_tool(search, native)
     searches = "web_search" in names and (

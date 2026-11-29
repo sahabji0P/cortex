@@ -195,12 +195,17 @@ class WrittenConversation:
         at: datetime | None = None,
         woken_by: Literal["background_result", "event"] = "background_result",
         cause: Cause | None = None,
+        by: Literal["user", "boss"] = "user",
+        number: int | None = None,
     ) -> AsyncGenerator[WrittenEvent]:
         """Send a message and yield its reply as it is written, ending with `done` or `cut`.
 
         With `text` None, no message is sent: the reply is written from the history as it
         stands, as when a late search result is to be told, or an event. `woken_by` says
         which, and `cause` which ones, for the gem's log.
+
+        A message is the user's, or for a worker a task from its `boss`: then `cause`
+        names the boss's call, and `number` is its turn's number, taken before.
 
         The message joins the history as it is sent, after a line that gives the time
         if one is due. `at` is when it was sent, if not now. Nothing happens until the
@@ -223,10 +228,15 @@ class WrittenConversation:
                 self._add(time_line(self._time.zone, at))
                 self._time = TimeTold(self._time.zone, at)
         # A reply with no message is written to tell a late result, or an event.
-        turn = self._record.turn(woken_by, cause) if text is None else self._record.turn("user")
+        if text is None:
+            turn = self._record.turn(woken_by, cause)
+        elif by == "boss":
+            turn = self._record.turn("boss", cause, number=number)
+        else:
+            turn = self._record.turn("user")
         if text is not None:
             # Final as it stands, so it joins the history now, whatever the reply does.
-            self._add(said(text, at, turn.number))
+            self._add(said(text, at, turn.number, source=by))
         out: asyncio.Queue[_Handed] = asyncio.Queue()
         self._out = out
         reply = Reply(_Page(out))
@@ -250,6 +260,21 @@ class WrittenConversation:
             self._settling = asyncio.create_task(self._settle(reply, producing, turn))
             ended = await asyncio.shield(self._settling)
         yield ended
+
+    @property
+    def said_last(self) -> str:
+        """The last stretch of text the reply left in the history, or "" if it left none.
+
+        For a worker, its answer: what it said last.
+        """
+        return next(
+            (
+                str(added.item["content"])
+                for added in reversed(self.added)
+                if "role" in added.item and added.item["role"] == "assistant"
+            ),
+            "",
+        )
 
     def cut(self) -> None:
         """Cut the reply being written off where the reader is, as a new message does.
