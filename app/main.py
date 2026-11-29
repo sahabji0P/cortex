@@ -45,7 +45,8 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
     await adapter.initialize()
 
     await EntitiesRegistry.initialize(adapter)
-    # Gems with events waiting since before the restart are woken.
+    # Gems with events waiting since before the restart are woken, and told of the tasks
+    # of their workers that it lost.
     await EntitiesRegistry.resume()
     await EntitiesRegistry.Watches.start()
 
