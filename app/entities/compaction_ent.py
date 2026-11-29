@@ -328,7 +328,8 @@ class CompactionEntityClass:
         except ValueError as exc:
             compaction.failed(exc)
             raise UpstreamError(f"the summary could not be written: {exc}") from exc
-        return written(fields, made.sent, said), line
+        # It reads the whole conversation: on its own thread, so nothing else waits for it.
+        return await asyncio.to_thread(written, fields, made.sent, said), line
 
     async def _said(self, gem_id: ObjectId, compacted: Compacted | None) -> list[str]:
         """What the user said in the part a summary is to replace, in order.

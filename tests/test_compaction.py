@@ -1,6 +1,7 @@
 """What there is to compact, what is sent with a compaction in force, and how big a request is."""
 
 import json
+import time
 from typing import Any, cast
 
 import pytest
@@ -364,6 +365,39 @@ def test_identifiers_of_the_part_replaced_are_copied_after_the_headings_once_eac
         "- INV-2041X",
         "- a.b@example.org",
     ]
+
+
+def test_amounts_written_with_a_space_are_copied_whole() -> None:
+    replaced: list[Item] = [
+        {"role": "user", "content": "It was USD 1,200 and Rs. 500 and 40 euros."}
+    ]
+
+    copied = written(_FIELDS, replaced, []).split("\n\n")[-1].splitlines()[1:]
+
+    assert copied == ["- USD 1,200", "- Rs. 500", "- 40 euros"]
+
+
+@pytest.mark.parametrize(
+    ("text", "within"),
+    [
+        # One run with no space in it, which the patterns could go back and forth over:
+        # about 40 s before.
+        ("a-" * 50_000, 0.5),
+        # Runs as long as an identifier may be, one after another: about 0.1 s here, with
+        # room for a slower machine.
+        (" ".join(["a-" * 128] * 390), 2.0),
+    ],
+)
+def test_identifiers_are_found_in_a_time_that_grows_with_the_text_alone(
+    text: str, within: float
+) -> None:
+    replaced: list[Item] = [{"role": "user", "content": text + " INV-2041X"}]
+
+    started = time.perf_counter()
+    copied = written(_FIELDS, replaced, []).split("\n\n")[-1].splitlines()[1:]
+
+    assert time.perf_counter() - started < within
+    assert copied == ["- INV-2041X"]
 
 
 def test_only_the_latest_identifiers_are_copied() -> None:

@@ -41,7 +41,8 @@ for each heading, with room to write it (`SUMMARY_TOKENS`). What does not fit th
 fails the compaction (`read`). The code writes the summary from the fields (`written`):
 a line of ours, the points under their headings, then two sections of its own, taken
 from the part it replaces: identifiers copied exactly, and the user's own words, quoted
-exactly.
+exactly. Writing it reads the whole of that part, so it runs off the event loop
+(see `compaction_ent.py`).
 """
 
 import json
@@ -170,6 +171,12 @@ _IDENTIFIERS = re.compile(
     r"|\b(?=[\w-]*\d)(?=[\w-]*[A-Za-z])[A-Za-z0-9][\w-]{5,}\b"
 )
 
+# No identifier is longer than this many characters. A longer run with no space in it is
+# passed over whole, before `_IDENTIFIERS` is looked for: its patterns could otherwise
+# go back and forth over the run, for a time that grows with the square of its length.
+_LONGEST = 256
+_TOO_LONG = re.compile(rf"\S{{{_LONGEST + 1},}}")
+
 
 class Compacted(NamedTuple):
     """The compaction in force: the summary, and the first entry still sent whole."""
@@ -291,12 +298,16 @@ def written(fields: dict[str, list[str]], replaced: Sequence[Item], said: Sequen
 
 
 def _identifiers(replaced: Sequence[Item]) -> list[str]:
-    """The identifiers in `replaced`, each once, the latest `_EXACT_MAX` of them."""
+    """The identifiers in `replaced`, each once, the latest `_EXACT_MAX` of them.
+
+    None is found in a run of over `_LONGEST` characters with no space in it.
+    """
     found: dict[str, None] = {}
     for item in replaced:
-        for match in _IDENTIFIERS.findall(_text(item)):
-            found.pop(match, None)
-            found[match] = None
+        for part in _TOO_LONG.split(_text(item)):
+            for match in _IDENTIFIERS.findall(part):
+                found.pop(match, None)
+                found[match] = None
     return list(found)[-_EXACT_MAX:]
 
 
