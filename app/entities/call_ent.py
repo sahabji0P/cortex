@@ -284,6 +284,7 @@ class CallEntityClass:
         # Whether the gem is free and the taking of it, with no `await` in between.
         if kept.call is not None:
             raise CallRefused("the gem is in a call")
+        self._conversations.told_time_zone(key, time_zone)
         call = OpenCall(self._conversations, key, gem_id)
         kept.call = call
         try:
