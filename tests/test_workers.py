@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 from bson import ObjectId
 
+from app.core.errors import NotFoundError
 from app.entities.conversation_ent import ConversationEntityClass
 from app.entities.conversation_store import ConversationStoreClass
 from app.entities.gem_ent import GemConfig, GemEntityClass
@@ -22,6 +23,7 @@ from app.entities.gem_event import GemEvent
 from app.entities.gem_log import Cause
 from app.entities.tools import Toolbox
 from app.entities.worker_ent import LOST, MOST_WORKING, Task, Worked, WorkerEntityClass
+from app.routers.gems.service import GemsServiceV1Class
 from tests.test_chat import _docdb
 
 
@@ -379,3 +381,30 @@ async def test_a_gems_workers_are_listed_with_what_each_does() -> None:
     ]
     assert listed[0].started_at is not None and listed[0].ended_at is None
     assert idle.boss == str(world.boss.id)
+
+
+async def test_the_service_lists_a_gems_workers_and_hands_out_a_workers_boss() -> None:
+    world = await _world()
+    gems, boss = world.gems, world.boss
+    service = GemsServiceV1Class(gems, world.conversations, workers=world.workers)
+    worker = await gems.create_worker(boss, "reader")
+
+    [listed] = await service.list_workers(str(boss.id))
+
+    assert (listed.id, listed.name, listed.state, listed.turns) == (
+        str(worker.id),
+        "reader",
+        "idle",
+        0,
+    )
+    assert (listed.task, listed.started_at, listed.ended_at, listed.context_tokens) == (
+        None,
+        None,
+        None,
+        None,
+    )
+    assert (await service.get_gem(str(worker.id))).boss == str(boss.id)
+    assert (await service.get_gem(str(boss.id))).boss is None
+    assert [gem.id for gem in await service.list_gems()] == [str(boss.id)]
+    with pytest.raises(NotFoundError):
+        await service.list_workers(str(ObjectId()))
