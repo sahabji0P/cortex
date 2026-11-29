@@ -143,8 +143,9 @@ same tool either way, and what a search returns never names the service behind i
 - **On an OpenAI model** a search is OpenAI's own built-in web search first: one request
   of its own, by 6 Luna with no thinking whatever the gem's model is, the same way the
   gem's requests go (the API key or the proxy). It must search, and it writes what it
-  found as plain text; the pages it cites are added below it, and the links it writes
-  into the text are taken out. It is slower than Parallel's
+  found as plain text. Each link it writes into the text becomes the page's number, as
+  "[1]", and the pages are listed below the text under the same numbers. The result goes
+  to the gem only: what the user hears or reads is the gem's own reply. It is slower than Parallel's
   ([measured](voice-spec.md#measured-in-live-runs)).
 - **If that fails** (an error, no answer, or 20 seconds gone), Parallel's search is used,
   and the failure is written to the backend's log as a warning.
