@@ -1201,6 +1201,59 @@ async def test_after_a_compaction_no_cache_is_offered_until_the_next_request(
     await _close(setup.socket, setup.linked)
 
 
+@pytest.mark.parametrize("restarted", [False, True])
+async def test_a_change_of_settings_written_in_a_failed_compaction_says_the_cache_is_gone(
+    monkeypatch: pytest.MonkeyPatch, restarted: bool
+) -> None:
+    monkeypatch.setattr(compaction_ent, "COMPACT_OVER", 10)
+    setup = await _a_new_sitting(monkeypatch)
+    replied_at = _START + timedelta(minutes=31)
+    changed_at = replied_at + timedelta(minutes=5)
+    setup.move(changed_at)
+    await setup.gems.update(str(setup.gem.id), {"instructions": "You are terse."})
+    setup.llm.then([_FAILED])
+    with pytest.raises(UpstreamError):
+        await setup.compactions.compact(str(setup.gem.id))
+    compactions = setup.compactions
+    if restarted:
+        # Read back from what is stored.
+        await setup.conversations.log.written()
+        compactions = await _compactions(setup.again())
+
+    setup.move(changed_at + timedelta(minutes=1))
+    context = await compactions.context(str(setup.gem.id))
+
+    # The next request is cold for the change, so the cache is gone from when it was
+    # written, long before the last reply's would have expired, and a compaction is
+    # offered from then on.
+    assert context.cache_until == changed_at < replied_at + timedelta(minutes=30)
+    assert context.compact_from == changed_at
+    await _close(setup.socket, setup.linked)
+
+
+async def test_settings_changed_back_before_the_next_request_leave_the_cache_as_it_was(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    setup = await _a_new_sitting(monkeypatch)
+    replied_at = _START + timedelta(minutes=31)
+    gem_id = str(setup.gem.id)
+    instructions = (await setup.gems.get(gem_id)).instructions
+    setup.move(replied_at + timedelta(minutes=5))
+    setup.llm.then([_FAILED], [_FAILED])
+    written = len(_of(await _log(setup), "settings.changed"))
+    for each in ("You are terse.", instructions):
+        await setup.gems.update(gem_id, {"instructions": each})
+        with pytest.raises(UpstreamError):
+            await setup.compactions.compact(gem_id)
+
+    context = await setup.compactions.context(gem_id)
+
+    # Each compaction wrote its change down.
+    assert len(_of(await _log(setup), "settings.changed")) == written + 2
+    assert context.cache_until == replied_at + timedelta(minutes=30)
+    await _close(setup.socket, setup.linked)
+
+
 async def test_the_size_counts_what_is_sent_summed_up_and_expired(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

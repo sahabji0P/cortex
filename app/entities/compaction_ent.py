@@ -99,7 +99,9 @@ class Context:
     expires, and `compact_from` when the app is to offer a compaction: `cache_until`,
     if the conversation is over `COMPACT_OVER`. Both are None while nothing was sent,
     and after a compaction until the next request: the cache the gem had is never read
-    again. `keep_cost_usd` is what the next request would cost with the
+    again. Once the model, instructions or tools written down differ from those of the
+    last request, the cache is gone from when they first did: `cache_until` is then no
+    later than that. `keep_cost_usd` is what the next request would cost with the
     conversation kept as it is and the cache gone, and `compact_cost_usd` what a
     compaction is estimated to cost, the request after it included (see `costs`). Each
     is None when a price is not known.
@@ -193,7 +195,9 @@ class CompactionEntityClass:
         await self._conversations.log.written(found)
         name: ModelName = gem.model or settings.voice_model
         cache = await self._store.cache(found)
-        reason = cold(cache, _provider(name), changed=False, now=datetime.now(UTC))
+        # A change of settings already written down counts, as it does for a cold start.
+        changed_at = await self._conversations.settings_changed_at(found, cache)
+        reason = cold(cache, _provider(name), changed=changed_at is not None, now=datetime.now(UTC))
         entries = numbered(await self._store.load(found))
         # A cold start not yet written is not taken off what was billed: the size is then
         # over, never under, while the app offers a compaction.
@@ -218,6 +222,10 @@ class CompactionEntityClass:
             # No request after the compaction is sent what came before its line, and its
             # own request cached nothing.
             cache_until = None
+        elif changed_at is not None and cache_until is not None:
+            # No request with the settings written since reads the cache: it is gone from
+            # then on, if it had not expired before.
+            cache_until = min(cache_until, changed_at)
         keep, compact = costs(name, tokens)
         return Context(
             tokens=tokens,

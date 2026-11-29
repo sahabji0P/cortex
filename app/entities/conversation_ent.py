@@ -496,6 +496,29 @@ class ConversationEntityClass:
             return None
         return cache.sent_at + CACHE_LIFETIME[model["provider"]]
 
+    async def settings_changed_at(self, gem_id: ObjectId, cache: Cache) -> datetime | None:
+        """When the settings written down first differed from those of the gem's last request.
+
+        Its last request that is not a compaction's own (`cache`), as for a cold start
+        (see `cold_start.py`): if the model, instructions or tools last written down differ
+        from those it was made with, the time of the first `settings.changed` after it.
+        None if they do not differ, or there was no such request since the gem was last
+        reset.
+        """
+        if cache.cached is None:
+            return None
+        then: dict[str, Any] = {"model": None, "instructions": None, "tools": None}
+        now = dict(then)
+        first: datetime | None = None
+        for changed in await self._store.of_kind(gem_id, "settings.changed"):
+            parts = {part: changed.data[part] for part in now if part in changed.data}
+            if changed.seq < cache.cached:
+                then.update(parts)
+            elif first is None:
+                first = changed.at
+            now.update(parts)
+        return first if now != then else None
+
     async def _settings(self, gem_id: ObjectId, *, upto: int) -> dict[str, Any]:
         """The model, instructions and tools in force before entry `upto`, as last written."""
         parts: dict[str, Any] = {"model": None, "instructions": None, "tools": None}
