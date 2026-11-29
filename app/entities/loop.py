@@ -367,9 +367,14 @@ async def _model_round(
 async def _run(tools: Toolbox, call: ToolCall, show: Callable[[str], None], record: Record) -> str:
     """Run one tool call to its result for the model, noting on it whether the tool failed.
 
-    The record is told each try a web search makes, beside the call it is a try of.
+    The record is told each try a web search makes, beside the call it is a try of. A
+    tool that needs the call's id is given it.
     """
     result, call.failed = await tools.attempt(
-        call.name, call.arguments, show=show, tried=functools.partial(record.tried, call)
+        call.name,
+        call.arguments,
+        show=show,
+        tried=functools.partial(record.tried, call),
+        call_id=call.call_id,
     )
     return result
