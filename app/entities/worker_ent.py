@@ -1,0 +1,595 @@
+"""
+Workers: the gems a gem sends tasks to, and the running of each task.
+
+A worker is a gem config with a boss: the id of the gem it works for (see `gem_ent.py`).
+Everything a gem has works for it: its stored conversation, its log, its cache and cold
+start, its compaction, its cost. It belongs to one boss, never talks to the user, has
+no calls, no watches and no workers of its own, and keeps its context between tasks.
+
+A gem that is not a worker has two tools for its workers (`tools_for`), in a call and in
+writing:
+
+- `send_worker` sends one a task. A name the gem has not used yet makes a new worker,
+  with the worker instructions and the gem's model and built-in tools as they are then.
+  The task runs in the background, and the tool's result says so at once. `context`
+  says whether the worker carries on from what it did before (`continue`) or starts
+  again, reset first (`fresh`). Refused, as the tool's result, while that worker is
+  still working, or while `MOST_WORKING` of the gem's workers are.
+- `stop_worker` stops one: its task is cut where it is, as a new message cuts a reply,
+  and its tool calls still running are stopped with it. Its boss is told by the tool's
+  result, and by no event.
+
+A task runs as a turn of the worker's own conversation, the way a reply an event wakes
+runs: chat runs it (`run_tasks_with`, see `chat_ent.py`), streamed to every socket that
+is open and stored even with none. The boss's log says it sent it (`worker.sent`), and
+the worker's turn says the boss's call opened it (see `gem_log.py`).
+
+When a task ends with an answer, its boss is told it as an event, through the sink every
+watch hands its events to (see `events_ent.py`): `worker.done`, with the worker's last
+message. A task that fails is `worker.failed`, with why. A task its boss stopped, or that
+its boss's reset stopped, is told by no event. One cut by anything else (the worker was
+reset or deleted by the user) is `worker.failed`, with what cut it.
+
+What runs is kept in memory. A task lost to a restart is told to its boss once, after
+startup, as `worker.failed` (`resume`), and its turn is closed.
+
+Whoever listens (the app's sockets) is told when one of a gem's workers is made,
+starts a task, ends one, is compacted, reset, saved or deleted.
+"""
+
+import asyncio
+import contextlib
+import json
+import logging
+from collections.abc import Callable, Coroutine
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Any, Literal, Protocol, cast
+
+from bson import ObjectId
+from pydantic import ValidationError
+
+from app.core.errors import ConflictError, NotFoundError
+from app.entities.conversation_ent import ConversationEntityClass, Settled
+from app.entities.conversation_store import ConversationStoreClass
+from app.entities.gem_ent import GemConfig, GemEntityClass
+from app.entities.gem_event import EVENT_TEXT_LIMIT, EventSink, GemEvent
+from app.entities.model import ToolSpec
+from app.entities.tools import Tool
+
+__all__ = [
+    "LOST",
+    "MOST_WORKING",
+    "Context",
+    "Listener",
+    "RunTask",
+    "Task",
+    "Worked",
+    "WorkerEntityClass",
+    "WorkerState",
+    "Working",
+]
+
+# How many of one gem's workers may be working at once. THE OWNER RULED ON 4.
+MOST_WORKING = 4
+
+# What a task lost to a restart is told to its boss with. The spec's words.
+LOST = "lost when the backend restarted"
+# What a task cut by anything but its boss is told with: the user reset the worker, or
+# deleted it. THE OWNER HAS NOT RULED ON THIS WORDING.
+_RESET = "It was reset before it finished."
+_DELETED = "It was deleted before it finished."
+
+# Whether a worker carries on from what it did before, or starts again. A task sent with
+# `compact` (compacted first) is the next step: it would be done in `_work`.
+type Context = Literal["continue", "fresh"]
+_CONTEXTS: tuple[Context, ...] = ("continue", "fresh")
+
+# Told the boss's id and the worker's of each worker made, started, ended, compacted,
+# reset, saved or deleted. It may raise: that is not passed on.
+type Listener = Callable[[str, str], Coroutine[Any, Any, None]]
+
+_log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class Task:
+    """A task a gem sent one of its workers, as the worker's turn is to run it."""
+
+    worker: GemConfig
+    boss: GemConfig
+    # As the boss wrote it.
+    text: str
+    # The `send_worker` call that sent it, in the boss's log.
+    call_id: str
+    context: Context
+    # The user's, as the app last sent it to the boss: the line that gives the time is in it.
+    time_zone: str | None
+    # Writes the boss's `worker.sent` down, given the number of the task's turn in the
+    # worker's log, and returns its number in the boss's log (None if it was not written).
+    sent: Callable[[int | None], int | None]
+
+
+@dataclass(frozen=True, slots=True)
+class Worked:
+    """How a worker's task ended.
+
+    `done`: it answered, and `text` is its answer, its last message. `cut`: it was cut
+    off (stopped, reset or deleted). `failed`: `text` says why. `turn` is the number of
+    its turn in the worker's log, None if none was opened.
+    """
+
+    outcome: Literal["done", "cut", "failed"]
+    text: str
+    turn: int | None
+
+
+class Working(Protocol):
+    """A worker's task while it runs: a turn of the worker's conversation."""
+
+    # Set once the task's turn is stored and its last frame sent, and `worked` says how
+    # it ended.
+    over: asyncio.Event
+
+    @property
+    def worked(self) -> Worked | None: ...
+
+    def stop(self) -> None:
+        """Cut the task where it is, and stop its tool calls still running."""
+        ...
+
+
+# Runs a task as a turn of the worker's conversation. Returns at once.
+type RunTask = Callable[[Task], Working]
+
+
+@dataclass(slots=True)
+class _Running:
+    """One of a gem's workers while it works, from `send_worker` until its task is over."""
+
+    boss: str
+    task: str
+    started_at: datetime
+    # Its turn, once it has begun.
+    turn: Working | None = None
+    # Its boss stopped it, or was reset: nobody is told.
+    stopped: bool = False
+    # Why something else cut it, if it said: its boss is told.
+    why: str | None = None
+    over: asyncio.Event = field(default_factory=asyncio.Event)
+
+
+@dataclass(frozen=True, slots=True)
+class WorkerState:
+    """One of a gem's workers, as the app lists it."""
+
+    worker: GemConfig
+    state: Literal["idle", "working"]
+    # Its latest task, as its boss wrote it, and when it started and ended (None while
+    # it works). None for a worker that has had no task.
+    task: str | None
+    started_at: datetime | None
+    ended_at: datetime | None
+    # When its log last had anything written.
+    last_active_at: datetime | None
+    # How many tasks it has had since it was last reset.
+    turns: int
+
+
+_SEND_WORKER = ToolSpec(
+    name="send_worker",
+    description=(
+        "Send one of your workers a task, to do in the background. A worker is a helper of "
+        "yours with your tools, and it keeps what it has done between tasks. A new name "
+        "makes a new worker. This returns at once: the worker's answer comes back to you "
+        "as an event when it is done."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "worker": {
+                "type": "string",
+                "description": "The worker's name: a short name you choose. A new one makes it.",
+            },
+            "task": {
+                "type": "string",
+                "description": (
+                    "The task, in plain words, with everything the worker needs: it knows "
+                    "only what you tell it and what it did before."
+                ),
+            },
+            "context": {
+                "type": "string",
+                "enum": list(_CONTEXTS),
+                "description": (
+                    "continue: the worker keeps what it did before. fresh: it starts again, "
+                    "knowing nothing from before."
+                ),
+            },
+        },
+        "required": ["worker", "task", "context"],
+        "additionalProperties": False,
+    },
+)
+
+_STOP_WORKER = ToolSpec(
+    name="stop_worker",
+    description=(
+        "Stop one of your workers: its task is cut where it is, and nothing comes back from "
+        "it. What it did so far stays with it."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {"worker": {"type": "string", "description": "The worker's name."}},
+        "required": ["worker"],
+        "additionalProperties": False,
+    },
+)
+
+
+class WorkerEntityClass:
+    """Send gems' workers their tasks, stop them, and tell each boss what came of them."""
+
+    def __init__(
+        self,
+        *,
+        gems: GemEntityClass,
+        conversations: ConversationEntityClass,
+        store: ConversationStoreClass,
+        sink: EventSink,
+    ) -> None:
+        self._gems = gems
+        self._conversations = conversations
+        self._store = store
+        # Where a worker's answer is handed, as a watch's events are.
+        self._sink = sink
+        # What runs a task: chat, once it is made (`run_tasks_with`).
+        self._run: RunTask | None = None
+        # Each worker that works now, by its id.
+        self._working: dict[str, _Running] = {}
+        # One for each boss: what its workers are, and which work, is decided under it.
+        self._locks: dict[str, asyncio.Lock] = {}
+        self._listeners: set[Listener] = set()
+        # Running a task, and telling listeners, run on their own.
+        self._chores: set[asyncio.Task[None]] = set()
+        gems.when_deleted(self._deleted)
+        gems.when_worker_changed(self._tell)
+        conversations.when_reset(self._reset)
+        conversations.when_settled(self._settled)
+
+    def run_tasks_with(self, run: RunTask) -> None:
+        """What runs a worker's task: chat, which writes a turn of its conversation."""
+        self._run = run
+
+    def listen(self, listener: Listener) -> None:
+        """Tell `listener` of each change to a gem's workers, until `ignore`."""
+        self._listeners.add(listener)
+
+    def ignore(self, listener: Listener) -> None:
+        self._listeners.discard(listener)
+
+    def tools_for(self, gem: GemConfig) -> list[Tool]:
+        """The gem's tools for its workers: `send_worker` and `stop_worker`. A worker has none.
+
+        Bad arguments raise, with words the gem can act on. A refusal is the result.
+        """
+        if gem.boss is not None:
+            return []
+
+        async def send_worker(arguments: str, call_id: str) -> str:
+            return await self._send(gem, _arguments(arguments), call_id)
+
+        async def send_unnamed(arguments: str) -> str:
+            return await send_worker(arguments, "")
+
+        async def stop_worker(arguments: str) -> str:
+            return await self._stop(gem, _arguments(arguments))
+
+        return [
+            Tool(
+                _SEND_WORKER,
+                send_unnamed,
+                shown=lambda arguments: f"Sending {_named(arguments)} a task",
+                run_called=send_worker,
+            ),
+            Tool(
+                _STOP_WORKER, stop_worker, shown=lambda arguments: f"Stopping {_named(arguments)}"
+            ),
+        ]
+
+    async def list_for(self, boss_id: str) -> list[WorkerState]:
+        """The gem's workers, the newest first, each as it stands now."""
+        return [await self._state(worker) for worker in await self._gems.workers_of(boss_id)]
+
+    async def resume(self) -> None:
+        """Tell each boss of a task lost to a restart, once, and close its turn.
+
+        Called once, when the app starts. A task runs in this process's memory, so one
+        whose turn was opened by its boss and never closed was lost. If the workers
+        cannot be read, the app starts all the same, and nobody is told.
+        """
+        try:
+            workers = await self._gems.all_workers()
+        except Exception:
+            _log.warning("the workers could not be read: no lost task is told", exc_info=True)
+            return
+        for worker in workers:
+            try:
+                await self._lost(worker)
+            except Exception:
+                _log.warning("worker %s: a lost task could not be told", worker.id, exc_info=True)
+
+    async def _send(self, boss: GemConfig, given: dict[str, Any], call_id: str) -> str:
+        """Send the task a `send_worker` call asks for, and say so, or why not."""
+        name, text = given.get("worker"), given.get("task")
+        context = given.get("context") or "continue"
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("Name the worker, in `worker`")
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError("Say what the task is, in `task`")
+        if context not in _CONTEXTS:
+            raise ValueError(f"`context` is one of: {', '.join(_CONTEXTS)}")
+        if self._run is None:
+            raise RuntimeError("no task can be run here")
+        key = str(boss.id)
+        async with self._lock(key):
+            worker = await self._gems.worker_named(key, name)
+            if worker is not None and str(worker.id) in self._working:
+                return (
+                    f"{worker.name} is still working on its last task: stop it, or wait for "
+                    "its answer"
+                )
+            if sum(running.boss == key for running in self._working.values()) >= MOST_WORKING:
+                return (
+                    f"You have {MOST_WORKING} workers working already: wait for an answer, "
+                    "or stop one"
+                )
+            made = worker is None
+            if worker is None:
+                try:
+                    worker = await self._gems.create_worker(boss, name)
+                except (ValidationError, ConflictError) as err:
+                    raise ValueError(f"No worker can be called {name.strip()!r}") from err
+            running = self._working[str(worker.id)] = _Running(key, text, datetime.now(UTC))
+        if made:
+            self._tell(key, str(worker.id))
+        task = Task(
+            worker=worker,
+            boss=boss,
+            text=text,
+            call_id=call_id,
+            context=context,
+            time_zone=self._conversations.time_zone(key),
+            sent=lambda turn: self._sent(boss, worker, text, call_id, context, turn),
+        )
+        self._chore(self._work(running, task))
+        return f"Sent to {worker.name}. Its answer comes back to you as an event."
+
+    def _sent(
+        self,
+        boss: GemConfig,
+        worker: GemConfig,
+        text: str,
+        call_id: str,
+        context: str,
+        turn: int | None,
+    ) -> int | None:
+        """Write down in the boss's log that it sent its worker this task."""
+        return self._conversations.log.note(
+            boss.id,
+            "worker.sent",
+            None,
+            {
+                "worker": str(worker.id),
+                "name": worker.name,
+                "call_id": call_id,
+                "context": context,
+                "task": text,
+                "worker_turn": turn,
+            },
+        )
+
+    async def _work(self, running: _Running, task: Task) -> None:
+        """Run a task, then tell its boss what came of it."""
+        key = str(task.worker.id)
+        self._tell(running.boss, key)
+        worked: Worked
+        try:
+            # The boss's log is written to when the task's turn opens.
+            await self._conversations.log.open(task.boss.id)
+            if task.context == "fresh":
+                await self._conversations.reset(key)
+            if running.stopped or running.why is not None or self._run is None:
+                worked = Worked("cut", "", None)
+            else:
+                running.turn = self._run(task)
+                await running.turn.over.wait()
+                worked = running.turn.worked or Worked("failed", "it ended unsaid", None)
+        except Exception as exc:
+            worked = Worked("failed", f"the task could not be run: {exc}", None)
+        finally:
+            if self._working.get(key) is running:
+                del self._working[key]
+            running.over.set()
+            self._tell(running.boss, key)
+        await self._answer(running, task, worked)
+
+    async def _answer(self, running: _Running, task: Task, worked: Worked) -> None:
+        """Tell the boss its worker's answer, or why it has none. A task stopped by its
+        boss, or by its boss's reset, is told by no event."""
+        if worked.outcome == "done":
+            name, data = "worker.done", worked.text
+        elif worked.outcome == "failed":
+            name, data = "worker.failed", worked.text
+        elif running.stopped:
+            return
+        else:
+            name, data = "worker.failed", running.why or _RESET
+        await self._tell_boss(task.boss.id, task.worker, name, data, worked.turn)
+
+    async def _tell_boss(
+        self, boss_id: ObjectId, worker: GemConfig, name: str, data: str, turn: int | None
+    ) -> None:
+        """Hand the boss an event of its worker's. A boss that is gone is told nothing."""
+        event = GemEvent(
+            gem_id=boss_id,
+            watch_id=None,
+            source="worker",
+            name=name,
+            about=worker.name,
+            data=_cut(data),
+            at=datetime.now(UTC),
+            # Its own, so that one handed over again is kept once.
+            event_id=None if turn is None else f"worker:{worker.id}:{turn}",
+            worker=str(worker.id),
+            worker_turn=turn,
+        )
+        try:
+            await self._sink.arrived(event)
+        except NotFoundError:
+            return  # the boss was deleted, and its workers with it
+
+    async def _stop(self, boss: GemConfig, given: dict[str, Any]) -> str:
+        """Stop the worker a `stop_worker` call names, and say so once it has stopped."""
+        name = given.get("worker")
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("Name the worker, in `worker`")
+        worker = await self._gems.worker_named(str(boss.id), name)
+        if worker is None:
+            raise ValueError(f"You have no worker called {name.strip()!r}")
+        running = self._working.get(str(worker.id))
+        if running is None:
+            return f"{worker.name} is not working on anything."
+        _cut_off(running)
+        await running.over.wait()
+        return f"Stopped {worker.name}. What it did so far stays with it."
+
+    async def _state(self, worker: GemConfig) -> WorkerState:
+        """A worker as it stands now: in memory while it works, and from its log."""
+        running = self._working.get(str(worker.id))
+        await self._conversations.log.written(worker.id)
+        opened = [
+            entry
+            for entry in await self._store.of_kind(worker.id, "turn.opened")
+            if entry.data.get("by") == "boss"
+        ]
+        reset = await self._store.last(worker.id, "gem.reset")
+        turns = sum(reset is None or entry.seq > reset.seq for entry in opened)
+        last = await self._store.last(worker.id)
+        task = started_at = ended_at = None
+        if opened and (latest := opened[-1]).turn is not None:
+            said = await self._store.of_turn(worker.id, latest.turn, "user.said")
+            task = None if said is None else str(said.data["item"].get("content", ""))
+            started_at = latest.at
+            closed = await self._store.of_turn(worker.id, latest.turn, "turn.closed")
+            ended_at = None if closed is None else closed.at
+        if running is not None:
+            # Its task may not have opened its turn yet, as while it is reset first.
+            task, started_at, ended_at = running.task, running.started_at, None
+        return WorkerState(
+            worker=worker,
+            state="idle" if running is None else "working",
+            task=task,
+            started_at=started_at,
+            ended_at=ended_at,
+            last_active_at=None if last is None else last.at,
+            turns=turns,
+        )
+
+    async def _lost(self, worker: GemConfig) -> None:
+        """Tell the boss of the worker's task lost to a restart, if it has one, and close it.
+
+        The boss is told first: one told and not closed is kept once by its own id, if
+        the backend stops in between and this runs again.
+        """
+        opened = await self._store.last(worker.id, "turn.opened")
+        if opened is None or opened.data.get("by") != "boss" or opened.turn is None:
+            return
+        if await self._store.of_turn(worker.id, opened.turn, "turn.closed") is not None:
+            return
+        if worker.boss is not None:
+            await self._tell_boss(ObjectId(worker.boss), worker, "worker.failed", LOST, opened.turn)
+        log = self._conversations.log
+        await log.open(worker.id)
+        log.note(worker.id, "turn.closed", opened.turn, {"outcome": "failed", "error": LOST})
+        await log.written(worker.id)
+
+    async def _reset(self, gem_id: ObjectId) -> None:
+        """A gem was reset: its workers that work are stopped, and kept. Nobody is told."""
+        for running in self._working.values():
+            if running.boss == str(gem_id):
+                _cut_off(running)
+
+    def _deleted(self, gem_id: ObjectId) -> None:
+        """A gem was deleted: if it is a worker that works, it is stopped, and its boss told."""
+        running = self._working.get(str(gem_id))
+        if running is not None:
+            _cut_off(running, _DELETED)
+
+    def _settled(self, key: str, after: Settled) -> None:
+        """A gem was compacted or reset: if it is a worker, whoever listens is told."""
+        if after in ("reset", "compaction"):
+            self._chore(self._tell_if_worker(key))
+
+    async def _tell_if_worker(self, key: str) -> None:
+        with contextlib.suppress(NotFoundError, ValidationError):
+            gem = await self._gems.get(key)
+            if gem.boss is not None:
+                self._tell(gem.boss, key)
+
+    def _tell(self, boss: str, worker: str) -> None:
+        """Tell every listener that one of the boss's workers changed, without waiting."""
+        for listener in list(self._listeners):
+            self._chore(_quietly(listener, boss, worker))
+
+    def _lock(self, boss: str) -> asyncio.Lock:
+        return self._locks.setdefault(boss, asyncio.Lock())
+
+    def _chore(self, work: Coroutine[Any, Any, None]) -> None:
+        chore = asyncio.create_task(work)
+        self._chores.add(chore)
+        chore.add_done_callback(_done)
+        chore.add_done_callback(self._chores.discard)
+
+
+def _cut_off(running: _Running, why: str | None = None) -> None:
+    """Cut a worker's task off. With no `why`, its boss stopped it and is not told."""
+    if why is None:
+        running.stopped = True
+    elif not running.stopped:
+        running.why = why
+    if running.turn is not None:
+        running.turn.stop()
+
+
+def _arguments(text: str) -> dict[str, Any]:
+    given = json.loads(text) if text.strip() else {}
+    if not isinstance(given, dict):
+        raise ValueError("the arguments are not an object")
+    return cast("dict[str, Any]", given)
+
+
+def _named(arguments: str) -> str:
+    """The worker a call names, for what its `chat.tool` frame says."""
+    name = _arguments(arguments).get("worker")
+    return name.strip() if isinstance(name, str) and name.strip() else "a worker"
+
+
+def _cut(text: str) -> str:
+    """A worker's answer, cut to `EVENT_TEXT_LIMIT` with a line saying so if it is longer."""
+    if len(text) <= EVENT_TEXT_LIMIT:
+        return text
+    note = f"\n[The answer was {len(text)} characters long. Only the first part is shown.]"
+    return f"{text[: EVENT_TEXT_LIMIT - len(note)]}{note}"
+
+
+async def _quietly(listener: Listener, boss: str, worker: str) -> None:
+    """Tell a listener: one that has gone, or fails, is not a fault."""
+    with contextlib.suppress(Exception):
+        await listener(boss, worker)
+
+
+def _done(chore: asyncio.Task[None]) -> None:
+    """A chore has ended. One that failed is said: a boss may not have been told."""
+    if not chore.cancelled() and (failure := chore.exception()) is not None:
+        _log.warning("a worker's task could not be ended", exc_info=failure)

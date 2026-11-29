@@ -411,6 +411,16 @@ class ConversationStoreClass:
         )
         return found is not None
 
+    async def of_turn(self, gem_id: ObjectId, turn: int, kind: str) -> LogEntry | None:
+        """The first entry of one kind in one of the gem's turns, if there is one."""
+        found = await self._docdb.get_many(
+            LogEntry,
+            filters={"gem_id": gem_id, "kind": kind, "turn": turn},
+            sort=[("seq", 1)],
+            limit=1,
+        )
+        return found[0] if found else None
+
     async def of_kind(self, gem_id: ObjectId, kind: str) -> list[LogEntry]:
         """Every entry of one kind, oldest first."""
         return await self._docdb.get_many(
