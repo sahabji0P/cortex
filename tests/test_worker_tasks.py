@@ -1,0 +1,341 @@
+"""A worker's task, run by chat as a turn of the worker's own conversation, end to end.
+
+A boss and its worker run here on one store, with chat, the event sink and the workers
+as the app makes them. The model is test_chat's fake, one for each of the two, routed
+by who the instructions say it is: their requests interleave in an order of their own.
+"""
+
+import asyncio
+import json
+from collections.abc import Callable
+from types import SimpleNamespace
+from typing import Any, cast
+
+from bson import ObjectId
+
+from app.entities.chat_ent import ChatEntityClass, ChatEvent
+from app.entities.conversation_ent import ConversationEntityClass
+from app.entities.conversation_store import ConversationStoreClass
+from app.entities.darbar_ent import DarbarEntityClass
+from app.entities.events_ent import EventsEntityClass
+from app.entities.gem_ent import GemConfig, GemEntityClass
+from app.entities.tools import Tool, Toolbox
+from app.entities.worker_ent import WorkerEntityClass
+from app.entities.written_ent import STOPPED
+from tests.test_chat import _LLM, _docdb, _NoKey, _said, _Searches
+from tests.test_voice_conversation import _completed, _delta, _Item, _search_call, _starts
+from tests.time_lines import TIME_LINE
+
+
+class _Routed:
+    """The OpenAI adapter, with a scripted model for each gem, told apart by its name."""
+
+    configured = True
+
+    def __init__(self, **models: _LLM) -> None:
+        self.models = models
+
+    async def stream_response(self, **request: Any) -> Any:
+        for name, model in self.models.items():
+            if f"You are {name}." in request["instructions"]:
+                return await model.stream_response(**request)
+        raise AssertionError("a request from a gem with no script")
+
+    async def search_web(self, **request: Any) -> Any:
+        raise RuntimeError("OpenAI's own search is not scripted here")
+
+
+class _Client:
+    """A socket that is open: every frame it is sent."""
+
+    def __init__(self) -> None:
+        self.frames: list[ChatEvent] = []
+
+    async def deliver(self, event: ChatEvent) -> None:
+        self.frames.append(event)
+
+    def of(self, gem: object) -> list[tuple[str, str]]:
+        return [(frame.type, frame.text) for frame in self.frames if frame.gem == str(gem)]
+
+
+class _World(SimpleNamespace):
+    gems: GemEntityClass
+    store: ConversationStoreClass
+    conversations: ConversationEntityClass
+    chat: ChatEntityClass
+    workers: WorkerEntityClass
+    boss_model: _LLM
+    worker_model: _LLM
+    client: _Client
+    boss: GemConfig
+
+    async def log(self, gem_id: object) -> list[dict[str, Any]]:
+        entries, _ = await self.conversations.log_page(str(gem_id))
+        return entries
+
+    async def stored(self, gem_id: ObjectId) -> list[Any]:
+        return [entry.data for entry in await self.store.load(gem_id)]
+
+    async def worker(self) -> GemConfig:
+        [worker] = await self.gems.workers_of(str(self.boss.id))
+        return worker
+
+    def tools(self) -> Toolbox:
+        return Toolbox(self.workers.tools_for(self.boss))
+
+
+async def _world(
+    boss: list[list[Any]], worker: list[list[Any]], search: Any = None, connections: Any = None
+) -> _World:
+    _, adapter = _docdb()
+    gems, store = GemEntityClass(adapter), ConversationStoreClass(adapter)
+    conversations = ConversationEntityClass(gems=gems, store=store)
+    events = EventsEntityClass(gems=gems, conversations=conversations, store=store)
+    workers = WorkerEntityClass(gems=gems, conversations=conversations, store=store, sink=events)
+    boss_model, worker_model = _LLM(*boss), _LLM(*worker)
+    chat = ChatEntityClass(
+        gems=gems,
+        darbar=DarbarEntityClass(adapter),
+        conversations=conversations,
+        openai=cast("Any", _Routed(**{"Gem One": boss_model, "reader": worker_model})),
+        anthropic=cast("Any", _NoKey()),
+        search=cast("Any", search or _Searches()),
+        connections=connections,
+        workers=workers,
+    )
+    client = _Client()
+    chat.joined(client.deliver)
+    made = await gems.create(name="Gem One", model="6 Luna", tools=["web_search"])
+    return _World(
+        gems=gems,
+        store=store,
+        conversations=conversations,
+        chat=chat,
+        workers=workers,
+        boss_model=boss_model,
+        worker_model=worker_model,
+        client=client,
+        boss=made,
+    )
+
+
+def _send_worker(task: str, call_id: str = "call_1", worker: str = "reader") -> list[Any]:
+    call = _Item(
+        type="function_call",
+        call_id=call_id,
+        name="send_worker",
+        arguments=json.dumps({"worker": worker, "task": task, "context": "continue"}),
+    )
+    return [_starts(call), _completed(call)]
+
+
+async def _until(done: Callable[[], bool]) -> None:
+    async with asyncio.timeout(2):
+        while True:
+            if done():
+                return
+            await asyncio.sleep(0)
+
+
+async def _quiet(world: _World, *gems: object) -> None:
+    """Wait until nothing is kept of these gems: every reply is over and stored."""
+    await _until(lambda: all(world.conversations.find(str(gem)) is None for gem in gems))
+
+
+async def test_a_task_runs_as_the_workers_turn_and_its_answer_wakes_its_boss() -> None:
+    world = await _world(
+        boss=[
+            _send_worker("Find the train times."),
+            _said("I have asked reader."),
+            _said("The 9:10 and the 9:40."),
+        ],
+        worker=[_said("The 9:10 and the 9:40.")],
+    )
+
+    world.chat.send(
+        str(world.boss.id), "When are the trains?", world.client.deliver, time_zone="Asia/Kolkata"
+    )
+    await _until(lambda: len(world.boss_model.requests) == 3)
+    worker = await world.worker()
+    await _quiet(world, world.boss.id, worker.id)
+
+    # The boss is told at once that its task was sent, and answers the user.
+    second = world.boss_model.requests[1]["input"]
+    assert second[-1] == {
+        "type": "function_call_output",
+        "call_id": "call_1",
+        "output": "Sent to reader. Its answer comes back to you as an event.",
+    }
+    # The worker's turn streams to the open socket, under the worker's id.
+    assert world.client.of(worker.id) == [
+        ("chat.task", "Find the train times."),
+        ("chat.text", "The 9:10 and the 9:40."),
+        ("chat.done", "The 9:10 and the 9:40."),
+    ]
+    task = next(frame for frame in world.client.frames if frame.type == "chat.task")
+    assert json.loads(task.model_dump_json()) == {
+        "type": "chat.task",
+        "gem": str(worker.id),
+        "text": "Find the train times.",
+        "boss": str(world.boss.id),
+    }
+    assert "boss" not in json.loads(world.client.frames[-1].model_dump_json())
+    # It is told the time in its boss's time zone, then the task, from its boss.
+    stored = await world.stored(worker.id)
+    assert [kept.item for kept in stored] == [
+        TIME_LINE,
+        {"role": "user", "content": "Find the train times."},
+        {"role": "assistant", "content": "The 9:10 and the 9:40."},
+    ]
+    assert "Asia/Kolkata" in stored[0].item["content"]
+    assert stored[1].source == "boss"
+    # It is not told the Darbar text.
+    assert world.worker_model.requests[0]["instructions"].startswith("You are reader.")
+    # The answer woke the boss, as an event of its worker's.
+    third = world.boss_model.requests[2]["input"]
+    assert third[-1]["role"] == "user"
+    assert third[-1]["content"].startswith('<event worker="reader" name="worker.done"')
+    assert "The 9:10 and the 9:40." in third[-1]["content"]
+
+    # The two logs hold the whole chain, each naming the other.
+    boss_log, worker_log = await world.log(world.boss.id), await world.log(worker.id)
+    [called] = [e for e in boss_log if e["kind"] == "tool.called"]
+    assert (called["item"]["name"], called["item"]["call_id"]) == ("send_worker", "call_1")
+    [sent] = [e for e in boss_log if e["kind"] == "worker.sent"]
+    assert {
+        k: sent[k] for k in ("worker", "name", "call_id", "context", "task", "worker_turn")
+    } == {
+        "worker": str(worker.id),
+        "name": "reader",
+        "call_id": "call_1",
+        "context": "continue",
+        "task": "Find the train times.",
+        "worker_turn": 1,
+    }
+    [opened] = [e for e in worker_log if e["kind"] == "turn.opened"]
+    assert (opened["turn"], opened["by"], opened["cause"]) == (
+        1,
+        "boss",
+        {"gem": str(world.boss.id), "call_id": "call_1", "sent": sent["seq"]},
+    )
+    [closed] = [e for e in worker_log if e["kind"] == "turn.closed"]
+    assert (closed["turn"], closed["outcome"]) == (1, "finished")
+    assert [e["kind"] for e in worker_log if e["kind"].startswith("request.")] == [
+        "request.sent",
+        "request.done",
+    ]
+    [came] = [e for e in boss_log if e["kind"] == "event.came"]
+    assert (came["source"], came["name"], came["worker"], came["worker_turn"]) == (
+        "worker",
+        "worker.done",
+        str(worker.id),
+        1,
+    )
+    assert came["data"] == "The 9:10 and the 9:40."
+    woken = [e for e in boss_log if e["kind"] == "turn.opened"][-1]
+    assert (woken["by"], woken["cause"]) == ("event", {"events": [came["seq"]]})
+    assert [(m.role, m.text) for m in await world.conversations.messages(str(worker.id))] == [
+        ("boss", "Find the train times."),
+        ("gem", "The 9:10 and the 9:40."),
+    ]
+
+
+async def test_the_answer_is_the_workers_last_message() -> None:
+    search = _search_call("train times", "call_9")
+    world = await _world(
+        boss=[_send_worker("Find the train times."), _said("Asked."), _said("Got it.")],
+        worker=[
+            [_delta("Let me look."), _starts(search), _completed(search)],
+            _said("The 9:10."),
+        ],
+    )
+
+    world.chat.send(str(world.boss.id), "Trains?", world.client.deliver)
+    await _until(lambda: len(world.boss_model.requests) == 3)
+
+    [came] = [e for e in await world.log(world.boss.id) if e["kind"] == "event.came"]
+    assert came["data"] == "The 9:10."
+
+
+async def test_stopping_a_worker_stops_its_running_tool_and_tells_its_boss_nothing() -> None:
+    search = _search_call("train times", "call_9")
+    searches = _Searches("train times")
+    world = await _world(
+        boss=[_send_worker("Find the train times."), _said("Asked.")],
+        worker=[[_delta("Let me look."), _starts(search), _completed(search)]],
+        search=searches,
+    )
+    world.chat.send(str(world.boss.id), "Trains?", world.client.deliver)
+    await _until(lambda: searches.queries == ["train times"])
+    worker = await world.worker()
+
+    stopped = await world.tools().run("stop_worker", json.dumps({"worker": "reader"}), show=print)
+
+    assert stopped == "Stopped reader. What it did so far stays with it."
+    assert searches.cancelled == ["train times"]
+    await _quiet(world, world.boss.id, worker.id)
+    assert world.client.of(worker.id)[-1] == ("chat.cut", "Let me look.")
+    # Its call has a result of ours: nothing runs on, and nothing is lost after a restart.
+    result = next(kept for kept in await world.stored(worker.id) if "output" in kept.item)
+    assert (result.item["output"], result.mark) == (STOPPED, None)
+    worker_log = await world.log(worker.id)
+    [done] = [e for e in worker_log if e["kind"] == "tool.done"]
+    assert (done["outcome"], done["background"]) == ("cancelled", False)
+    assert [e["outcome"] for e in worker_log if e["kind"] == "turn.closed"] == ["cut"]
+    assert not [e for e in await world.log(world.boss.id) if e["kind"] == "event.came"]
+    assert len(world.boss_model.requests) == 2
+
+
+async def test_a_message_to_a_worker_is_refused_and_does_not_cut_its_task() -> None:
+    gate = asyncio.Event()
+    world = await _world(
+        boss=[_send_worker("Find the train times."), _said("Asked."), _said("Done.")],
+        worker=[[_delta("Looking"), gate, _delta("."), _completed()], _said("Never.")],
+    )
+    world.chat.send(str(world.boss.id), "Trains?", world.client.deliver)
+    await _until(lambda: len(world.worker_model.requests) == 1)
+    worker = await world.worker()
+    other = _Client()
+
+    refused = world.chat.send(str(worker.id), "Hello?", other.deliver)
+    await asyncio.wait_for(refused.over.wait(), 2)
+    gate.set()
+    await _until(lambda: len(world.boss_model.requests) == 3)
+    await _quiet(world, world.boss.id, worker.id)
+    # Idle, it is refused all the same, and asked nothing.
+    again = world.chat.send(str(worker.id), "Hello?", other.deliver)
+    await asyncio.wait_for(again.over.wait(), 2)
+
+    assert other.of(worker.id) == [("chat.error", "a worker takes tasks only from its gem")] * 2
+    assert world.client.of(worker.id)[-1] == ("chat.done", "Looking.")
+    assert len(world.worker_model.requests) == 1
+    assert [m.role for m in await world.conversations.messages(str(worker.id))] == ["boss", "gem"]
+
+
+class _Connections:
+    """The connections: which gem's tools each request asked for."""
+
+    def __init__(self) -> None:
+        self.asked: list[ObjectId] = []
+
+    async def tools_for(self, gem_id: ObjectId) -> list[Tool]:
+        self.asked.append(gem_id)
+        return []
+
+
+async def test_a_worker_uses_its_bosss_connections_and_has_no_tools_for_workers() -> None:
+    connections = _Connections()
+    world = await _world(boss=[], worker=[], connections=connections)
+    worker = await world.gems.create_worker(world.boss, "reader")
+
+    boss_tools = await world.chat.toolbox(world.boss, str(world.boss.id), [])
+    worker_tools = await world.chat.toolbox(worker, str(worker.id), [])
+
+    assert [tool.name for tool in boss_tools.tools] == [
+        "web_search",
+        "cancel_tool_call",
+        "send_worker",
+        "stop_worker",
+    ]
+    assert [tool.name for tool in worker_tools.tools] == ["web_search", "cancel_tool_call"]
+    assert connections.asked == [world.boss.id, world.boss.id]
