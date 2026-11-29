@@ -101,7 +101,8 @@ Things that came up while planning. One line each, as a reminder. Started 2026-1
 - A compaction is no turn: `compaction.started` (its id) to `compaction.ended`, its entries name it; turn numbers count only replies. Ruled by the owner 2026-11-27.
 - The app's prompt shows what keeping the conversation and compacting it would cost, from the price table.
 - A compaction's size starts from what the latest request was billed. Counted from the text alone it came to about half of what Anthropic billed.
-- The summary is one plain structured call: our own instructions, a plain user ask, JSON per heading; code adds the identifiers and the user's own words. Asked as a note it was refused 9 of 9 on Haiku 5.5; this way 4 of 4 on Haiku and 1 of 1 on Sonnet wrote it. Decided 2026-11-27.
+- The summary is one plain structured call: our own instructions, JSON per heading; code adds the identifiers and the user's own words. Asked as a note it was refused 9 of 9 on Haiku 5.5; this way 4 of 4 on Haiku and 1 of 1 on Sonnet wrote it. Decided 2026-11-27.
+- The summary request's job is in our instructions and the schema only. The conversation is closed by a line of ours that asks nothing ("End of the conversation."), never a user message: a closing "Summarise the conversation above." was read as the user's on gpt-6-luna. Ruled by the owner 2026-11-29.
 - To watch: on OpenAI, not measured: a structured summary request, what it takes without tools declared, and whether a call of a deferred tool with no search in the history is accepted (on Haiku 5.5 it is).
 
 ### Watches (decided 2026-11-26)
