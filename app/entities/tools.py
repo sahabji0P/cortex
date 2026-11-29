@@ -15,12 +15,14 @@ the search's result stays in the history.
 """
 
 import json
+import logging
 import math
 import re
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import cast
 
+from app.adapters.openai_adp import OpenAIAdapterClass, WebAnswer
 from app.adapters.parallel_adp import ParallelAdapterClass, SearchResult
 from app.entities.model import SEARCH_TOOL, Item, ToolSpec, found
 
@@ -120,6 +122,7 @@ def gem_toolbox(
     cancel: Tool,
     history: Sequence[Item],
     connected: Sequence[Tool] = (),
+    native: OpenAIAdapterClass | None = None,
 ) -> Toolbox:
     """The tools a gem is offered, the same in a call and in writing.
 
@@ -127,7 +130,10 @@ def gem_toolbox(
     the gem's calls that outlive their replies, `history` is the conversation the tools
     are offered in, and `connected` are the tools of the connections the gem may use
     (see `connection_ent.py`), followed by its tools to watch with (see
-    `watch_ent.py`). Web search is offered when the config names it and its key is set.
+    `watch_ent.py`). `native` is the OpenAI adapter when the gem's model is OpenAI's,
+    whose own search `web_search` then runs first (see `web_search_tool`). Web search is
+    offered when the config names it and it can run: Parallel's key is set, or `native`
+    is.
     `cancel_tool_call` is offered with any other tool. `tool_search` is offered when
     any connected tool is deferred. A name with no tool behind it here is passed over,
     so a config saved before a tool went still works.
@@ -136,8 +142,10 @@ def gem_toolbox(
     connections' tools, the tools to watch with, then the tools that are only declared
     (below).
     """
-    search_tool = web_search_tool(search)
-    searches = search.configured and "web_search" in names
+    search_tool = web_search_tool(search, native)
+    searches = "web_search" in names and (
+        search.configured or (native is not None and native.configured)
+    )
     called = _called(history)
     tools: list[Tool] = []
     # The conversation may hold calls of a tool the gem is no longer offered: one it
@@ -217,11 +225,43 @@ async def _not_available(arguments: str) -> str:
     return "This tool is not available to you now."
 
 
-def web_search_tool(search: ParallelAdapterClass) -> Tool:
-    """Searching the web through Parallel. The client is shown the query."""
+_log = logging.getLogger(__name__)
+
+# The model that runs OpenAI's own search, whatever the gem's model is: the fastest.
+_NATIVE_MODEL = "6 Luna"
+# What the model that runs OpenAI's own search is told. It writes for the gem, not for
+# the user: the gem says it in its own words.
+_NATIVE_INSTRUCTIONS = (
+    "Search the web for what is asked, and report what you found: the facts that answer "
+    "it, with names, numbers and dates exactly as the sources give them. Be brief. Write "
+    "plain text, with no markdown and no links."
+)
+
+
+def web_search_tool(search: ParallelAdapterClass, native: OpenAIAdapterClass | None = None) -> Tool:
+    """Searching the web. The client is shown the query.
+
+    With `native` (the OpenAI adapter, for a gem whose model is OpenAI's), a search is
+    OpenAI's own built-in search first, run by its fastest model, and Parallel's if that
+    fails. Otherwise it is Parallel's. The model is told the same tool either way, and
+    its result never names the service.
+    """
 
     async def run(arguments: str) -> str:
         query = _query(arguments)
+        if native is not None and native.configured:
+            try:
+                answer = await native.search_web(
+                    model=_NATIVE_MODEL,
+                    query=query,
+                    instructions=_NATIVE_INSTRUCTIONS,
+                    reasoning={"effort": "none"},
+                )
+                return _format_answer(answer)
+            except Exception:
+                if not search.configured:
+                    raise
+                _log.warning("OpenAI's web search failed, so Parallel's is used", exc_info=True)
         # The fastest mode: the user is waiting in silence while this runs.
         found = await search.search(objective=query, queries=[query], mode="turbo")
         return _format_search(found)
@@ -248,6 +288,14 @@ _WEB_SEARCH = ToolSpec(
         "additionalProperties": False,
     },
 )
+
+
+def _format_answer(answer: WebAnswer) -> str:
+    """An answer from OpenAI's own search as plain text for the model: it, then its sources."""
+    if not answer.sources:
+        return answer.text
+    sources = "\n".join(f"{source.title or source.url} ({source.url})" for source in answer.sources)
+    return f"{answer.text}\n\nSources:\n{sources}"
 
 
 def _format_search(result: SearchResult) -> str:
