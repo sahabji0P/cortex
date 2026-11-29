@@ -134,7 +134,7 @@ Settings are read from the environment, or from `.env`, by
 | `CARTESIA_API_KEY` | calls: speech-to-text and text-to-speech | none |
 | `OPENAI_API_KEY` | the OpenAI models | none |
 | `ANTHROPIC_API_KEY` | the Anthropic models (a Claude API key, from platform.claude.com) | none |
-| `PARALLEL_API_KEY` | the `web_search` tool. Without it the tool is not offered | none |
+| `PARALLEL_API_KEY` | the `web_search` tool: always on an Anthropic model, and when OpenAI's own search fails on an OpenAI model ([Models](docs/models.md#web-search)). Without it an Anthropic model is not offered the tool | none |
 | `VOICE_MODEL` | the model of a gem that names none | `6 Luna` |
 | `OPENAI_PROXY_URL`, `OPENAI_PROXY_KEY` | OpenAI through a proxy on a ChatGPT login ([Models](docs/models.md#openai-through-a-chatgpt-login)) | none |
 | `OPENAI_PROXY_MANAGEMENT_KEY` | changing the proxy's ChatGPT account from the app | none |
