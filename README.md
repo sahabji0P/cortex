@@ -99,14 +99,14 @@ seq turn kind               of note
 
 - **Exactly what was sent**: `GET /v1/gems/{id}/log/{seq}/sent` rebuilds any request,
   item by item, with its instructions and tools.
-- **Tokens and cost** for every request, from a price table kept in the repo. Unknown is
-  null, never zero.
+- **Tokens and cost** for every request and every try of a web search, from a price
+  table kept in the repo. Unknown is null, never zero.
 - **Live**: send `log.watch` on the socket and each entry arrives as it is written.
 - **Free for the reply**: writing the log never holds a reply up and never fails one,
   and the model is sent the same with it or without it.
 - **Which service ran each web search**, and every fallback: one `search.ran` per try.
-- **Not yet in it**: speech-to-text and speech, with their cost, the cost of a web
-  search, and the retries a provider's library makes on its own.
+- **Not yet in it**: speech-to-text and speech, with their cost, and the retries a
+  provider's library makes on its own.
 
 [Observability](docs/observability.md) has the whole trace, the promises the log keeps,
 and how to read it.
