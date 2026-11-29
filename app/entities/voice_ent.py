@@ -70,7 +70,7 @@ from app.adapters.openai_adp import OpenAIAdapterClass
 from app.adapters.parallel_adp import ParallelAdapterClass
 from app.config import settings
 from app.entities.gem_ent import GemConfig
-from app.entities.gem_log import Recording, TurnRecord
+from app.entities.gem_log import Cause, Recording, TurnRecord
 from app.entities.history import (
     Added,
     Mode,
@@ -84,7 +84,7 @@ from app.entities.history import (
     told,
 )
 from app.entities.instructions import instruction_layers, joined
-from app.entities.late_results import LateResults
+from app.entities.late_results import LateResult, LateResults
 from app.entities.loop import CUT_MARK, Delivered, Reply, RoundInput, ToolCall, run_reply
 from app.entities.model import (
     LLM,
@@ -95,7 +95,7 @@ from app.entities.model import (
     is_openai,
     model_for,
 )
-from app.entities.pending_events import PendingEvents, told_events
+from app.entities.pending_events import PendingEvent, PendingEvents, told_events
 from app.entities.tools import Tool, gem_toolbox
 from app.entities.voice_speech import Clock, Playback, Speech, Standby
 
@@ -294,6 +294,8 @@ class VoiceConversation:
         # What that reply was asked for by: events, or late results alone. A reply made
         # again is asked for by the same.
         self._owed_by: Literal["background_result", "event"] = "background_result"
+        # And which ones, for the gem's log: those it was to tell, and any that came since.
+        self._owed_cause = Cause()
         self._announcing: asyncio.Task[None] | None = None
         # The speech connection for the next reply, opened before it is needed.
         self._standby = Standby(tts, clock)
@@ -470,35 +472,42 @@ class VoiceConversation:
             return  # the user has been told in the meantime
         # The turn of the reply that tells them. Nothing is awaited from here on, so
         # the reply is either begun or, if it is stopped first, its turn is closed.
-        if self._late.ready or self._events.ready:
-            self._owed_by = "event" if self._events.ready else "background_result"
-        turn = self._record.turn(self._owed_by)
-        if self._late.ready or self._events.ready:
-            self._add_late_results(turn)
-            self._add_events(turn)
+        results, events = self._late.take(), self._events.take()
+        if results or events:
+            self._owed_by = "event" if events else "background_result"
+            # A reply made again tells what it was to tell as well.
+            before = self._owed_cause if self._results_owed else Cause()
+            self._owed_cause = Cause(
+                (*before.events, *(event.seq for event in events)),
+                (*before.calls, *(late.call.call_id for late in results)),
+            )
+        turn = self._record.turn(self._owed_by, self._owed_cause)
+        if results or events:
+            self._add_late_results(turn, results)
+            self._add_events(turn, events)
             self._results_owed = True
         self._unstarted = turn
         self._producing = asyncio.create_task(self._respond(turn, brings_results=True))
 
-    def _add_late_results(self, turn: TurnRecord) -> None:
-        """Add each waiting result to the history, as a stub call followed by the result.
+    def _add_late_results(self, turn: TurnRecord, taken: list[LateResult]) -> None:
+        """Add the results taken to the history, each as a stub call followed by the result.
 
         What the user said before them has already been sent to the model: the results
         follow it, and what the user says next is a new turn after them. `turn` is the
         turn of the reply that tells them.
         """
-        results = of_turn(told(self._late.take()), turn.number)
+        results = of_turn(told(taken), turn.number)
         if results:
             self._unanswered = False
         self._add(*results)
 
-    def _add_events(self, turn: TurnRecord) -> None:
-        """Add each waiting event to the history, as the gem is told it.
+    def _add_events(self, turn: TurnRecord, taken: list[PendingEvent]) -> None:
+        """Add the events taken to the history, as the gem is told them.
 
         They follow the late results told with them, and what the user says in the turn
         comes after them. `turn` is the turn of the reply that tells them.
         """
-        events = told_events(self._events.take(), turn.number)
+        events = told_events(taken, turn.number)
         if events:
             self._unanswered = False
         self._add(*events)
@@ -533,9 +542,9 @@ class VoiceConversation:
             # Results and events waiting go in ahead of their words, so the one reply
             # that answers them tells those too.
             if self._late.ready:
-                self._add_late_results(turn)
+                self._add_late_results(turn, self._late.take())
             if self._events.ready:
-                self._add_events(turn)
+                self._add_events(turn, self._events.take())
             # Their words are final as they stand, so they join the history now.
             self._unanswered = True
             self._add(said(transcript, turn=turn.number))
