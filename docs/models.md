@@ -148,7 +148,9 @@ same tool either way, and what a search returns never names the service behind i
   to the gem only: what the user hears or reads is the gem's own reply. It is slower than Parallel's
   ([measured](voice-spec.md#measured-in-live-runs)).
 - **If that fails** (an error, no answer, or 20 seconds gone), Parallel's search is used,
-  and the failure is written to the backend's log as a warning.
+  and the failure is written to the backend's log as a warning. Each try is written to
+  the gem's log as it ends (`search.ran`, see [Observability](observability.md)): which
+  service ran it, how it went, and why it failed, so a fallback shows as two.
 - **On an Anthropic model** a search is always Parallel's.
 - **When it is offered:** on an OpenAI model whenever OpenAI is set up, on an Anthropic
   model only with `PARALLEL_API_KEY`. A search runs as a tool call of ours either way, so

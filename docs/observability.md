@@ -25,6 +25,10 @@ it. Every kind of entry and its fields are in
 - **How did a reply end?** `finished`, `cut` or `failed`, with the error.
 - **What became of a tool call?** Started, then done; or sent to the background when its
   reply was cut, then done, then delivered to the gem, cancelled, or lost to a restart.
+- **Who ran a web search?** Each try is a `search.ran`, written as it ends: the service
+  (`openai`, OpenAI's own built-in search, or `parallel`), the model that ran OpenAI's,
+  how it went and why it failed, how long it took, and how many sources it gave. A
+  fallback is two: the failed `openai` try, then the `parallel` one.
 - **What woke the gem?** An event a watch caught is written down as it comes in
   (`event.came`), with all that is known of it, and again when the gem is told it
   (`event.received`, which names the first by its `seq`). The turn it woke opens `by`
@@ -63,35 +67,38 @@ seq turn kind               of note
   4  1   request.sent       request 1, sent 2 items
   5  1   request.done       "Let me look." and web_search {"query": "Pune weather"}
   6  1   tool.started       call_1, web_search
-  7  1   tool.backgrounded  call_1: the reply was cut, the search carries on
-  8  1   gem.said           "Let me look."
-  9  1   tool.called        call_1
- 10  1   tool.result        call_1: the placeholder, "Still running in the background ..."
- 11  1   turn.closed        cut
- 12  2   turn.opened        by user
- 13  2   user.said          "and the time?"
- 14  2   request.sent       request 2, sent 6 items, think true: a search is still running
- 15  2   request.done       "Noon."
- 16  2   gem.said           "Noon."
- 17  2   turn.closed        finished
- 18  1   tool.done          call_1, done in the background, with its result
- 19  -   tool.called        a stub that delivers call_1's result
- 20  -   tool.result        the result
- 21  3   turn.opened        by background_result
- 22  3   request.sent       request 3, sent 9 items
- 23  3   request.done       "It is sunny in Pune."
- 24  3   gem.said           "It is sunny in Pune."
- 25  3   turn.closed        finished
+  7  1   search.ran         call_1, attempt 1, openai (6 Luna): failed, with why
+  8  1   tool.backgrounded  call_1: the reply was cut, the search carries on
+  9  1   gem.said           "Let me look."
+ 10  1   tool.called        call_1
+ 11  1   tool.result        call_1: the placeholder, "Still running in the background ..."
+ 12  1   turn.closed        cut
+ 13  2   turn.opened        by user
+ 14  2   user.said          "and the time?"
+ 15  2   request.sent       request 2, sent 6 items, think true: a search is still running
+ 16  2   request.done       "Noon."
+ 17  2   gem.said           "Noon."
+ 18  2   turn.closed        finished
+ 19  1   search.ran         call_1, attempt 2, parallel: done, 1 source
+ 20  1   tool.done          call_1, done in the background, with its result
+ 21  -   tool.called        a stub that delivers call_1's result
+ 22  -   tool.result        the result
+ 23  3   turn.opened        by background_result
+ 24  3   request.sent       request 3, sent 9 items
+ 25  3   request.done       "It is sunny in Pune."
+ 26  3   gem.said           "It is sunny in Pune."
+ 27  3   turn.closed        finished
 ```
 
 The search can be read from start to end by its `call_id`, though its entries are spread
-over three turns, and each still names the turn that made it. A request on a real
+over three turns, and each still names the turn that made it. It fell back: OpenAI's own
+search failed (the stand-in has none), and Parallel's ran. A request on a real
 model ends like this. The tokens here are made up; the cost is what
 [`prices.py`](../app/entities/prices.py) works out for them on 6 Luna:
 
 ```json
 {
-  "seq": 23, "at": "2026-11-22T16:47:26.912Z", "kind": "request.done", "turn": 3,
+  "seq": 25, "at": "2026-11-22T16:47:26.912Z", "kind": "request.done", "turn": 3,
   "request": 3, "attempt": 1, "outcome": "done",
   "text": "It is sunny in Pune.", "calls": [],
   "first_token_at": "2026-11-22T16:47:25.804Z",
@@ -109,7 +116,7 @@ entry it is, at the moment it is final.
 | | Kinds | Sent to a model? |
 | --- | --- | --- |
 | **What the gem remembers** | `user.said`, `note.written`, `gem.said`, `tool.called`, `tool.result`, `event.received` | Yes. The gem's conversation is these entries since the latest reset, in order, and nothing else |
-| **What happened** | `call.opened`, `call.closed`, `gem.reset`, `turn.opened`, `turn.closed`, `settings.changed`, `cache.cold`, `compaction.started`, `context.compacted`, `compaction.ended`, `request.sent`, `request.done`, `tool.started`, `tool.backgrounded`, `tool.done`, `event.came`, `watch.added`, `watch.removed` | Never, but the `summary` of the `context.compacted` in force (the latest since the latest reset), which is sent in place of what it sums up |
+| **What happened** | `call.opened`, `call.closed`, `gem.reset`, `turn.opened`, `turn.closed`, `settings.changed`, `cache.cold`, `compaction.started`, `context.compacted`, `compaction.ended`, `request.sent`, `request.done`, `tool.started`, `tool.backgrounded`, `search.ran`, `tool.done`, `event.came`, `watch.added`, `watch.removed` | Never, but the `summary` of the `context.compacted` in force (the latest since the latest reset), which is sent in place of what it sums up |
 
 So the log is not a copy kept beside the conversation: it *is* the conversation, with
 everything else that happened written in between. A `gem.reset` is where the user reset
@@ -167,7 +174,7 @@ that none tells is waiting (see [the contract](chat-contract.md#an-event)).
 
 ```bash
 curl -s localhost:8000/v1/gems/$GEM/log | jq '.entries[] | {seq, kind, turn}'
-curl -s localhost:8000/v1/gems/$GEM/log/22/sent | jq '.items | length'
+curl -s localhost:8000/v1/gems/$GEM/log/24/sent | jq '.items | length'
 ```
 
 ## What it does not show yet
@@ -176,8 +183,10 @@ curl -s localhost:8000/v1/gems/$GEM/log/22/sent | jq '.items | length'
   reply starts is tried up to twice more, unseen; the log shows one request, and its
   wait for the first token includes the tries before.
 - **Speech.** Speech-to-text and text-to-speech have their own times and their own cost,
-  and are not written down yet. Nor is the cost of a web search, Parallel's or OpenAI's
-  own (whose request is not written down either).
+  and are not written down yet.
+- **The cost of a web search.** Which service ran each try is written down
+  (`search.ran`), but not what it cost, Parallel's or OpenAI's own (whose request and
+  tokens are not written down either).
 - **The tokens of a reply cut while the model was still producing.**
 - **Thinking a provider does not hand over**, and whatever the ChatGPT proxy does on its
   own side.

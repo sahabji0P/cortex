@@ -86,13 +86,15 @@ seq turn kind               of note
   4  1   request.sent       request 1, sent 2 items
   5  1   request.done       "Let me look." and web_search {"query": "Pune weather"}
   6  1   tool.started       call_1, web_search
-  7  1   tool.backgrounded  call_1: the reply was cut, the search carries on
- 11  1   turn.closed        cut
- 13  2   user.said          "and the time?"
- 14  2   request.sent       request 2, sent 6 items, think true: a search is still running
- 18  1   tool.done          call_1, done in the background, with its result
- 21  3   turn.opened        by background_result
- 24  3   gem.said           "It is sunny in Pune."
+  7  1   search.ran         call_1, attempt 1, openai (6 Luna): failed, with why
+  8  1   tool.backgrounded  call_1: the reply was cut, the search carries on
+ 12  1   turn.closed        cut
+ 14  2   user.said          "and the time?"
+ 15  2   request.sent       request 2, sent 6 items, think true: a search is still running
+ 19  1   search.ran         call_1, attempt 2, parallel: done, 1 source
+ 20  1   tool.done          call_1, done in the background, with its result
+ 23  3   turn.opened        by background_result
+ 26  3   gem.said           "It is sunny in Pune."
 ```
 
 - **Exactly what was sent**: `GET /v1/gems/{id}/log/{seq}/sent` rebuilds any request,
@@ -102,8 +104,9 @@ seq turn kind               of note
 - **Live**: send `log.watch` on the socket and each entry arrives as it is written.
 - **Free for the reply**: writing the log never holds a reply up and never fails one,
   and the model is sent the same with it or without it.
-- **Not yet in it**: speech-to-text, speech and search, with their cost, and the retries
-  a provider's library makes on its own.
+- **Which service ran each web search**, and every fallback: one `search.ran` per try.
+- **Not yet in it**: speech-to-text and speech, with their cost, the cost of a web
+  search, and the retries a provider's library makes on its own.
 
 [Observability](docs/observability.md) has the whole trace, the promises the log keeps,
 and how to read it.
