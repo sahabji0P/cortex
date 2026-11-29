@@ -142,8 +142,9 @@ async def setup() -> AsyncGenerator[_Setup]:
         mcp=mcp,
         gems=gems,
         connections=ConnectionEntityClass(docdb=adapter, mcp=mcp, gems=gems),
-        one=await gems.create(name="Gem One", model="6 Luna"),
-        two=await gems.create(name="Gem Two", model="6 Luna"),
+        # No web search: the tools here are the connections' alone.
+        one=await gems.create(name="Gem One", model="6 Luna", tools=[]),
+        two=await gems.create(name="Gem Two", model="6 Luna", tools=[]),
     )
     yield made
     await mcp.close()

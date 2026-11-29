@@ -6,10 +6,11 @@ Run from the repository root (needs PARALLEL_API_KEY and the model's own key in 
     uv run python -m scripts.voice_pipeline_check "Haiku 5.5"  # or any other model's name
     uv run python -m scripts.voice_pipeline_check "6 Luna" 17 10  # scenario 17 alone, 10 times
 
-The model and the web search are real. Speech is faked with the test suite's stand-ins:
-every word takes exactly one second to say and the clock is moved by hand, so each
-scenario decides how much of a reply was "heard". Every request the model is sent is
-recorded and checked for the rule that earlier input is never changed.
+The model and the web search are real. The search is Parallel's on every model, even an
+OpenAI one, so that a scenario can hold it back or make it fail. Speech is faked with the
+test suite's stand-ins: every word takes exactly one second to say and the clock is moved
+by hand, so each scenario decides how much of a reply was "heard". Every request the
+model is sent is recorded and checked for the rule that earlier input is never changed.
 
 Each line of output is PASS or CHECK. CHECK means look at it: a model's wording varies,
 and some checks are about what it said. A scenario that does not finish is a CHECK too,

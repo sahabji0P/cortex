@@ -329,6 +329,11 @@ class _LLM:
         """The next request may send results of the one before it expired, and only it."""
         self._cold = True
 
+    async def search_web(self, **request: Any) -> Any:
+        # Every search in these tests goes to the stand-in for Parallel's, as one does
+        # when OpenAI's own search fails (see `tools.py`).
+        raise RuntimeError("OpenAI's own search is not scripted here")
+
     async def stream_response(self, **request: Any) -> Any:
         sent = [dict(item) for item in request["input"]]
         same = [
@@ -1032,7 +1037,22 @@ async def test_a_changed_gem_applies_from_the_next_message() -> None:
     await _close(socket, linked)
 
 
-async def test_a_gem_without_search_or_without_the_key_is_offered_no_tools() -> None:
+async def test_a_claude_gem_without_parallels_key_is_offered_no_tools() -> None:
+    claude = _KeyedClaude([_text("Hi."), _final()])
+    setup = await _chat(model="Haiku 5.5", search=_Search(configured=False))
+    setup = setup.again(openai=_NoKey(), anthropic=claude)
+    socket, linked = await _open(setup.service())
+
+    socket.send(setup.gem.id, "hello")
+    await socket.until("chat.done")
+
+    [request] = claude.requests
+    assert request["tools"] == []
+    await _close(socket, linked)
+
+
+async def test_an_openai_gem_without_parallels_key_still_searches() -> None:
+    # Its searches are OpenAI's own (see `tools.py`).
     setup = await _chat(_said("Hi."), search=_Search(configured=False))
     socket, linked = await _open(setup.service())
 
@@ -1040,7 +1060,7 @@ async def test_a_gem_without_search_or_without_the_key_is_offered_no_tools() -> 
     await socket.until("chat.done")
 
     [request] = setup.llm.requests
-    assert _tool_names(request) == []
+    assert _tool_names(request) == ["web_search", "cancel_tool_call"]
     # What the gem is told does not depend on the tools it is offered.
     assert request["instructions"] == _told(
         "Gem One", "You look after the user's personal finances."
