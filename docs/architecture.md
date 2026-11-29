@@ -205,15 +205,15 @@ writing.
 4. **When the user asks, everything is sent summed up.** A compaction has the gem's own
    model write a summary of the whole conversation, in one plain call of its own: our
    instructions, the items its next reply would be sent (with no check for a cold start:
-   it reads no cache), a plain message that asks for the summary, no tool use, no
-   cache, and JSON held to a schema. The backend writes the
+   it reads no cache), a line of ours that marks where the conversation ends and asks
+   nothing, no tool use, no cache, and JSON held to a schema. The backend writes the
    summary from that JSON, and adds the identifiers and the user's own words, copied
    exactly. From then on every request is sent that summary, as one line of ours, then
    only what was remembered after the compaction's request, whole. The first request
    after it starts cold (rule 3). The summary, and in the compaction's own request our
-   instructions and the message that asks for it, are the only things sent that are not
-   something the gem remembers. What is stored never changes, and each request
-   again starts with the whole of the one before. A compaction is no turn: it is
+   instructions and the line that closes the conversation, are the only things sent
+   that are not something the gem remembers. What is stored never changes, and each
+   request again starts with the whole of the one before. A compaction is no turn: it is
    written down from `compaction.started` to `compaction.ended`, and its summary as
    `context.compacted`
    ([`compaction.py`](../app/entities/compaction.py), and

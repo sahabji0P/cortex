@@ -34,15 +34,16 @@ read in full, at the plain input price, and writes a summary of about
 the cache, about `AFTER_ESTIMATE` tokens.
 
 The summary request is one plain call of the gem's own model, not a reply. It is told
-our instructions (`INSTRUCTIONS`), not the gem's, and sent the items the gem's next
-request would be, then one plain user message that asks for the summary (`ASK`). It
-may not call a tool, is not cached, and writes JSON held to `SCHEMA`: a list of points
-for each heading, with room to write it (`SUMMARY_TOKENS`). What does not fit the schema
-fails the compaction (`read`). The code writes the summary from the fields (`written`):
-a line of ours, the points under their headings, then two sections of its own, taken
-from the part it replaces: identifiers copied exactly, and the user's own words, quoted
-exactly. Writing it reads the whole of that part, so it runs off the event loop
-(see `compaction_ent.py`).
+our instructions (`INSTRUCTIONS`), not the gem's, which say the whole job, and sent the
+items the gem's next request would be, then one fixed line of ours that marks where the
+conversation ends (`END`). That line asks nothing, and is never the user's: the job is
+in the instructions and the schema alone. It may not call a tool, is not cached, and
+writes JSON held to `SCHEMA`: a list of points for each heading, with room to write it
+(`SUMMARY_TOKENS`). What does not fit the schema fails the compaction (`read`). The code
+writes the summary from the fields (`written`): a line of ours, the points under their
+headings, then two sections of its own, taken from the part it replaces: identifiers
+copied exactly, and the user's own words, quoted exactly. Writing it reads the whole of
+that part, so it runs off the event loop (see `compaction_ent.py`).
 """
 
 import json
@@ -56,8 +57,8 @@ from app.entities.prices import cost
 
 __all__ = [
     "AFTER_ESTIMATE",
-    "ASK",
     "COMPACT_OVER",
+    "END",
     "HEADINGS",
     "INSTRUCTIONS",
     "SCHEMA",
@@ -65,7 +66,7 @@ __all__ = [
     "SUMMARY_TOKENS",
     "Compacted",
     "anything_new",
-    "asked",
+    "closing",
     "costs",
     "read",
     "size",
@@ -97,8 +98,8 @@ _FIELDS: tuple[tuple[str, str, str], ...] = (
     (
         "open",
         "Open",
-        "Where the conversation left off: what was asked last, what is pending, and "
-        "what was to happen next.",
+        "Where the conversation itself left off: what was asked or said last in it, what "
+        "is pending, and what was to happen next.",
     ),
     (
         "exact_details",
@@ -121,16 +122,23 @@ SCHEMA: dict[str, object] = {
     "additionalProperties": False,
 }
 
-# What the model is told, in place of the gem's instructions.
-INSTRUCTIONS = """\
+# The line of ours that closes the conversation in the summary request. It asks nothing:
+# on Anthropic it is what makes the request end on the user's side, as it must.
+END = "End of the conversation."
+
+# What the model is told, in place of the gem's instructions: the whole job.
+INSTRUCTIONS = f"""\
 You sum up a conversation between a user and an assistant. The conversation is about to \
 be replaced by your summary: from then on, the summary is all the assistant has of it. \
 Summarise the whole conversation, the latest exchange included, so that it can be \
 carried on from the summary alone.
 
+- The conversation is everything before the line "{END}". That line is ours, not the \
+user's or the assistant's: it only marks where the conversation ends, and asks nothing. \
+Never mention it, or the summary you are writing.
 - Keep names, numbers, dates, amounts and promises exactly as they were.
-- Under "open", say where the conversation left off: what was asked last, and what was \
-to happen next.
+- Under "open", say where the conversation itself left off: what was asked or said last \
+in it, whether it was answered, and what was to happen next.
 - Under "unverified", put what was assumed or said and never checked.
 - Not every line is the user's. Some are notes from the system the assistant runs in \
 (the date and the time, a call starting or ending, an event that came in), some in \
@@ -140,9 +148,6 @@ user only with what the user said.
 matters.
 - Write each point short and plain. Leave a field empty when there is nothing for it.
 """
-
-# What asks for the summary: a plain message, after the whole conversation.
-ASK = "Summarise the conversation above."
 
 # What the summary is sent under, in the line of ours that carries it. The app knows a
 # summary by it.
@@ -189,9 +194,9 @@ class Compacted(NamedTuple):
     through: int
 
 
-def asked() -> Item:
-    """The message that asks for the summary."""
-    return Message(role="user", content=ASK)
+def closing() -> Item:
+    """The line of ours that marks where the conversation ends, in a summary request."""
+    return Message(role="developer", content=END)
 
 
 def summed_up(summary: str) -> Item:

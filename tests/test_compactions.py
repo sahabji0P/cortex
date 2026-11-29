@@ -25,7 +25,7 @@ from app.entities.compaction import (
     SCHEMA,
     SUMMARY_TOKENS,
     Compacted,
-    asked,
+    closing,
     costs,
     size,
     summed_up,
@@ -173,15 +173,15 @@ async def test_a_compaction_sums_up_everything_before_its_own_request(
     compacted = await setup.compactions.compact(str(setup.gem.id))
 
     assert compacted == Compacted(_SUMMARY, await _asked_at(setup))
-    # The summary request was sent what the next reply would be, then a plain message
-    # that asks for it, as one call: our instructions, tool use off, JSON to a schema.
+    # The summary request was sent what the next reply would be, then our line that
+    # closes it, as one call: our instructions, tool use off, JSON to a schema.
     summary_request = setup.llm.requests[-1]
     assert summary_request["input"][:-1] == setup.llm.requests[-2]["input"] + [
         {"role": "assistant", "content": "Three."}
     ]
     assert summary_request["input"][-1] == {
-        "role": "user",
-        "content": "Summarise the conversation above.",
+        "role": "developer",
+        "content": "End of the conversation.",
     }
     assert summary_request["instructions"] == INSTRUCTIONS
     assert summary_request["instructions"] != setup.llm.requests[-2]["instructions"]
@@ -329,7 +329,7 @@ async def test_what_the_summary_request_was_sent_is_read_back_exactly(
 
     assert read["exact"]
     assert read["items"] == setup.llm.requests[-1]["input"]
-    assert read["items"][-1] == asked()
+    assert read["items"][-1] == closing()
     # Our instructions, not the gem's. On OpenAI it is told of the tools in force.
     assert read["instructions"] == [{"name": "compaction", "text": INSTRUCTIONS}]
     reply = [e for e in _of(await _log(setup), "request.sent") if e["seq"] < sent["seq"]][-1]
@@ -356,7 +356,7 @@ async def _compacted_the_old_way(
         setup.conversations.let_go(gem_key(str(gem_id)))
     turn = log.turn_number(gem_id)
     record.note("turn.opened", turn, {"by": "compaction", "mode": "chat"})
-    items = [*setup.conversations.sent(record, stored, changed=False), asked()]
+    items = [*setup.conversations.sent(record, stored, changed=False), closing()]
     request = record.request(turn, items, False)
     request.done(
         json.dumps(_fields(_POINT)), [], Usage(input=3000, cache_read=0, cache_write=0, output=9)
@@ -379,10 +379,10 @@ async def test_a_compaction_written_the_old_way_still_reads(
     setup.llm.then(_said("Four."))
     service = GemsServiceV1Class(setup.gems, setup.conversations)
 
-    # `/sent` knows its request by its turn: ours, and the message that asks, last.
+    # `/sent` knows its request by its turn: ours, and the line that closes it, last.
     read = await service.get_log_sent(gem_id, line)
     assert read["exact"]
-    assert read["items"][-1] == asked()
+    assert read["items"][-1] == closing()
     assert read["instructions"] == [{"name": "compaction", "text": INSTRUCTIONS}]
     # Its request was billed for what it summed up, which the next one is not sent.
     assert (await setup.compactions.context(gem_id)).tokens < 3000

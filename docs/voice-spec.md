@@ -450,17 +450,21 @@ Its instructions are these
 ```
 You sum up a conversation between a user and an assistant. The conversation is about to be replaced by your summary: from then on, the summary is all the assistant has of it. Summarise the whole conversation, the latest exchange included, so that it can be carried on from the summary alone.
 
+- The conversation is everything before the line "End of the conversation.". That line is ours, not the user's or the assistant's: it only marks where the conversation ends, and asks nothing. Never mention it, or the summary you are writing.
 - Keep names, numbers, dates, amounts and promises exactly as they were.
-- Under "open", say where the conversation left off: what was asked last, and what was to happen next.
+- Under "open", say where the conversation itself left off: what was asked or said last in it, whether it was answered, and what was to happen next.
 - Under "unverified", put what was assumed or said and never checked.
 - Not every line is the user's. Some are notes from the system the assistant runs in (the date and the time, a call starting or ending, an event that came in), some in tags, and some are tool calls and their results. Use what they say, but credit the user only with what the user said.
 - If the conversation opens with an earlier summary, carry forward what in it still matters.
 - Write each point short and plain. Leave a field empty when there is nothing for it.
 ```
 
-After the whole conversation comes one plain user message:
-`Summarise the conversation above.` It may not call a tool, and writes JSON with one
-list of strings for each field, every field required and no other allowed:
+After the whole conversation comes one line of ours, `End of the conversation.` (`END`),
+sent as our other lines are: a developer message on OpenAI, a note in a user turn on
+Anthropic, which so ends the request on the user's side, after the gem's own reply too.
+It asks nothing: the job is in the instructions and the schema. It may not call a
+tool, and writes JSON with one list of strings for each field, every field required and
+no other allowed:
 
 | Field | Heading in the summary | What goes in it (the schema's description) |
 | --- | --- | --- |
@@ -557,8 +561,19 @@ measurements, not guarantees. All but scenario 17 and the deferred tools were ru
   2026). With the gem's instructions and the ask sent as a note (`<note>` in a user
   message), the model would not write the summary in 9 of 9 runs on one short
   conversation: "I won't write that summary", then a short account of where things
-  stood. It took the ask for a request injected into the conversation. So the ask is a
-  plain user message, and the job is said in instructions of ours.
+  stood. It took the ask for a request injected into the conversation. So the job is
+  said in instructions of ours, and nothing in the conversation asks for it.
+- **A closing user message was read as the user's** (gpt-6-luna through the ChatGPT
+  proxy, in writing, 29 November 2026). With the job in our instructions and the
+  conversation closed by a plain user message, `Summarise the conversation above.`,
+  one run wrote under "Open": "The user asked for a summary of the conversation; this
+  summary fulfills that request." In 7 runs of our own on the code before the change
+  (gpt-6-luna 6, Haiku 5.5 1) it did not happen. With the conversation closed by
+  `End of the conversation.` instead, a line of ours that asks nothing, every run wrote
+  under "Open" where the conversation itself left off, and none named a summary or the
+  line: Haiku 5.5 4 of 4 (about 1,300 to 1,430 tokens read in full, $0.0003 each) and
+  gpt-6-luna 3 of 3 (about 810 to 860, $0.00014 each), on two short made-up
+  conversations, each ending on the gem's own reply.
 - **A cold start writes once, then is read** (Haiku 5.5, in writing, 26 November 2026).
   A conversation of a long note and one long search result: the first reply wrote
   21,261 tokens to the cache. With the clock moved on six minutes, the next reply started

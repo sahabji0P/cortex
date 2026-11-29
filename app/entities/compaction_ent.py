@@ -9,7 +9,7 @@ the conversation as it is stored, and is refused if the gem remembers nothing ne
 the compaction in force or its last reset. Then it builds the gem's next request as a
 reply in writing would (see `ChatEntityClass.next_request`), but for the cold start: it
 reads no cache, so none is checked for, and it is sent with the expiry already in force.
-It sends that, with a plain message that asks for the summary after it, as one call of
+It sends that, with a fixed line of ours that marks its end after it, as one call of
 its own: our instructions in place of the gem's, no tool use, no cache marks, and JSON
 held to a schema (see `compaction.py`). The first request after it starts cold for it.
 What does not fit the schema fails it, as a refusal does. A compaction is no turn, and
@@ -56,7 +56,7 @@ from app.entities.compaction import (
     SUMMARY_TOKENS,
     Compacted,
     anything_new,
-    asked,
+    closing,
     costs,
     read,
     size,
@@ -317,7 +317,7 @@ class CompactionEntityClass:
         made = await self._chat.next_request(
             ready, key, stored, mode=stored.mode, record=record, check_cold=False
         )
-        items = [*made.sent, asked()]
+        items = [*made.sent, closing()]
         request = compaction.sent(items)
         # Everything remembered before the request is in it, and summed up.
         line = request.seq

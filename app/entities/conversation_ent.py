@@ -48,7 +48,7 @@ from bson import ObjectId
 
 from app.core.errors import ConflictError, NotFoundError
 from app.entities.cold_start import CACHE_LIFETIME, Cache, Numbered, cold
-from app.entities.compaction import INSTRUCTIONS, Compacted, asked, view
+from app.entities.compaction import INSTRUCTIONS, Compacted, closing, view
 from app.entities.conversation_store import EVENT_RECEIVED, ConversationStoreClass, Remembered
 from app.entities.gem_ent import GemEntityClass
 from app.entities.gem_log import LogEntityClass, Recording
@@ -450,8 +450,8 @@ class ConversationEntityClass:
         the request's own since the gem was last reset, in order, as the latest cold
         start and the latest compaction before it had them sent (see `cold_start.py` and
         `compaction.py`). With them come the model, instructions and tools in force. A
-        compaction's own request was sent one more message, the one that asks for the
-        summary, and our instructions in place of the gem's, and the tools only where
+        compaction's own request was sent one more line of ours, the one that marks where
+        the conversation ends, and our instructions in place of the gem's, and the tools only where
         the history needed them (see `model.tools_declared`). `exact` is False if the
         items do not come to the count the request wrote down: an entry before it was
         lost. Raises `NotFoundError` if `seq` is not a request of this gem.
@@ -469,7 +469,7 @@ class ConversationEntityClass:
         items = view(numbered(remembered), cache.before, compacted)
         settings = await self._settings(found, upto=seq)
         if await self._store.of_compaction(found, request):
-            items.append(asked())
+            items.append(closing())
             settings["instructions"] = [{"name": "compaction", "text": INSTRUCTIONS}]
             model, tools = settings["model"], settings["tools"]
             names = {str(tool["name"]) for tool in cast("list[dict[str, Any]]", tools or [])}
