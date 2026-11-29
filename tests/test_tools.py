@@ -150,6 +150,20 @@ async def test_a_failure_goes_back_to_the_model_as_text() -> None:
     assert shown == ["running a with {}"]
 
 
+async def test_a_tool_that_needs_its_calls_id_is_given_it() -> None:
+    async def run(arguments: str) -> str:
+        return "no id"
+
+    async def run_called(arguments: str, call_id: str) -> str:
+        return f"{call_id} with {arguments}"
+
+    toolbox = Toolbox([Tool(_spec("a"), run, run_called=run_called)])
+
+    assert await toolbox.run("a", "{}", show=print, call_id="call_1") == "call_1 with {}"
+    # Run with no id, as a test may, it runs as any other tool.
+    assert await toolbox.run("a", "{}", show=print) == "no id"
+
+
 async def test_a_call_of_a_tool_that_is_not_there_says_so() -> None:
     assert await Toolbox().run("web_search", "{}", show=print) == "Unknown tool: web_search"
 
