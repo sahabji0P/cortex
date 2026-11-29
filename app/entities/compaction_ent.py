@@ -200,8 +200,11 @@ class CompactionEntityClass:
             darbar = (await self._darbar.read()).text
             layers = instruction_layers(darbar=darbar, gem=gem, model_needs=own_instructions(name))
             key = gem_key(gem_id)
-            tools = await self._chat.toolbox(gem, key, [entry.item for entry in entries])
-            self._conversations.let_go(key)
+            try:
+                tools = await self._chat.toolbox(gem, key, [entry.item for entry in entries])
+            finally:
+                # Reading the tools keeps the gem's conversation: nothing is to hold it now.
+                self._conversations.let_go(key)
             tokens = size(joined(layers), items, tools.specs)
         cache_until = await self._conversations.cache_until(found, cache)
         if compacted_since(cache):

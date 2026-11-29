@@ -1081,6 +1081,21 @@ async def test_the_context_says_its_size_when_the_cache_expires_and_when_to_comp
     await _close(socket, linked)
 
 
+async def test_the_context_keeps_nothing_of_the_gem_when_its_tools_cannot_be_read() -> None:
+    setup = await _chat()
+    compactions = await _compactions(setup)
+
+    class _Broken:
+        async def tools_for(self, gem_id: ObjectId) -> list[Any]:
+            raise RuntimeError("the connections cannot be read")
+
+    setup.chat._connections = cast("Any", _Broken())
+
+    with pytest.raises(RuntimeError):
+        await compactions.context(str(setup.gem.id))
+    assert setup.conversations.find(gem_key(str(setup.gem.id))) is None
+
+
 async def test_the_size_starts_from_what_the_latest_request_was_billed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
