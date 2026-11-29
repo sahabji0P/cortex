@@ -93,7 +93,8 @@ class GemsModels:
                 """A compaction: what came before `through` is sent as `summary` from now on."""
 
                 summary: str
-                # The number of the first log entry still sent whole.
+                # The seq of its own `request.sent`: remembered entries from it on are
+                # sent whole.
                 through: int
 
             class Context(BaseModel):

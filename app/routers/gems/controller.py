@@ -53,8 +53,9 @@ async def compact_gem(
 
     Allowed whenever the gem is between turns, warm or cold. A reply being written is
     not cut: it is done first. Refused with 409 while the gem is in a call, or when
-    there is nothing to compact. 502 if the summary could not be written: nothing
-    changes then.
+    there is nothing to compact. 502 if the summary could not be written, and 500 if
+    it was written but could not be stored: nothing changes then. 404 for a gem that
+    is not there.
     """
     return await service.compact_gem(gem_id)
 

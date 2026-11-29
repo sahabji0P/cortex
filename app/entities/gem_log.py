@@ -76,7 +76,8 @@ order of time: started, backgrounded, done, and then delivered, or cancelled, or
 as lost after a restart (a stub whose `source` is `lost-call`).
 
 - `context.compacted`  the conversation was compacted (see `compaction.py`): `summary`,
-                     `through` (the first entry still sent whole), `by` (always the
+                     `through` (the seq of its own `request.sent`: remembered
+                     entries from it on are sent whole), `by` (always the
                      `user`) and `compaction`. No turn (an older one is in its
                      compaction's turn, and names no compaction).
                      From here on, what the gem remembers before `through` is sent as

@@ -179,7 +179,11 @@ _TOO_LONG = re.compile(rf"\S{{{_LONGEST + 1},}}")
 
 
 class Compacted(NamedTuple):
-    """The compaction in force: the summary, and the first entry still sent whole."""
+    """The compaction in force: the summary, and its line.
+
+    `through` is the number of its own `request.sent`: remembered entries from it on
+    are sent whole.
+    """
 
     summary: str
     through: int

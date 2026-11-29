@@ -391,7 +391,8 @@ class ChatEntityClass:
         darbar = (await self._darbar.read()).text
         layers = instruction_layers(darbar=darbar, gem=gem, model_needs=model.own_instructions)
         # What happens in the reply is written down in the gem's log. Any change to what
-        # its requests are made with is written first, before the reply's turn opens.
+        # its requests are made with is written first: before a reply's turn opens, or
+        # before a compaction's request is made, which builds its request here too.
         if record is None:
             record = self._conversations.recording(gem.id, mode)
         changed = record.describe(
