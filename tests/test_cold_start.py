@@ -43,7 +43,7 @@ def test_a_gem_with_no_request_since_its_reset_is_never_cold() -> None:
 def test_it_is_cold_once_the_providers_cache_has_certainly_gone(
     provider: Provider, lifetime: timedelta
 ) -> None:
-    cache = Cache(sent=7, sent_at=_SENT_AT)
+    cache = Cache(sent=7, cached=7, sent_at=_SENT_AT)
 
     assert cold(cache, provider, changed=False, now=_SENT_AT + lifetime) is None
     after = _SENT_AT + lifetime + timedelta(seconds=1)
@@ -51,7 +51,7 @@ def test_it_is_cold_once_the_providers_cache_has_certainly_gone(
 
 
 def test_a_change_of_settings_is_a_cold_start_however_soon() -> None:
-    cache = Cache(sent=7, sent_at=_SENT_AT)
+    cache = Cache(sent=7, cached=7, sent_at=_SENT_AT)
 
     assert cold(cache, "Anthropic", changed=True, now=_SENT_AT) == "settings"
     # Both: the change is the reason.
@@ -60,8 +60,9 @@ def test_a_change_of_settings_is_a_cold_start_however_soon() -> None:
 
 
 def test_a_compaction_since_the_last_request_is_a_cold_start_however_soon() -> None:
-    # The last request (7) was the compaction's own; the compaction was stored after it.
-    cache = Cache(sent=7, sent_at=_SENT_AT, compacted=9)
+    # The last request (7) was the compaction's own, the one before it (5) a reply's;
+    # the compaction was stored after it.
+    cache = Cache(sent=7, cached=5, sent_at=_SENT_AT, compacted=9)
 
     assert cold(cache, "Anthropic", changed=False, now=_SENT_AT) == "compaction"
     # The settings come first, then the compaction, then the time.
@@ -69,14 +70,31 @@ def test_a_compaction_since_the_last_request_is_a_cold_start_however_soon() -> N
     assert cold(cache, "Anthropic", changed=True, now=later) == "settings"
     assert cold(cache, "Anthropic", changed=False, now=later) == "compaction"
     # A request after the compaction is no compaction since: only the time can say.
-    after = cache._replace(sent=11)
+    after = cache._replace(sent=11, cached=11)
     assert cold(after, "Anthropic", changed=False, now=_SENT_AT) is None
     assert cold(after, "Anthropic", changed=False, now=later) == "quiet"
 
 
+def test_a_compaction_that_failed_after_a_stored_one_hides_nothing() -> None:
+    # A compaction was stored (9), something was remembered, and a second compaction's
+    # request (12) failed: no reply's request since the first still reads no cache.
+    cache = Cache(sent=12, cached=5, sent_at=_SENT_AT, compacted=9)
+
+    assert cold(cache, "Anthropic", changed=False, now=_SENT_AT) == "compaction"
+
+
+def test_a_compaction_with_no_reply_since_the_reset_still_starts_cold() -> None:
+    # The only request since the reset was the compaction's own (7), stored at 9.
+    cache = Cache(sent=7, compacted=9)
+
+    assert cold(cache, "Anthropic", changed=False, now=_SENT_AT) == "compaction"
+    # With no compaction either, nothing could be cached, and nothing is quiet.
+    assert cold(Cache(sent=7), "Anthropic", changed=False, now=_SENT_AT) is None
+
+
 def test_with_nothing_sent_since_the_latest_cold_start_it_is_not_cold_again() -> None:
     # A call that opened cold and was hung up before anyone spoke sent nothing.
-    cache = Cache(sent=7, sent_at=_SENT_AT, before=7)
+    cache = Cache(sent=7, cached=7, sent_at=_SENT_AT, before=7)
     later = _SENT_AT + timedelta(hours=1)
 
     assert cold(cache, "Anthropic", changed=False, now=later) is None

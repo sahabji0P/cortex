@@ -193,8 +193,7 @@ writing.
    the same, so a prompt cache stays valid. One consequence: what the model said before
    a tool call is kept whole once it is sent back with the result, even if the user cut
    it off part-way. **One exception: a cold start.** Once the provider's cache has
-   gone (its model, instructions or tools changed, the conversation was compacted, or
-   the gem was quiet longer than the cache lasts), everything is sent at full price
+   gone ([when](chat-contract.md#a-cold-start)), everything is sent at full price
    anyway. So then, and
    only then, long tool results that were sent before are sent expired: a fixed line in
    place of their output. Some results are never expired

@@ -27,13 +27,15 @@ from app.entities.compaction import (
     Compacted,
     asked,
     costs,
+    size,
     summed_up,
     written,
 )
 from app.entities.compaction_ent import CompactionEntityClass
 from app.entities.conversation_ent import gem_key
 from app.entities.darbar_ent import DarbarEntityClass
-from app.entities.model import Structured, Usage
+from app.entities.history import Added
+from app.entities.model import Item, Message, Structured, Usage
 from app.main import app
 from app.routers.gems.service import GemsServiceV1Class, get_gems_service_v1
 from app.routers.link.service import LinkServiceV1Class
@@ -41,6 +43,7 @@ from tests.test_chat import (
     _chat,
     _close,
     _eventually_asked,
+    _KeyedClaude,
     _open,
     _said,
 )
@@ -334,10 +337,13 @@ async def test_what_the_summary_request_was_sent_is_read_back_exactly(
     await _close(setup.socket, setup.linked)
 
 
-async def _compacted_the_old_way(setup: Any, *, described: bool = False) -> tuple[int, int]:
+async def _compacted_the_old_way(
+    setup: Any, *, described: bool = False, failed: bool = False
+) -> tuple[int, int]:
     """A compaction as an older backend wrote it: in a turn of its own, opened `by`
     `compaction`, with its `context.compacted` in that turn. Its request's number, and
-    its turn's. `described`: it writes down a change of settings first, as it did."""
+    its turn's. `described`: it writes down a change of settings first, as it did.
+    `failed`: it wrote no `context.compacted`."""
     gem_id = ObjectId(str(setup.gem.id))
     log = setup.conversations.log
     stored = await setup.conversations.load(gem_id)
@@ -355,9 +361,10 @@ async def _compacted_the_old_way(setup: Any, *, described: bool = False) -> tupl
     request.done(
         json.dumps(_fields(_POINT)), [], Usage(input=3000, cache_read=0, cache_write=0, output=9)
     )
-    record.note(
-        "context.compacted", turn, {"summary": _SUMMARY, "through": request.seq, "by": "user"}
-    )
+    if not failed:
+        record.note(
+            "context.compacted", turn, {"summary": _SUMMARY, "through": request.seq, "by": "user"}
+        )
     record.note("turn.closed", turn, {"outcome": "finished", "error": None})
     await log.written()
     return request.seq, turn
@@ -411,6 +418,28 @@ async def test_a_change_of_settings_in_a_compaction_written_the_old_way_starts_c
 
     [cold] = _of(await _log(setup), "cache.cold")[colds:]
     assert cold["reason"] == "settings"
+    await _close(socket, linked)
+
+
+async def test_a_failed_compaction_written_the_old_way_keeps_no_cache_alive(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    setup = await _a_new_sitting(monkeypatch)
+    replied_at = _START + timedelta(minutes=31)
+    setup.move(replied_at + timedelta(minutes=29))
+    line, _ = await _compacted_the_old_way(setup, failed=True)
+    await _close(setup.socket, setup.linked)
+
+    # After a restart, its request, in a turn, is known as a compaction's own: the cache
+    # is as old as the reply before it, and gone a minute later.
+    setup.move(replied_at + timedelta(minutes=31))
+    setup.llm.then(_said("Four."))
+    socket, linked = await _open(setup.again().service())
+    socket.send(setup.gem.id, "message 4")
+    await socket.until("chat.done")
+
+    cold = _of(await _log(setup), "cache.cold")[-1]
+    assert (cold["reason"], cold["before"]) == ("quiet", line)
     await _close(socket, linked)
 
 
@@ -586,6 +615,38 @@ async def test_a_failed_compaction_with_nothing_changed_leaves_the_next_reply_wa
     await _close(setup.socket, setup.linked)
 
 
+async def test_a_compaction_that_fails_after_a_stored_one_leaves_the_next_reply_cold(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    setup = await _a_new_sitting(monkeypatch)
+    gem_id = str(setup.gem.id)
+    setup.llm.then(_summary(), [_FAILED], _said("Four."))
+    first = await setup.compactions.compact(gem_id)
+    # Something is remembered with no request of its own.
+    record = setup.conversations.recording(ObjectId(gem_id), "chat")
+    record.remember(
+        Added(
+            Message(role="developer", content="A line of ours."),
+            _START + timedelta(minutes=31),
+            source="chat-line",
+        )
+    )
+    await setup.conversations.log.written()
+    with pytest.raises(UpstreamError):
+        await setup.compactions.compact(gem_id)
+    colds = len(_of(await _log(setup), "cache.cold"))
+
+    # No request after the stored compaction reads the cache the gem had.
+    assert (await setup.compactions.context(gem_id)).cache_until is None
+    setup.socket.send(setup.gem.id, "message 4")
+    await setup.socket.until("chat.done", 4)
+
+    [cold] = _of(await _log(setup), "cache.cold")[colds:]
+    assert (cold["reason"], cold["before"]) == ("compaction", await _asked_at(setup))
+    assert setup.llm.requests[-1]["input"][0] == summed_up(first.summary)
+    await _close(setup.socket, setup.linked)
+
+
 async def test_a_failed_compaction_keeps_no_cache_alive(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -677,6 +738,23 @@ async def test_a_gem_that_remembers_nothing_new_is_not_compacted(
     with pytest.raises(ConflictError, match="nothing to compact"):
         await compactions.compact(gem_id)
     await _close(socket, linked)
+
+
+async def test_nothing_to_compact_is_said_before_whether_the_model_can_be_asked() -> None:
+    # No Anthropic key is set.
+    setup = await _chat(model="Haiku 5.5")
+    compactions = await _compactions(setup)
+    gem_id = str(setup.gem.id)
+
+    with pytest.raises(ConflictError, match="nothing to compact"):
+        await compactions.compact(gem_id)
+    # With something to compact, it is the model that cannot be asked.
+    record = setup.conversations.recording(ObjectId(gem_id), "chat")
+    record.remember(Added(Message(role="user", content="message 1"), _START))
+    await setup.conversations.log.written()
+    with pytest.raises(UpstreamError, match="no Anthropic key is set"):
+        await compactions.compact(gem_id)
+    assert _of(await _log(setup), "compaction.started") == []
 
 
 @pytest.mark.parametrize("gem_id", [str(ObjectId()), "not-an-id"])
@@ -848,6 +926,40 @@ async def test_a_compaction_stopped_while_it_is_stored_is_done_once_it_is(
     await _close(setup.socket, setup.linked)
 
 
+async def test_a_message_sent_while_a_stopped_compaction_is_stored_waits_for_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    setup = await _a_new_sitting(monkeypatch)
+    setup.llm.then(_summary(), _said("Four."))
+    # Only the compaction's own entry is slow to be stored.
+    stored, insert = asyncio.Event(), setup.docdb.insert_many
+
+    async def insert_many(data: Any) -> Any:
+        if any(getattr(item, "kind", None) == "context.compacted" for item in data):
+            await stored.wait()
+        return await insert(data)
+
+    monkeypatch.setattr(setup.docdb, "insert_many", insert_many)
+    compacting = asyncio.create_task(setup.compactions.compact(str(setup.gem.id)))
+    await _eventually_asked(setup, 4)
+    for _ in range(20):
+        await asyncio.sleep(0)
+    compacting.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await compacting
+
+    # The gem is still held: the message is not answered from what is stored so far.
+    setup.socket.send(setup.gem.id, "message 4")
+    for _ in range(20):
+        await asyncio.sleep(0)
+    assert len(setup.llm.requests) == 4
+    stored.set()
+    await setup.socket.until("chat.done", 4)
+
+    assert setup.llm.requests[-1]["input"][0] == summed_up(_SUMMARY)
+    await _close(setup.socket, setup.linked)
+
+
 async def test_a_message_sent_during_a_compaction_waits_for_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1005,6 +1117,21 @@ async def test_the_context_says_its_size_when_the_cache_expires_and_when_to_comp
     await _close(socket, linked)
 
 
+async def test_the_context_keeps_nothing_of_the_gem_when_its_tools_cannot_be_read() -> None:
+    setup = await _chat()
+    compactions = await _compactions(setup)
+
+    class _Broken:
+        async def tools_for(self, gem_id: ObjectId) -> list[Any]:
+            raise RuntimeError("the connections cannot be read")
+
+    setup.chat._connections = cast("Any", _Broken())
+
+    with pytest.raises(RuntimeError):
+        await compactions.context(str(setup.gem.id))
+    assert setup.conversations.find(gem_key(str(setup.gem.id))) is None
+
+
 async def test_the_size_starts_from_what_the_latest_request_was_billed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1076,17 +1203,191 @@ async def test_after_a_compaction_no_cache_is_offered_until_the_next_request(
     await _close(setup.socket, setup.linked)
 
 
-async def test_the_size_counts_what_is_sent_summed_up_and_expired(
+@pytest.mark.parametrize("restarted", [False, True])
+async def test_a_change_of_settings_written_in_a_failed_compaction_says_the_cache_is_gone(
+    monkeypatch: pytest.MonkeyPatch, restarted: bool
+) -> None:
+    monkeypatch.setattr(compaction_ent, "COMPACT_OVER", 10)
+    setup = await _a_new_sitting(monkeypatch)
+    replied_at = _START + timedelta(minutes=31)
+    changed_at = replied_at + timedelta(minutes=5)
+    setup.move(changed_at)
+    await setup.gems.update(str(setup.gem.id), {"instructions": "You are terse."})
+    setup.llm.then([_FAILED])
+    with pytest.raises(UpstreamError):
+        await setup.compactions.compact(str(setup.gem.id))
+    compactions = setup.compactions
+    if restarted:
+        # Read back from what is stored.
+        await setup.conversations.log.written()
+        compactions = await _compactions(setup.again())
+
+    setup.move(changed_at + timedelta(minutes=1))
+    context = await compactions.context(str(setup.gem.id))
+
+    # The next request is cold for the change, so the cache is gone from when it was
+    # written, long before the last reply's would have expired, and a compaction is
+    # offered from then on.
+    assert context.cache_until == changed_at < replied_at + timedelta(minutes=30)
+    assert context.compact_from == changed_at
+    await _close(setup.socket, setup.linked)
+
+
+async def test_a_change_of_model_written_in_a_failed_compaction_keeps_the_old_provider_s_lifetime(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     setup = await _a_new_sitting(monkeypatch)
     gem_id = str(setup.gem.id)
-    whole = await setup.compactions.context(gem_id)
-    setup.llm.then(_summary())
+    replied_at = _START + timedelta(minutes=31)
+    # From an OpenAI model (a cache of 30 minutes) to an Anthropic one (5 minutes), after
+    # the Anthropic one's lifetime and within the OpenAI one's.
+    changed_at = replied_at + timedelta(minutes=10)
+    setup.move(changed_at)
+    await setup.gems.update(gem_id, {"model": "Haiku 5.5"})
+    # Its summary request fails: Claude has nothing to answer with.
+    setup = setup.again(anthropic=_KeyedClaude())
+    compactions = await _compactions(setup)
+    with pytest.raises(UpstreamError):
+        await compactions.compact(gem_id)
+    assert _of(await _log(setup), "settings.changed")[-1]["model"]["provider"] == "Anthropic"
 
-    await setup.compactions.compact(gem_id)
+    context = await compactions.context(gem_id)
 
-    assert (await setup.compactions.context(gem_id)).tokens < whole.tokens + len(_SUMMARY)
+    # The last reply was sent on OpenAI, so its cache would have lasted until 30 minutes
+    # after it: it is gone only from the change. On Anthropic's 5 minutes, it would have
+    # been gone before.
+    assert context.cache_until == changed_at
+    await _close(setup.socket, setup.linked)
+
+
+async def test_a_change_of_settings_written_in_a_failed_compaction_is_counted_in_the_size(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    set_clock(monkeypatch, _START)
+    setup = await _chat(_looks("first", "call_a"), _said("Found it."), search=_LongSearch())
+    compactions = await _compactions(setup)
+    gem_id = str(setup.gem.id)
+    socket, linked = await _open(setup.service())
+    socket.send(setup.gem.id, "message 1")
+    await socket.until("chat.done")
+    await setup.gems.update(gem_id, {"instructions": "You are terse."})
+    setup.llm.then([_FAILED])
+    with pytest.raises(UpstreamError):
+        await compactions.compact(gem_id)
+
+    measured: list[list[Item]] = []
+
+    def measuring(instructions: str, items: Any, tools: Any = ()) -> int:
+        measured.append(list(items))
+        return size(instructions, items, tools)
+
+    monkeypatch.setattr(compaction_ent, "size", measuring)
+
+    await compactions.context(gem_id)
+
+    # Well within the cache's lifetime, the next request still starts cold for the change,
+    # so the long page found before it is counted as it would be sent: expired.
+    [items] = measured
+    assert _results({"input": items}) == [EXPIRED]
+    await _close(socket, linked)
+
+
+async def test_settings_changed_back_before_the_next_request_leave_the_cache_as_it_was(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    setup = await _a_new_sitting(monkeypatch)
+    replied_at = _START + timedelta(minutes=31)
+    gem_id = str(setup.gem.id)
+    instructions = (await setup.gems.get(gem_id)).instructions
+    setup.move(replied_at + timedelta(minutes=5))
+    setup.llm.then([_FAILED], [_FAILED])
+    written = len(_of(await _log(setup), "settings.changed"))
+    for each in ("You are terse.", instructions):
+        await setup.gems.update(gem_id, {"instructions": each})
+        with pytest.raises(UpstreamError):
+            await setup.compactions.compact(gem_id)
+
+    context = await setup.compactions.context(gem_id)
+
+    # Each compaction wrote its change down.
+    assert len(_of(await _log(setup), "settings.changed")) == written + 2
+    assert context.cache_until == replied_at + timedelta(minutes=30)
+    await _close(setup.socket, setup.linked)
+
+
+async def test_the_size_counts_what_is_sent_summed_up_and_expired(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    move = set_clock(monkeypatch, _START)
+    setup = await _chat(
+        _said("One."),
+        _summary(),
+        _looks("first", "call_a"),
+        _said("Found it."),
+        search=_LongSearch(),
+    )
+    compactions = await _compactions(setup)
+    gem_id = str(setup.gem.id)
+    socket, linked = await _open(setup.service())
+    socket.send(setup.gem.id, "message 1")
+    await socket.until("chat.done")
+    compacted = await compactions.compact(gem_id)
+    # After the compaction, a reply that searches and finds one long page.
+    socket.send(setup.gem.id, "message 2")
+    await socket.until("chat.done", 2)
+    # Quiet: the next request would start cold, and the page would be sent expired.
+    move(_START + timedelta(minutes=31))
+    measured: list[tuple[str, list[Item], Any]] = []
+
+    def measuring(instructions: str, items: Any, tools: Any = ()) -> int:
+        measured.append((instructions, list(items), tools))
+        return size(instructions, items, tools)
+
+    monkeypatch.setattr(compaction_ent, "size", measuring)
+
+    context = await compactions.context(gem_id)
+
+    # What the next request would be sent: the summary, then only what came after it,
+    # with the long result expired.
+    last = setup.llm.requests[-1]["input"]
+    assert last[0] == summed_up(compacted.summary)
+    after = [
+        {**item, "output": EXPIRED} if item.get("type") == "function_call_output" else item
+        for item in last[1:]
+    ]
+    [(instructions, items, tools)] = measured
+    assert items == [
+        summed_up(compacted.summary),
+        *after,
+        {"role": "assistant", "content": "Found it."},
+    ]
+    assert context.tokens == size(instructions, items, tools)
+    assert {"role": "user", "content": "message 1"} not in items
+    await _close(socket, linked)
+
+
+async def test_whoever_listens_is_told_after_a_failed_compaction_but_not_a_refused_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    setup = await _a_new_sitting(monkeypatch)
+    told: list[str] = []
+
+    async def listener(gem: str) -> None:
+        told.append(gem)
+
+    setup.compactions.listen(listener)
+    # It may have written down a change of settings, which the context counts.
+    await setup.gems.update(str(setup.gem.id), {"instructions": "You are terse."})
+    setup.llm.then([_FAILED])
+    with pytest.raises(UpstreamError):
+        await setup.compactions.compact(str(setup.gem.id))
+    await _quiet(setup.compactions)
+    setup.conversations.gem(str(setup.gem.id)).call = cast("Any", SimpleNamespace())
+    with pytest.raises(ConflictError):
+        await setup.compactions.compact(str(setup.gem.id))
+    await _quiet(setup.compactions)
+
+    assert told == [str(setup.gem.id)]
     await _close(setup.socket, setup.linked)
 
 
@@ -1118,12 +1419,15 @@ async def test_whoever_listens_is_told_after_a_reply_a_compaction_and_a_reset(
 
 
 @asynccontextmanager
-async def _routes(setup: Any) -> AsyncIterator[httpx.AsyncClient]:
-    """A client of the app, whose gem routes reach `setup`'s gems."""
+async def _routes(setup: Any, *, raises: bool = True) -> AsyncIterator[httpx.AsyncClient]:
+    """A client of the app, whose gem routes reach `setup`'s gems.
+
+    Not `raises`: what the app raises is answered as a server answers it.
+    """
     app.dependency_overrides[get_gems_service_v1] = lambda: GemsServiceV1Class(
         setup.gems, setup.conversations, compactions=setup.compactions
     )
-    transport = httpx.ASGITransport(app=app)
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=raises)
     try:
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
             yield client
@@ -1186,6 +1490,23 @@ async def test_the_compact_route_says_why_a_summary_failed_and_stores_nothing(
     assert answer.status_code == 502
     assert answer.json()["code"] == "upstream_failed"
     assert "overloaded" in answer.json()["message"]
+    assert _of(await _log(setup), "context.compacted") == []
+    await _close(setup.socket, setup.linked)
+
+
+async def test_the_compact_route_answers_500_when_the_compaction_cannot_be_stored(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    setup = await _a_new_sitting(monkeypatch)
+    setup.llm.then(_summary())
+    setup.docdb.breaks_on_kind = "context.compacted"
+
+    async with _routes(setup, raises=False) as client:
+        answer = await client.post(f"/v1/gems/{setup.gem.id}/compact")
+
+    setup.docdb.breaks_on_kind = None
+    assert (answer.status_code, answer.text) == (500, "Internal Server Error")
+    assert answer.headers["content-type"].startswith("text/plain")
     assert _of(await _log(setup), "context.compacted") == []
     await _close(setup.socket, setup.linked)
 

@@ -24,10 +24,12 @@ A compaction (`compact`) is only ever made when the user asks. It is allowed whe
 the gem is between turns, warm or cold, and refused while a call holds it. A reply being
 written is not cut: the compaction starts once it is done. A message sent meanwhile
 waits, and is answered after it, as with a reset. Nothing cuts a compaction: a call
-started meanwhile opens once it is done.
+started meanwhile opens once it is done. One stopped while it is stored (the backend
+shuts down) holds the gem until it is.
 
-Whoever listens is told the gem's key each time what its next request would be sent has
-changed: after a reply, a call, a reset or a compaction (`listen`). The state the app
+Whoever listens is told the gem's key each time what its next request would be sent may
+have changed: after a reply, a call, a reset, or a compaction, done or failed (one that
+failed may have written a change of settings) (`listen`). The state the app
 shows is `context`. Its size starts from what the gem's latest request was billed, all
 of its input, cached or not, and adds an estimate of what was remembered since
 (`_measured`). Where that request says nothing of the next one, the whole of the next
@@ -46,7 +48,7 @@ from bson import ObjectId
 from app.config import settings
 from app.core.errors import ConflictError, NotFoundError, UpstreamError
 from app.entities.chat_ent import ChatEntityClass, Ready
-from app.entities.cold_start import Numbered, cold
+from app.entities.cold_start import Numbered, cold, compacted_since
 from app.entities.compaction import (
     COMPACT_OVER,
     INSTRUCTIONS,
@@ -97,7 +99,9 @@ class Context:
     expires, and `compact_from` when the app is to offer a compaction: `cache_until`,
     if the conversation is over `COMPACT_OVER`. Both are None while nothing was sent,
     and after a compaction until the next request: the cache the gem had is never read
-    again. `keep_cost_usd` is what the next request would cost with the
+    again. Once the model, instructions or tools written down differ from those of the
+    last request, the cache is gone from when they first did: `cache_until` is then no
+    later than that. `keep_cost_usd` is what the next request would cost with the
     conversation kept as it is and the cache gone, and `compact_cost_usd` what a
     compaction is estimated to cost, the request after it included (see `costs`). Each
     is None when a price is not known.
@@ -118,6 +122,12 @@ class _Compacting:
 
     def __init__(self) -> None:
         self.over = asyncio.Event()
+        # Whether it was begun (`compaction.started`): from then on it may have written a
+        # change of settings, done or not.
+        self.started = False
+        # Its compaction being stored, once it was stopped meanwhile: the gem is held
+        # until that is over.
+        self.landing: asyncio.Future[int] | None = None
 
     def cut(self) -> None:
         pass
@@ -167,16 +177,15 @@ class CompactionEntityClass:
             raise ConflictError("the gem is in a call")
         holding = _Compacting()
         previous, kept.writer = kept.writer, holding
-        done = False
         try:
             # A reply being written is not cut: it is stored first.
             if previous is not None:
                 await previous.over.wait()
-            compacted = await self._compact(key)
-            done = True
-            return compacted
+            return await self._compact(key, ObjectId(gem_id), holding)
         finally:
-            self._release(key, holding, done)
+            # Stopped while it is stored: the gem is let go once it is (`_landed`).
+            if holding.landing is None:
+                self._release(key, holding)
 
     async def context(self, gem_id: str) -> Context:
         """Where the gem's context stands. Raises `NotFoundError` if there is no such gem."""
@@ -186,7 +195,9 @@ class CompactionEntityClass:
         await self._conversations.log.written(found)
         name: ModelName = gem.model or settings.voice_model
         cache = await self._store.cache(found)
-        reason = cold(cache, _provider(name), changed=False, now=datetime.now(UTC))
+        # A change of settings already written down counts, as it does for a cold start.
+        changed_at = await self._conversations.settings_changed_at(found, cache)
+        reason = cold(cache, _provider(name), changed=changed_at is not None, now=datetime.now(UTC))
         entries = numbered(await self._store.load(found))
         # A cold start not yet written is not taken off what was billed: the size is then
         # over, never under, while the app offers a compaction.
@@ -200,14 +211,21 @@ class CompactionEntityClass:
             darbar = (await self._darbar.read()).text
             layers = instruction_layers(darbar=darbar, gem=gem, model_needs=own_instructions(name))
             key = gem_key(gem_id)
-            tools = await self._chat.toolbox(gem, key, [entry.item for entry in entries])
-            self._conversations.let_go(key)
+            try:
+                tools = await self._chat.toolbox(gem, key, [entry.item for entry in entries])
+            finally:
+                # Reading the tools keeps the gem's conversation: nothing is to hold it now.
+                self._conversations.let_go(key)
             tokens = size(joined(layers), items, tools.specs)
         cache_until = await self._conversations.cache_until(found, cache)
-        if reason == "compaction":
-            # The last request was a compaction's own, which caches nothing: no request
-            # after it is sent what came before its line.
+        if compacted_since(cache):
+            # No request after the compaction is sent what came before its line, and its
+            # own request cached nothing.
             cache_until = None
+        elif changed_at is not None and cache_until is not None:
+            # No request with the settings written since reads the cache: it is gone from
+            # then on, if it had not expired before.
+            cache_until = min(cache_until, changed_at)
         keep, compact = costs(name, tokens)
         return Context(
             tokens=tokens,
@@ -242,21 +260,22 @@ class CompactionEntityClass:
         since = [entry.item for entry in entries if entry.seq is not None and entry.seq > sent.seq]
         return usage["input"] + usage["cache_read"] + usage["cache_write"] + size("", since)
 
-    async def _compact(self, key: str) -> Compacted:
-        """Write the summary and store the compaction. The gem must be held."""
+    async def _compact(self, key: str, gem_id: ObjectId, holding: _Compacting) -> Compacted:
+        """Write the summary and store the compaction. The gem must be held, by `holding`."""
+        stored = await self._conversations.load(gem_id)
+        # Before the model is asked for: with nothing to compact, it is not needed.
+        if not anything_new(stored.entries, stored.compacted):
+            raise ConflictError("nothing to compact")
         ready = await self._chat.ready(key)
         if isinstance(ready, str):
             raise UpstreamError(f"the summary could not be written: {ready}")
-        gem_id = ready.gem.id
-        stored = await self._conversations.load(gem_id)
-        if not anything_new(stored.entries, stored.compacted):
-            raise ConflictError("nothing to compact")
         # Read before the request: the gem is held, so nothing the user says comes between.
         said = await self._said(gem_id, stored.compacted)
         # Begun before its request is made: a change of settings it brings is written after
         # this.
         record = self._conversations.recording(gem_id, stored.mode)
         compaction = record.compaction()
+        holding.started = True
         if compaction.seq is None:
             raise RuntimeError("the compaction could not be written down")
         landing = False
@@ -272,9 +291,10 @@ class CompactionEntityClass:
                 await asyncio.shield(writing)
             except asyncio.CancelledError:
                 # Stopped while it is stored (the backend shuts down): once it is, it is
-                # done.
+                # done, and only then is the gem let go.
                 landing = True
-                writing.add_done_callback(functools.partial(self._landed, key, compaction))
+                holding.landing = writing
+                writing.add_done_callback(functools.partial(self._landed, key, holding, compaction))
                 raise
         except BaseException as exc:
             if not landing:
@@ -328,7 +348,8 @@ class CompactionEntityClass:
         except ValueError as exc:
             compaction.failed(exc)
             raise UpstreamError(f"the summary could not be written: {exc}") from exc
-        return written(fields, made.sent, said), line
+        # It reads the whole conversation: on its own thread, so nothing else waits for it.
+        return await asyncio.to_thread(written, fields, made.sent, said), line
 
     async def _said(self, gem_id: ObjectId, compacted: Compacted | None) -> list[str]:
         """What the user said in the part a summary is to replace, in order.
@@ -343,16 +364,22 @@ class CompactionEntityClass:
             if entry.kind == "user.said" and entry.seq >= since and "role" in entry.data.item
         ]
 
-    def _landed(self, key: str, compaction: CompactionRecord, writing: asyncio.Future[int]) -> None:
-        """A compaction stopped while it was stored is done once it is, or failed."""
+    def _landed(
+        self,
+        key: str,
+        holding: _Compacting,
+        compaction: CompactionRecord,
+        writing: asyncio.Future[int],
+    ) -> None:
+        """A compaction stopped while it was stored is over once it is: done, or failed."""
         error = asyncio.CancelledError() if writing.cancelled() else writing.exception()
         if error is not None:
             _ended(compaction, error)
-            return
-        compaction.ended(done=True)
-        self._conversations.settled(key, "compaction")
+        else:
+            compaction.ended(done=True)
+        self._release(key, holding)
 
-    def _release(self, key: str, holding: _Compacting, done: bool) -> None:
+    def _release(self, key: str, holding: _Compacting) -> None:
         """A compaction is over, done or not: let the gem go."""
         holding.over.set()
         kept = self._conversations.gem(key)
@@ -360,7 +387,8 @@ class CompactionEntityClass:
             kept.writer = None
             # What came in while it held the gem is told now.
             self._conversations.wake(key)
-        if done:
+        if holding.started:
+            # Done, or failed after it may have written a change of settings.
             self._conversations.settled(key, "compaction")
         self._conversations.let_go(key)
 

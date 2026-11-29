@@ -52,7 +52,7 @@ a `type`. Binary frames are a call's audio.
 | --- | --- | --- |
 | `link.ready` | `version` (8) | Sent once, as soon as the socket is open. Version 2 carries calls. Version 3: a search carries on after a cut, and its result is told later. Version 4: a call's reply comes as words timed to its audio (`call.assistant.word`), and `call.assistant.delta` is gone. Version 5: `connection.changed`. Version 6: a gem's log can be watched (see [A gem's log](#a-gems-log)). Version 7: an event a gem watches for can wake it (`chat.event`), and `watch.changed`. Version 8: `context.changed` |
 | `connection.changed` | `id` (a connection's id) | A connection's sign-in has changed: it needs a sign-in now, or one was just finished. Sent to every open socket. Read the connection again (`GET /v1/connections/{id}`) for its `sign_in` and its tools |
-| `context.changed` | `gem` (a gem's id) | What the gem would be sent next has changed: after a reply, a call, a compaction or a reset of it. Sent to every open socket. Read its context again (`GET /v1/gems/{gem}/context`, see [Compaction](#compaction)) |
+| `context.changed` | `gem` (a gem's id) | What the gem would be sent next may have changed: after a reply, a call, a compaction (done, or failed once begun: it may have written a `settings.changed`) or a reset of it. Sent to every open socket. Read its context again (`GET /v1/gems/{gem}/context`, see [Compaction](#compaction)) |
 | `watch.changed` | `gem`, `watch` (their ids) | One of a gem's watches was added, removed, or changed as the app shows it (its state, delivery, refused posts or signing). Sent to every open socket. Read the gem's watches again (`GET /v1/gems/{gem}/watches`): a removed one is not there (see [Watches](#watches)) |
 | `chat.result` | `gem`, `text` | A search, or another tool call, the gem started in an earlier reply has come back, and a reply about it follows, unasked. `text` is what the search looked up, as its `chat.tool` said, or "" |
 | `chat.event` | `gem`, `text` | Something one of the gem's watches waits for has happened, and a reply about it follows, unasked (see [Events](#events)). `text` says what came in, in a short line: the watch, as the gem described it when it made it, and what it caught, as "new commits on the main branch: push". The wording is not settled |
@@ -417,16 +417,23 @@ Where the gem's context stands:
   sent (with the compaction in force, and the expiry a cold start would apply now), and
   of its tools that are not deferred (as JSON), divided by four. That is when the latest
   request was a compaction's own, reported no tokens, or was followed by a `gem.reset`,
-  a `context.compacted`, a `cache.cold` or a `settings.changed`. Neither a cold start
-  nor a change to the gem's instructions or tools not yet written down is seen: the
-  results a cold start would expire are still counted.
+  a `context.compacted`, a `cache.cold` or a `settings.changed`. Counted from what was
+  billed, neither a cold start nor a change to the gem's instructions or tools not yet
+  written down is seen: the results a cold start would expire are still counted, so the
+  size is over, never under. Estimated from the text, the instructions and tools are
+  the gem's as they are now, and the expiry is applied of a cold start the time or a
+  written `settings.changed` would make; a change not yet written down expires nothing.
   Counted from characters, it can be well under what the provider counts: on a text
   dense with numbers it was measured at about half.
 - `cache_until` is when the gem's cache expires, in UTC (ISO 8601, with fractions of a
   second when there are any): its last `request.sent` that is not a compaction's own
   (which reads no cache and writes none) and how long its provider keeps a cache (see [how long](models.md#caching)). Null while nothing was sent
   since the latest reset, and after a compaction until the next request: the cache the
-  gem had is never read again.
+  gem had is never read again. When a `settings.changed` written since that request
+  leaves the model, the instructions or the tools different from what it was made with
+  (a compaction writes one, even one that fails), the next request starts cold for it:
+  `cache_until` is then the `at` of the first such `settings.changed`, or the expiry if
+  that is earlier. It is in the past, as for a gem gone quiet.
 - `compact_from` is when to start offering a compaction (the "Compact" pill):
   `cache_until`, if `tokens` is over 100,000. Otherwise null, so null too after a
   compaction until the next request.
@@ -465,7 +472,8 @@ remembered before it was sent in that request, and is summed up. Its shape is in
 - While the gem is in a call it is refused: a 409, `{"code": "conflict", "message": "the
   gem is in a call"}`.
 - When the gem remembers nothing since the compaction in force or its latest reset, it
-  is refused: a 409, `{"code": "conflict", "message": "nothing to compact"}`.
+  is refused: a 409, `{"code": "conflict", "message": "nothing to compact"}`. That is
+  checked before the gem's model is, so it is the answer even with no key for it.
 - If the summary could not be written: a 502, `{"code": "upstream_failed", "message":
   …}` with the reason. That is also when what the model wrote does not fit the
   summary's schema, says nothing under every heading, or is a refusal. Nothing changes.
@@ -546,7 +554,7 @@ Every other kind is something that happened. No model is ever sent them.
 | `watch.removed` | `watch`, `by` | A watch was removed: `by` is `gem` (with its `unwatch` tool) or `user` (in the app, or when the gem was reset). No turn. A deleted gem's watches go with its log, and write nothing |
 | `gem.reset` | none | The user reset the gem (see [`POST /v1/gems/{gem_id}/reset`](#post-v1gemsgem_idreset)). No turn. The gem knows nothing from before it: its conversation is the remembered entries after the latest one |
 | `turn.opened` | `by`, `mode` | A reply was asked for. `by` is `user`, `gem` (the gem speaks first in a call) `background_result` (results of calls that went on in the background are to be told, with nothing new from the user) or `event` (events that came in are to be told, with nothing new from the user; when results and events are told together, `event`). `mode` is `call` or `chat`. An older log may also hold `by` `compaction`: a compaction written as a turn of its own (see [A compaction](#a-compaction)) |
-| `cache.cold` | `reason`, `before` | The conversation starts cold: from here on, long tool results before `before` are sent expired (see [A cold start](#a-cold-start)). `reason` is `settings` (the model, the instructions or the tools changed), `compaction` (the conversation was compacted since the last request) or `quiet` (the provider's cache is taken to have gone). `before` is the `seq` of the last `request.sent` before it. No turn. Written just after the `settings.changed` it follows, if any: in writing before the reply's `turn.opened`, in a call before the call's first line. A `settings` one may follow none, when the change was written inside a compaction |
+| `cache.cold` | `reason`, `before` | The conversation starts cold: from here on, long tool results before `before` are sent expired (see [A cold start](#a-cold-start)). `reason` is `settings` (the model, the instructions or the tools changed), `compaction` (the conversation was compacted since the last request that is not a compaction's own) or `quiet` (the provider's cache is taken to have gone). `before` is the `seq` of the last `request.sent` before it. No turn. Written just after the `settings.changed` it follows, if any: in writing before the reply's `turn.opened`, in a call before the call's first line. A `settings` one may follow none, when the change was written inside a compaction |
 | `event.came` | `watch_id`, `source`, `name`, `about`, `data`, `happened_at`, `event_id` | An event came in for one of the gem's watches (see [An event](#an-event)). No turn. `watch_id` is the watch that caught it. `source` is where it came from: `mcp`, `webhook` or `timer` (not who wrote it, as on what the gem remembers). `name` is what happened, as its source names it, or `watch.failing`, `watch.paused`, `watch.recovered` or `watch.ended` when it is the watch's own: its state changed, or the user removed it (see [Watches](#watches)). `about` is what the watch is for, in the gem's words. `data` is what happened, as text, cut to 20,000 characters (empty for a timer and for `watch.recovered`). `happened_at` is when it happened, by its source, or when it came in. `event_id` is the source's own id for it, or null: an event whose watch and `event_id` are already written down is not written again, so a source that delivers it again does not wake the gem twice. Like a `gem.reset`, it is never lost: it is stored before the event counts as come in |
 | `compaction.started` | none | A compaction began (see [A compaction](#a-compaction)). No turn. Its `seq` is the compaction's id, which its other entries name in `compaction` |
 | `context.compacted` | `summary`, `through`, `by`, `compaction` | The conversation was compacted (see [A compaction](#a-compaction)). From here on, the remembered entries before `through` are sent as `summary`. `through` is the `seq` of the compaction's own `request.sent`. `by` is always `user`. `compaction` is the `seq` of its `compaction.started`. No turn. Like a `gem.reset`, it is never lost: the compaction counts only once it is stored |
@@ -590,10 +598,11 @@ a call, and never for a compaction's own request, which reads no cache. It is a 
   of the last `request.sent` that is not a compaction's own. A compaction writes down a
   change it is made with (`settings.changed`), but caches nothing, so the change still
   makes the next reply cold, whether the compaction was stored or failed;
-- `compaction`: a `context.compacted` was stored after the last `request.sent`. That
-  request was the compaction's own, which caches nothing, and the cache the gem had
-  starts with what is now summed up, so no request reads it. The first request after a
-  compaction is always cold;
+- `compaction`: a `context.compacted` was stored after the last `request.sent` that is
+  not a compaction's own (or since the latest reset, if there was none). A compaction's
+  own request caches nothing, and the cache the gem had starts with what is now summed
+  up, so no request reads it. The first request after a compaction is always cold, even
+  when another compaction failed in between;
 - `quiet`: the last one that is not a compaction's own was sent longer ago than its
   provider keeps a cache (see [how long](models.md#caching)). A compaction's request
   reads no cache and writes none, so one that failed leaves the cache as old as it was.
@@ -716,7 +725,8 @@ The `summary` is written from it by the backend:
 
 - Each heading in that order, its points one to a line, or `None` when it has none.
 - Identifiers copied exactly from what it replaces (addresses, ids, amounts), the latest
-  50 at most. Left out when there are none.
+  50 at most. An amount before a currency word with over 40 digits and commas is not
+  copied whole. Left out when there are none.
 - The user's own words: their messages (`user.said`) in the part it replaces, never an
   event or a line of ours, each exactly as said, between quotes. The first, then the
   newest that fit, all within about 2,000 characters, in order. Where some are left
@@ -743,7 +753,8 @@ There is nothing to compact when no remembered entry has a `seq` at or after the
 `through` of the compaction in force (or, with none, when the gem remembers nothing
 since its latest reset).
 
-A failed request leaves its turn `failed` and no `context.compacted`.
+A failed request leaves its `request.done` `failed`, no `context.compacted`, and
+`compaction.ended` `failed`.
 
 ### The time
 

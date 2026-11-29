@@ -41,7 +41,8 @@ for each heading, with room to write it (`SUMMARY_TOKENS`). What does not fit th
 fails the compaction (`read`). The code writes the summary from the fields (`written`):
 a line of ours, the points under their headings, then two sections of its own, taken
 from the part it replaces: identifiers copied exactly, and the user's own words, quoted
-exactly.
+exactly. Writing it reads the whole of that part, so it runs off the event loop
+(see `compaction_ent.py`).
 """
 
 import json
@@ -162,17 +163,27 @@ _WORDS_MAX = 2_000
 
 # What is copied exactly: addresses, e-mail addresses, amounts of money, and ids (a run
 # of letters and digits with both in it, at least six long).
+#
+# Each is found in a time that grows with the text alone, not with the square of a long
+# run with no space in it: an e-mail address and an id are looked for only where a run
+# of the characters they are made of begins (an id after one or two hyphens too), and
+# an amount before a currency word has at most 40 digits and commas.
 _IDENTIFIERS = re.compile(
     r"https?://[^\s<>\"')\]]*[^\s<>\"')\].,;:!?]"
-    r"|[\w.+-]+@[\w-]+(?:\.[\w-]+)+"
+    r"|(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+"
     r"|(?:[$€£₹]|\b(?:USD|EUR|GBP|INR|Rs\.?)\s?)\d[\d,]*(?:\.\d+)?"
-    r"|\b\d[\d,]*(?:\.\d+)?\s?(?:USD|EUR|GBP|INR|dollars|euros|rupees)\b"
-    r"|\b(?=[\w-]*\d)(?=[\w-]*[A-Za-z])[A-Za-z0-9][\w-]{5,}\b"
+    r"|\b\d[\d,]{0,39}+(?:\.\d+)?\s?(?:USD|EUR|GBP|INR|dollars|euros|rupees)\b"
+    r"|(?:(?<![\w-])|(?<=(?<![\w-])-)|(?<=(?<![\w-])--))"
+    r"(?=[\w-]*\d)(?=[\w-]*[A-Za-z])[A-Za-z0-9][\w-]{5,}\b"
 )
 
 
 class Compacted(NamedTuple):
-    """The compaction in force: the summary, and the first entry still sent whole."""
+    """The compaction in force: the summary, and its line.
+
+    `through` is the number of its own `request.sent`: remembered entries from it on
+    are sent whole.
+    """
 
     summary: str
     through: int

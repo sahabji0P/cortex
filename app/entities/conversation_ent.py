@@ -485,15 +485,39 @@ class ConversationEntityClass:
     async def cache_until(self, gem_id: ObjectId, cache: Cache) -> datetime | None:
         """When the gem's cache expires: its last request's time and its provider's lifetime.
 
-        The provider is the one of the model in force when that request was sent. None
-        if no request was sent since the gem was last reset.
+        The last request that is not a compaction's own, which keeps no cache alive. The
+        provider is the one of the model in force when that request was sent. None if no
+        such request was sent since the gem was last reset.
         """
-        if cache.sent is None or cache.sent_at is None:
+        if cache.cached is None or cache.sent_at is None:
             return None
-        model = (await self._settings(gem_id, upto=cache.sent))["model"]
+        model = (await self._settings(gem_id, upto=cache.cached))["model"]
         if model is None or model.get("provider") not in CACHE_LIFETIME:
             return None
         return cache.sent_at + CACHE_LIFETIME[model["provider"]]
+
+    async def settings_changed_at(self, gem_id: ObjectId, cache: Cache) -> datetime | None:
+        """When the settings written down first differed from those of the gem's last request.
+
+        Its last request that is not a compaction's own (`cache`), as for a cold start
+        (see `cold_start.py`): if the model, instructions or tools last written down differ
+        from those it was made with, the time of the first `settings.changed` after it.
+        None if they do not differ, or there was no such request since the gem was last
+        reset.
+        """
+        if cache.cached is None:
+            return None
+        then: dict[str, Any] = {"model": None, "instructions": None, "tools": None}
+        now = dict(then)
+        first: datetime | None = None
+        for changed in await self._store.of_kind(gem_id, "settings.changed"):
+            parts = {part: changed.data[part] for part in now if part in changed.data}
+            if changed.seq < cache.cached:
+                then.update(parts)
+            elif first is None:
+                first = changed.at
+            now.update(parts)
+        return first if now != then else None
 
     async def _settings(self, gem_id: ObjectId, *, upto: int) -> dict[str, Any]:
         """The model, instructions and tools in force before entry `upto`, as last written."""

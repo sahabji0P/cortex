@@ -15,10 +15,11 @@ one of these holds, the first that does giving the reason:
   the request, so nothing after it is read from the cache. A compaction's own request
   is not counted: it caches nothing, so a change it was made with (and wrote down) still
   holds against the request before it, whether the compaction was stored or failed.
-- `compaction`: the conversation was compacted since the last request (a
-  `context.compacted` after its `request.sent`). The last request was the compaction's
-  own, which caches nothing, and the cache the gem had starts with what is now summed
-  up, so no request reads it (see `compaction.py`).
+- `compaction`: the conversation was compacted since the last request that is not a
+  compaction's own (a `context.compacted` after its `request.sent`), or since the gem
+  was last reset if there was none. A compaction's own request caches nothing, and the
+  cache the gem had starts with what is now summed up, so no request reads it (see
+  `compaction.py`). A compaction that failed after it changes nothing of that.
 - `quiet`: the last one was sent longer ago than its provider keeps a cache
   (`CACHE_LIFETIME`). A compaction's own request is not counted for this: it reads no
   cache and writes none, so a compaction that failed leaves the cache as old as it was.
@@ -57,6 +58,7 @@ __all__ = [
     "Reason",
     "as_sent",
     "cold",
+    "compacted_since",
 ]
 
 # How long each provider keeps a prompt cache after it was last used. Anthropic's lasts
@@ -97,9 +99,11 @@ class Numbered(NamedTuple):
 class Cache(NamedTuple):
     """Where a gem's cache stands, since the gem was last reset."""
 
-    # The number of the last request sent, and when the last one that could keep a cache
-    # alive was sent: a compaction's own cannot. None if there was none.
+    # The number of the last request sent. None if there was none.
     sent: int | None = None
+    # The number of the last request that could keep a cache alive, and when it was sent:
+    # a compaction's own cannot. None if there was none.
+    cached: int | None = None
     sent_at: datetime | None = None
     # The line drawn by the latest cold start: results before it are sent expired. None
     # if there was none.
@@ -117,17 +121,28 @@ def cold(cache: Cache, provider: Provider, *, changed: bool, now: datetime) -> R
     compaction's own was made with (see `gem_log.Recording.describe`). When more than
     one reason holds, `settings` comes first, then `compaction`, then `quiet`.
     """
-    if cache.sent is None or cache.sent_at is None:
+    if cache.sent is None:
         return None  # nothing was sent, so nothing could be cached
     if cache.before is not None and cache.before >= cache.sent:
         return None  # nothing was sent since the latest cold start: the line cannot move
     if changed:
         return "settings"
-    if cache.compacted is not None and cache.compacted > cache.sent:
+    if compacted_since(cache):
         return "compaction"
-    if now - cache.sent_at > CACHE_LIFETIME[provider]:
+    if cache.sent_at is not None and now - cache.sent_at > CACHE_LIFETIME[provider]:
         return "quiet"
     return None
+
+
+def compacted_since(cache: Cache) -> bool:
+    """Whether a compaction was stored since the last request that is not a compaction's own.
+
+    Or since the gem was last reset, if there was none. No request after it reads the
+    cache the gem had.
+    """
+    if cache.compacted is None:
+        return False
+    return cache.cached is None or cache.compacted > cache.cached
 
 
 def as_sent(entries: Sequence[Numbered], before: int | None) -> list[Item]:
