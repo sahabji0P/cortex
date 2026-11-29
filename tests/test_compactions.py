@@ -27,6 +27,7 @@ from app.entities.compaction import (
     Compacted,
     asked,
     costs,
+    size,
     summed_up,
     written,
 )
@@ -34,7 +35,7 @@ from app.entities.compaction_ent import CompactionEntityClass
 from app.entities.conversation_ent import gem_key
 from app.entities.darbar_ent import DarbarEntityClass
 from app.entities.history import Added
-from app.entities.model import Message, Structured, Usage
+from app.entities.model import Item, Message, Structured, Usage
 from app.main import app
 from app.routers.gems.service import GemsServiceV1Class, get_gems_service_v1
 from app.routers.link.service import LinkServiceV1Class
@@ -1257,15 +1258,52 @@ async def test_settings_changed_back_before_the_next_request_leave_the_cache_as_
 async def test_the_size_counts_what_is_sent_summed_up_and_expired(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    setup = await _a_new_sitting(monkeypatch)
+    move = set_clock(monkeypatch, _START)
+    setup = await _chat(
+        _said("One."),
+        _summary(),
+        _looks("first", "call_a"),
+        _said("Found it."),
+        search=_LongSearch(),
+    )
+    compactions = await _compactions(setup)
     gem_id = str(setup.gem.id)
-    whole = await setup.compactions.context(gem_id)
-    setup.llm.then(_summary())
+    socket, linked = await _open(setup.service())
+    socket.send(setup.gem.id, "message 1")
+    await socket.until("chat.done")
+    compacted = await compactions.compact(gem_id)
+    # After the compaction, a reply that searches and finds one long page.
+    socket.send(setup.gem.id, "message 2")
+    await socket.until("chat.done", 2)
+    # Quiet: the next request would start cold, and the page would be sent expired.
+    move(_START + timedelta(minutes=31))
+    measured: list[tuple[str, list[Item], Any]] = []
 
-    await setup.compactions.compact(gem_id)
+    def measuring(instructions: str, items: Any, tools: Any = ()) -> int:
+        measured.append((instructions, list(items), tools))
+        return size(instructions, items, tools)
 
-    assert (await setup.compactions.context(gem_id)).tokens < whole.tokens + len(_SUMMARY)
-    await _close(setup.socket, setup.linked)
+    monkeypatch.setattr(compaction_ent, "size", measuring)
+
+    context = await compactions.context(gem_id)
+
+    # What the next request would be sent: the summary, then only what came after it,
+    # with the long result expired.
+    last = setup.llm.requests[-1]["input"]
+    assert last[0] == summed_up(compacted.summary)
+    after = [
+        {**item, "output": EXPIRED} if item.get("type") == "function_call_output" else item
+        for item in last[1:]
+    ]
+    [(instructions, items, tools)] = measured
+    assert items == [
+        summed_up(compacted.summary),
+        *after,
+        {"role": "assistant", "content": "Found it."},
+    ]
+    assert context.tokens == size(instructions, items, tools)
+    assert {"role": "user", "content": "message 1"} not in items
+    await _close(socket, linked)
 
 
 async def test_whoever_listens_is_told_after_a_failed_compaction_but_not_a_refused_one(
@@ -1321,12 +1359,15 @@ async def test_whoever_listens_is_told_after_a_reply_a_compaction_and_a_reset(
 
 
 @asynccontextmanager
-async def _routes(setup: Any) -> AsyncIterator[httpx.AsyncClient]:
-    """A client of the app, whose gem routes reach `setup`'s gems."""
+async def _routes(setup: Any, *, raises: bool = True) -> AsyncIterator[httpx.AsyncClient]:
+    """A client of the app, whose gem routes reach `setup`'s gems.
+
+    Not `raises`: what the app raises is answered as a server answers it.
+    """
     app.dependency_overrides[get_gems_service_v1] = lambda: GemsServiceV1Class(
         setup.gems, setup.conversations, compactions=setup.compactions
     )
-    transport = httpx.ASGITransport(app=app)
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=raises)
     try:
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
             yield client
@@ -1389,6 +1430,23 @@ async def test_the_compact_route_says_why_a_summary_failed_and_stores_nothing(
     assert answer.status_code == 502
     assert answer.json()["code"] == "upstream_failed"
     assert "overloaded" in answer.json()["message"]
+    assert _of(await _log(setup), "context.compacted") == []
+    await _close(setup.socket, setup.linked)
+
+
+async def test_the_compact_route_answers_500_when_the_compaction_cannot_be_stored(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    setup = await _a_new_sitting(monkeypatch)
+    setup.llm.then(_summary())
+    setup.docdb.breaks_on_kind = "context.compacted"
+
+    async with _routes(setup, raises=False) as client:
+        answer = await client.post(f"/v1/gems/{setup.gem.id}/compact")
+
+    setup.docdb.breaks_on_kind = None
+    assert (answer.status_code, answer.text) == (500, "Internal Server Error")
+    assert answer.headers["content-type"].startswith("text/plain")
     assert _of(await _log(setup), "context.compacted") == []
     await _close(setup.socket, setup.linked)
 
