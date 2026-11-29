@@ -24,7 +24,8 @@ from app.entities.gem_ent import GemConfig, GemEntityClass
 from app.entities.tools import Tool, Toolbox
 from app.entities.worker_ent import WorkerEntityClass
 from app.entities.written_ent import STOPPED
-from tests.test_chat import _LLM, _docdb, _NoKey, _said, _Searches
+from app.routers.link.service import LinkServiceV1Class
+from tests.test_chat import _LLM, _close, _docdb, _NoKey, _open, _said, _Searches
 from tests.test_one_conversation import _Model, _spoken, _Voice
 from tests.test_voice_conversation import (
     _completed,
@@ -381,3 +382,43 @@ async def test_a_worker_has_no_calls_and_a_gem_in_a_call_is_offered_its_tools_fo
         "send_worker",
         "stop_worker",
     ]
+
+
+async def test_every_socket_sees_a_workers_task_and_is_told_each_change_to_it() -> None:
+    world = await _world(
+        boss=[_send_worker("Find the train times."), _said("Asked."), _said("Got it.")],
+        worker=[_said("The 9:10.")],
+    )
+    calls = CallEntityClass(
+        gems=world.gems,
+        darbar=DarbarEntityClass(world.adapter),
+        voice=cast("Any", None),
+        conversations=world.conversations,
+    )
+    link = LinkServiceV1Class(world.chat, calls, workers=world.workers)
+    first, first_linked = await _open(link)
+    second, second_linked = await _open(link)
+
+    first.send(world.boss.id, "Trains?")
+    await _until(lambda: len(world.boss_model.requests) == 3)
+    worker = await world.worker()
+    await _quiet(world, world.boss.id, worker.id)
+
+    changed = {"type": "worker.changed", "gem": str(world.boss.id), "worker": str(worker.id)}
+    for socket in (first, second):
+        await socket.until("worker.changed", 3)  # made, started, ended
+        assert [f for f in socket.frames if f["type"] == "worker.changed"] == [changed] * 3
+        assert [
+            (f["type"], f.get("boss")) for f in socket.frames if f.get("gem") == str(worker.id)
+        ] == [("chat.task", str(world.boss.id)), ("chat.text", None), ("chat.done", None)]
+    # A message to the worker is refused on the link too.
+    second.send(worker.id, "Hello?")
+    await second.until("chat.error")
+    assert second.frames[-1] == {
+        "type": "chat.error",
+        "gem": str(worker.id),
+        "text": "a worker takes tasks only from its gem",
+    }
+    await _close(first, first_linked)
+    await _close(second, second_linked)
+    assert world.workers._listeners == set()  # pyright: ignore[reportPrivateUsage]
