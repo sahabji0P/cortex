@@ -1,6 +1,7 @@
 """What there is to compact, what is sent with a compaction in force, and how big a request is."""
 
 import json
+import re
 import time
 from typing import Any, cast
 
@@ -377,27 +378,139 @@ def test_amounts_written_with_a_space_are_copied_whole() -> None:
     assert copied == ["- USD 1,200", "- Rs. 500", "- 40 euros"]
 
 
+def _copied(text: str) -> list[str]:
+    """The identifiers copied from a part replaced that holds only `text`."""
+    last = written(_FIELDS, [{"role": "user", "content": text}], []).split("\n\n")[-1]
+    lines = last.splitlines()
+    return [line[2:] for line in lines[1:]] if lines[0].startswith("Copied exactly") else []
+
+
+# Compact JSON as a tool may return it: one run with no space in it, over 256 characters.
+_ORDERS = json.dumps(
+    {
+        "orders": [
+            {
+                "id": "ord_8f3k2l90",
+                "total": "$1,200",
+                "url": "https://shop.example.com/orders/ord_8f3k2l90?ref=mail",
+                "email": "buyer@example.com",
+                "sku": "SKU-77821A",
+                "tracking": "1Z999AA10123456784",
+                "invoice": "INV-2041X",
+                "paid": "USD1,200",
+                "fee": "Rs.500",
+                "refund": "40euros",
+                "card": "card_9QxT21",
+            }
+        ]
+    },
+    separators=(",", ":"),
+)
+
+
+def test_identifiers_are_copied_from_a_long_run_with_no_space_in_it() -> None:
+    assert len(_ORDERS) > 256
+    assert not any(c.isspace() for c in _ORDERS)
+
+    assert _copied(_ORDERS) == [
+        "ord_8f3k2l90",
+        "$1,200",
+        "https://shop.example.com/orders/ord_8f3k2l90?ref=mail",
+        "buyer@example.com",
+        "SKU-77821A",
+        "1Z999AA10123456784",
+        "INV-2041X",
+        "USD1,200",
+        "Rs.500",
+        "40euros",
+        "card_9QxT21",
+    ]
+
+
+def test_an_address_longer_than_256_characters_is_copied_whole() -> None:
+    signed = "https://bucket.example.com/file.pdf?X-Signature=" + "a1B2" * 70
+
+    assert len(signed) > 256
+    assert _copied(f"Download it from {signed}.") == [signed]
+
+
+# The pattern as it was before it was made to take a time that grows with the text
+# alone. On ordinary text, what is copied must not change.
+_BEFORE = re.compile(
+    r"https?://[^\s<>\"')\]]*[^\s<>\"')\].,;:!?]"
+    r"|[\w.+-]+@[\w-]+(?:\.[\w-]+)+"
+    r"|(?:[$€£₹]|\b(?:USD|EUR|GBP|INR|Rs\.?)\s?)\d[\d,]*(?:\.\d+)?"
+    r"|\b\d[\d,]*(?:\.\d+)?\s?(?:USD|EUR|GBP|INR|dollars|euros|rupees)\b"
+    r"|\b(?=[\w-]*\d)(?=[\w-]*[A-Za-z])[A-Za-z0-9][\w-]{5,}\b"
+)
+
+_ORDINARY = """\
+Hi! My order ord_8f3k2l90 came to $1,250.50, and the refund (€30) never arrived.
+Mail me at a.b+orders@example.co.uk or see https://shop.example.com/help?id=42.
+The invoice INV-2041X says USD 1,200; the receipt says Rs. 500 and 40 euros.
+Tracking: 1Z999AA10123456784, SKU-77821A, [label](https://ship.example.org/l/9Fq2).
+id,total,status
+ord_8f3k2l90,12.5 USD,paid
+x1y2z3,3,500 USD,refunded
+item,500 USD,open
+-abc123 --flag9abc v2 2026-11-02 order #4521 £4.50 ₹1,00,000 1,500 dollars
+{"id":"card_9QxT21","fee":"1,200 INR","link":"<https://y.example.org/>"}
+Meeting_notes_for_the_quarterly_business_review_with_the_finance_team_2026.pdf
+see -quarterly-business-review-with-the-finance-team-and-the-board-2026.pdf, and
+--notes-for-the-quarterly-business-review-with-the-finance-team-and-the-board-v2
+"""
+
+
+def test_ordinary_text_gives_the_identifiers_it_gave_before() -> None:
+    before: dict[str, None] = {}
+    for match in _BEFORE.findall(_ORDINARY):
+        before.pop(match, None)
+        before[match] = None
+
+    assert _copied(_ORDINARY) == list(before)
+    assert "12.5 USD" in before and "500 USD" in before and "abc123" in before
+    assert "Meeting_notes_for_the_quarterly_business_review_with_the_finance_team_2026" in before
+
+
+def test_an_amount_of_up_to_40_digits_and_commas_is_copied_whole() -> None:
+    amount = "1" + ",000" * 9 + "00 USD"
+
+    assert len(amount.removesuffix(" USD")) == 39
+    assert _copied(f"It came to {amount}.") == [amount]
+
+
 @pytest.mark.parametrize(
-    ("text", "within"),
+    "text",
     [
-        # One run with no space in it, which the patterns could go back and forth over:
-        # about 40 s before.
-        ("a-" * 50_000, 0.5),
-        # Runs as long as an identifier may be, one after another: about 0.1 s here, with
-        # room for a slower machine.
-        (" ".join(["a-" * 128] * 390), 2.0),
+        # One run with no space in it, which the patterns could go back and forth over.
+        # Each needs one of the three bounds: an e-mail address or an id only where a run
+        # begins, an amount's digits and commas.
+        "a" * 100_000,
+        "a." * 50_000,
+        "1," * 50_000,
+        "a-" * 50_000,
+        "x@" * 50_000,
+        "1 " * 50_000,
+        "1-" * 50_000,
+        "-a" * 50_000,
+    ],
+    ids=[
+        "letters",
+        "letters and dots",
+        "digits and commas",
+        "letters and hyphens",
+        "at signs",
+        "digits and spaces",
+        "digits and hyphens",
+        "hyphens and letters",
     ],
 )
-def test_identifiers_are_found_in_a_time_that_grows_with_the_text_alone(
-    text: str, within: float
-) -> None:
-    replaced: list[Item] = [{"role": "user", "content": text + " INV-2041X"}]
-
+def test_identifiers_are_found_in_a_time_that_grows_with_the_text_alone(text: str) -> None:
     started = time.perf_counter()
-    copied = written(_FIELDS, replaced, []).split("\n\n")[-1].splitlines()[1:]
+    copied = _copied(text + " INV-2041X")
 
-    assert time.perf_counter() - started < within
-    assert copied == ["- INV-2041X"]
+    assert time.perf_counter() - started < 0.5
+    assert copied[-1] == "INV-2041X"
 
 
 def test_only_the_latest_identifiers_are_copied() -> None:

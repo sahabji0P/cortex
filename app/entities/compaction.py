@@ -163,19 +163,19 @@ _WORDS_MAX = 2_000
 
 # What is copied exactly: addresses, e-mail addresses, amounts of money, and ids (a run
 # of letters and digits with both in it, at least six long).
+#
+# Each is found in a time that grows with the text alone, not with the square of a long
+# run with no space in it: an e-mail address and an id are looked for only where a run
+# of the characters they are made of begins (an id after one or two hyphens too), and
+# an amount before a currency word has at most 40 digits and commas.
 _IDENTIFIERS = re.compile(
     r"https?://[^\s<>\"')\]]*[^\s<>\"')\].,;:!?]"
-    r"|[\w.+-]+@[\w-]+(?:\.[\w-]+)+"
+    r"|(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+"
     r"|(?:[$€£₹]|\b(?:USD|EUR|GBP|INR|Rs\.?)\s?)\d[\d,]*(?:\.\d+)?"
-    r"|\b\d[\d,]*(?:\.\d+)?\s?(?:USD|EUR|GBP|INR|dollars|euros|rupees)\b"
-    r"|\b(?=[\w-]*\d)(?=[\w-]*[A-Za-z])[A-Za-z0-9][\w-]{5,}\b"
+    r"|\b\d[\d,]{0,39}+(?:\.\d+)?\s?(?:USD|EUR|GBP|INR|dollars|euros|rupees)\b"
+    r"|(?:(?<![\w-])|(?<=(?<![\w-])-)|(?<=(?<![\w-])--))"
+    r"(?=[\w-]*\d)(?=[\w-]*[A-Za-z])[A-Za-z0-9][\w-]{5,}\b"
 )
-
-# No identifier is longer than this many characters. A longer run with no space in it is
-# passed over whole, before `_IDENTIFIERS` is looked for: its patterns could otherwise
-# go back and forth over the run, for a time that grows with the square of its length.
-_LONGEST = 256
-_TOO_LONG = re.compile(rf"\S{{{_LONGEST + 1},}}")
 
 
 class Compacted(NamedTuple):
@@ -302,16 +302,12 @@ def written(fields: dict[str, list[str]], replaced: Sequence[Item], said: Sequen
 
 
 def _identifiers(replaced: Sequence[Item]) -> list[str]:
-    """The identifiers in `replaced`, each once, the latest `_EXACT_MAX` of them.
-
-    None is found in a run of over `_LONGEST` characters with no space in it.
-    """
+    """The identifiers in `replaced`, each once, the latest `_EXACT_MAX` of them."""
     found: dict[str, None] = {}
     for item in replaced:
-        for part in _TOO_LONG.split(_text(item)):
-            for match in _IDENTIFIERS.findall(part):
-                found.pop(match, None)
-                found[match] = None
+        for match in _IDENTIFIERS.findall(_text(item)):
+            found.pop(match, None)
+            found[match] = None
     return list(found)[-_EXACT_MAX:]
 
 
