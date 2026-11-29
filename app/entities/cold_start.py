@@ -8,20 +8,28 @@ at full price anyway. That moment is a cold start, and from it on, old tool resu
 sent expired instead of whole.
 
 It is a cold start (`cold`) when a gem has had a request since it was last reset, and
-either
+one of these holds, the first that does giving the reason:
 
-- `quiet`: the last one was sent longer ago than its provider keeps a cache
-  (`CACHE_LIFETIME`), or
 - `settings`: the model (or the way to its provider), the instructions or the tools
-  changed. Any of them changes the start of the request, so nothing after it is read
-  from the cache.
+  differ from those the last request was made with. Any of them changes the start of
+  the request, so nothing after it is read from the cache. A compaction's own request
+  is not counted: it caches nothing, so a change it was made with (and wrote down) still
+  holds against the request before it, whether the compaction was stored or failed.
+- `compaction`: the conversation was compacted since the last request (a
+  `context.compacted` after its `request.sent`). The last request was the compaction's
+  own, which caches nothing, and the cache the gem had starts with what is now summed
+  up, so no request reads it (see `compaction.py`).
+- `quiet`: the last one was sent longer ago than its provider keeps a cache
+  (`CACHE_LIFETIME`). A compaction's own request is not counted for this: it reads no
+  cache and writes none, so a compaction that failed leaves the cache as old as it was.
 
 It is checked once for each reply in writing, and once when a call starts, never during
-a call. A cold start is written down in the gem's log (`cache.cold`), with `before`: the
-number of the last request sent. Tool results numbered before it are expired from then
-on, until the next cold start draws the line further on (`as_sent`). Anything stored
-after that request is sent whole: the model has never been sent it, so no cache could
-have held it.
+a call, and never for a compaction's own request, which reads no cache: the first
+request after a compaction starts cold for it. A cold start is written down in the
+gem's log (`cache.cold`), with `before`: the number of the last request sent. Tool
+results numbered before it are expired from then on, until the next cold start draws
+the line further on (`as_sent`). Anything stored after that request is sent whole: the
+model has never been sent it, so no cache could have held it.
 
 The last request is read from the log's `request.sent` entries, which are written like
 everything else that happened: one lost to a failed write makes the next reply see an
@@ -70,7 +78,7 @@ EXPIRED = (
 KEEP_UNDER = 1500
 
 # Why a conversation starts cold.
-type Reason = Literal["quiet", "settings"]
+type Reason = Literal["quiet", "settings", "compaction"]
 
 
 class Numbered(NamedTuple):
@@ -89,20 +97,25 @@ class Numbered(NamedTuple):
 class Cache(NamedTuple):
     """Where a gem's cache stands, since the gem was last reset."""
 
-    # The number of the last request sent, and when it was sent. None if there was none.
+    # The number of the last request sent, and when the last one that could keep a cache
+    # alive was sent: a compaction's own cannot. None if there was none.
     sent: int | None = None
     sent_at: datetime | None = None
     # The line drawn by the latest cold start: results before it are sent expired. None
     # if there was none.
     before: int | None = None
+    # The number of the latest compaction's own entry (`context.compacted`). None if
+    # there was none.
+    compacted: int | None = None
 
 
 def cold(cache: Cache, provider: Provider, *, changed: bool, now: datetime) -> Reason | None:
     """Why a conversation starts cold now, or None if it does not.
 
     `provider` is the one the conversation's model belongs to, and `changed` whether the
-    model, the instructions or the tools differ from what was last written down. When
-    both hold, the reason is `settings`.
+    model, the instructions or the tools differ from those the last request that is not a
+    compaction's own was made with (see `gem_log.Recording.describe`). When more than
+    one reason holds, `settings` comes first, then `compaction`, then `quiet`.
     """
     if cache.sent is None or cache.sent_at is None:
         return None  # nothing was sent, so nothing could be cached
@@ -110,6 +123,8 @@ def cold(cache: Cache, provider: Provider, *, changed: bool, now: datetime) -> R
         return None  # nothing was sent since the latest cold start: the line cannot move
     if changed:
         return "settings"
+    if cache.compacted is not None and cache.compacted > cache.sent:
+        return "compaction"
     if now - cache.sent_at > CACHE_LIFETIME[provider]:
         return "quiet"
     return None
