@@ -6,7 +6,12 @@ import pytest
 from openai import AsyncOpenAI, Omit
 from pydantic import BaseModel
 
-from app.adapters.openai_adp import OpenAIAdapterClass
+from app.adapters.openai_adp import (
+    AnnotationURLCitation,
+    OpenAIAdapterClass,
+    WebAnswer,
+    WebSource,
+)
 
 
 class _LookupArgs(BaseModel):
@@ -161,3 +166,112 @@ async def test_each_way_set_up_gets_a_client_and_the_api_key_is_used_first(
     adapter = OpenAIAdapterClass()
     await adapter.initialize()
     assert (adapter.via, adapter.configured) == ("api", False)
+
+
+class _SearchResponses:
+    """`responses` of a client that answers one request with the output given."""
+
+    def __init__(self, *output: object, status: str = "completed") -> None:
+        self.calls: list[dict[str, object]] = []
+        self._response = SimpleNamespace(output=list(output), status=status)
+
+    async def create(self, **kwargs: object) -> object:
+        self.calls.append(kwargs)
+        return self._response
+
+
+class _SearchClient:
+    def __init__(self, responses: _SearchResponses) -> None:
+        self.responses = responses
+        self.options: dict[str, object] = {}
+
+    def with_options(self, **options: object) -> "_SearchClient":
+        self.options = options
+        return self
+
+
+def _cited(text: str, mark: str, url: str, title: str) -> AnnotationURLCitation:
+    start = text.index(mark)
+    return AnnotationURLCitation(
+        type="url_citation", start_index=start, end_index=start + len(mark), url=url, title=title
+    )
+
+
+async def test_a_web_search_answers_without_its_inline_links_and_with_clean_sources() -> None:
+    tagged = "https://example.com/race?utm_source=openai"
+    mark = f"([example.com]({tagged}))"
+    text = f"Norris won the race. {mark} Piastri was second. {mark}"
+    marks = [_cited(text, mark, tagged, "Race report")]
+    second = text.rindex(mark)
+    marks.append(
+        AnnotationURLCitation(
+            type="url_citation",
+            start_index=second,
+            end_index=second + len(mark),
+            url=tagged,
+            title="Race report",
+        )
+    )
+    responses = _SearchResponses(
+        SimpleNamespace(type="web_search_call"),
+        SimpleNamespace(
+            type="message",
+            content=[SimpleNamespace(type="output_text", text=text, annotations=marks)],
+        ),
+    )
+    client = _SearchClient(responses)
+    adapter = OpenAIAdapterClass()
+    adapter._client = cast("AsyncOpenAI", client)
+
+    answer = await adapter.search_web(
+        model="6 Luna", query="who won", instructions="Report.", reasoning={"effort": "none"}
+    )
+
+    assert answer == WebAnswer(
+        "Norris won the race. Piastri was second.",
+        [WebSource("Race report", "https://example.com/race")],
+    )
+    [request] = responses.calls
+    assert request["tools"] == [{"type": "web_search"}]
+    assert request["tool_choice"] == "required"
+    assert request["store"] is False
+    assert client.options == {"timeout": 20.0, "max_retries": 0}
+
+
+async def test_a_span_that_is_not_the_link_is_left_in_the_text() -> None:
+    text = "Sunny, 21 degrees."
+    responses = _SearchResponses(
+        SimpleNamespace(
+            type="message",
+            content=[
+                SimpleNamespace(
+                    type="output_text",
+                    text=text,
+                    annotations=[_cited(text, "21 degrees", "https://w.example", "Weather")],
+                )
+            ],
+        )
+    )
+    adapter = OpenAIAdapterClass()
+    adapter._client = cast("AsyncOpenAI", _SearchClient(responses))
+
+    answer = await adapter.search_web(model="6 Luna", query="weather", instructions="Report.")
+
+    assert answer == WebAnswer(text, [WebSource("Weather", "https://w.example")])
+
+
+@pytest.mark.parametrize("status", ["incomplete", "failed"])
+async def test_a_web_search_that_does_not_finish_raises(status: str) -> None:
+    adapter = OpenAIAdapterClass()
+    adapter._client = cast("AsyncOpenAI", _SearchClient(_SearchResponses(status=status)))
+
+    with pytest.raises(RuntimeError, match="stopped before finishing"):
+        await adapter.search_web(model="6 Luna", query="x", instructions="Report.")
+
+
+async def test_a_web_search_with_no_text_raises() -> None:
+    adapter = OpenAIAdapterClass()
+    adapter._client = cast("AsyncOpenAI", _SearchClient(_SearchResponses()))
+
+    with pytest.raises(RuntimeError, match="gave no answer"):
+        await adapter.search_web(model="6 Luna", query="x", instructions="Report.")

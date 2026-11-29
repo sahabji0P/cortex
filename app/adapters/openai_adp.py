@@ -2,7 +2,7 @@ import inspect
 import json
 from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Mapping
 from types import MappingProxyType
-from typing import Literal, cast
+from typing import Literal, NamedTuple, cast
 
 from openai import AsyncOpenAI, AsyncStream, Omit, omit, pydantic_function_tool
 from openai.types.chat import ChatCompletionFunctionToolParam
@@ -44,6 +44,8 @@ __all__ = [
     "OpenAIVia",
     "ResponseInputItemParam",
     "ToolParam",
+    "WebAnswer",
+    "WebSource",
 ]
 
 type ToolHandler = Callable[..., object | Awaitable[object]]
@@ -70,6 +72,34 @@ class _Types:
             "6.1 Sol": "gpt-6.1-sol",
         }
     )
+
+
+# How long a request with the built-in web search may take. Someone may be waiting in
+# silence for it, and the caller may have another way to search.
+_SEARCH_TIMEOUT_SECONDS = 20.0
+
+
+def _untagged(url: str) -> str:
+    """An address without the tag the web search adds to it (`utm_source=openai`)."""
+    return (
+        url.replace("?utm_source=openai&", "?")
+        .replace("&utm_source=openai", "")
+        .replace("?utm_source=openai", "")
+    )
+
+
+class WebSource(NamedTuple):
+    """A page an answer from the web search cites."""
+
+    title: str
+    url: str
+
+
+class WebAnswer(NamedTuple):
+    """What the built-in web search answered: the model's text, and the pages it cites."""
+
+    text: str
+    sources: list[WebSource]
 
 
 class OpenAIAdapterClass:
@@ -335,6 +365,62 @@ class OpenAIAdapterClass:
             store=False,
         )
         return response.output_text
+
+    async def search_web(
+        self,
+        *,
+        model: _Types.AvailableModels,
+        query: str,
+        instructions: str,
+        reasoning: OpenAIThinking | None | Omit = omit,
+    ) -> WebAnswer:
+        """Answer `query` with the Responses API's built-in web search, in one request.
+
+        The model must search (`tool_choice` "required"), and nothing is stored at the
+        provider. A request that fails, takes longer than `_SEARCH_TIMEOUT_SECONDS` or stops
+        early raises, with no retry, and so does an answer with no text.
+
+        The model marks each page it cites inline, as a link, at the span its citation
+        gives. The text is returned without those marks, and the pages in `sources`, each
+        once, with the tag the provider adds to their address (`utm_source=openai`)
+        taken off.
+        """
+        client = self.client.with_options(timeout=_SEARCH_TIMEOUT_SECONDS, max_retries=0)
+        response = await client.responses.create(
+            model=_Types.model_map[model],
+            input=query,
+            instructions=instructions,
+            tools=[self.Tools.web_search()],
+            tool_choice="required",
+            reasoning=reasoning,
+            store=False,
+        )
+        if response.status != "completed":
+            raise RuntimeError(f"the search stopped before finishing ({response.status})")
+        sources: dict[str, str] = {}
+        texts: list[str] = []
+        for item in response.output:
+            if item.type != "message":
+                continue
+            for part in item.content:
+                if part.type != "output_text":
+                    continue
+                text = part.text
+                cited = [
+                    note for note in part.annotations if isinstance(note, AnnotationURLCitation)
+                ]
+                # From the end, so each span is still where its citation says.
+                for note in sorted(cited, key=lambda note: note.start_index, reverse=True):
+                    # Only a span that is the mark itself: one that holds the address.
+                    if note.url in text[note.start_index : note.end_index]:
+                        text = text[: note.start_index].rstrip(" ") + text[note.end_index :]
+                for note in cited:
+                    sources.setdefault(_untagged(note.url), note.title)
+                texts.append(text)
+        text = "".join(texts).strip()
+        if not text:
+            raise RuntimeError("the search gave no answer")
+        return WebAnswer(text, [WebSource(title, url) for url, title in sources.items()])
 
     async def structured_response[OutputModelT: BaseModel](
         self,
