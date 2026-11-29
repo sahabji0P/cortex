@@ -291,10 +291,17 @@ _WEB_SEARCH = ToolSpec(
 
 
 def _format_answer(answer: WebAnswer) -> str:
-    """An answer from OpenAI's own search as plain text for the model: it, then its sources."""
+    """An answer from OpenAI's own search as plain text for the model: it, then its sources.
+
+    The text marks what each page says with the page's number, as "[1]"; the sources are
+    listed under the same numbers.
+    """
     if not answer.sources:
         return answer.text
-    sources = "\n".join(f"{source.title or source.url} ({source.url})" for source in answer.sources)
+    sources = "\n".join(
+        f"[{number}] {source.title or source.url} ({source.url})"
+        for number, source in enumerate(answer.sources, 1)
+    )
     return f"{answer.text}\n\nSources:\n{sources}"
 
 

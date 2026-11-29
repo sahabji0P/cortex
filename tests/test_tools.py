@@ -191,7 +191,7 @@ def test_the_search_spec_is_strict() -> None:
 async def test_on_an_openai_model_a_search_is_openais_own_with_its_sources() -> None:
     native = _Native(
         WebAnswer(
-            "Norris won the race.",
+            "Norris won the race [1]. Piastri was second [2].",
             [WebSource("Race report", "https://example.com/race"), WebSource("", "https://x.org")],
         )
     )
@@ -209,13 +209,13 @@ async def test_on_an_openai_model_a_search_is_openais_own_with_its_sources() -> 
     assert request["query"] == "who won the race"
     assert request["reasoning"] == {"effort": "none"}
     assert search.searches == []
-    # Nothing in it names the service.
+    # Nothing in it names the service. The sources keep the numbers the text marks.
     assert output == (
-        "Norris won the race.\n"
+        "Norris won the race [1]. Piastri was second [2].\n"
         "\n"
         "Sources:\n"
-        "Race report (https://example.com/race)\n"
-        "https://x.org (https://x.org)"
+        "[1] Race report (https://example.com/race)\n"
+        "[2] https://x.org (https://x.org)"
     )
 
 
