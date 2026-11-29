@@ -43,6 +43,7 @@ from tests.test_chat import (
     _chat,
     _close,
     _eventually_asked,
+    _KeyedClaude,
     _open,
     _said,
 )
@@ -1230,6 +1231,65 @@ async def test_a_change_of_settings_written_in_a_failed_compaction_says_the_cach
     assert context.cache_until == changed_at < replied_at + timedelta(minutes=30)
     assert context.compact_from == changed_at
     await _close(setup.socket, setup.linked)
+
+
+async def test_a_change_of_model_written_in_a_failed_compaction_keeps_the_old_provider_s_lifetime(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    setup = await _a_new_sitting(monkeypatch)
+    gem_id = str(setup.gem.id)
+    replied_at = _START + timedelta(minutes=31)
+    # From an OpenAI model (a cache of 30 minutes) to an Anthropic one (5 minutes), after
+    # the Anthropic one's lifetime and within the OpenAI one's.
+    changed_at = replied_at + timedelta(minutes=10)
+    setup.move(changed_at)
+    await setup.gems.update(gem_id, {"model": "Haiku 5.5"})
+    # Its summary request fails: Claude has nothing to answer with.
+    setup = setup.again(anthropic=_KeyedClaude())
+    compactions = await _compactions(setup)
+    with pytest.raises(UpstreamError):
+        await compactions.compact(gem_id)
+    assert _of(await _log(setup), "settings.changed")[-1]["model"]["provider"] == "Anthropic"
+
+    context = await compactions.context(gem_id)
+
+    # The last reply was sent on OpenAI, so its cache would have lasted until 30 minutes
+    # after it: it is gone only from the change. On Anthropic's 5 minutes, it would have
+    # been gone before.
+    assert context.cache_until == changed_at
+    await _close(setup.socket, setup.linked)
+
+
+async def test_a_change_of_settings_written_in_a_failed_compaction_is_counted_in_the_size(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    set_clock(monkeypatch, _START)
+    setup = await _chat(_looks("first", "call_a"), _said("Found it."), search=_LongSearch())
+    compactions = await _compactions(setup)
+    gem_id = str(setup.gem.id)
+    socket, linked = await _open(setup.service())
+    socket.send(setup.gem.id, "message 1")
+    await socket.until("chat.done")
+    await setup.gems.update(gem_id, {"instructions": "You are terse."})
+    setup.llm.then([_FAILED])
+    with pytest.raises(UpstreamError):
+        await compactions.compact(gem_id)
+
+    measured: list[list[Item]] = []
+
+    def measuring(instructions: str, items: Any, tools: Any = ()) -> int:
+        measured.append(list(items))
+        return size(instructions, items, tools)
+
+    monkeypatch.setattr(compaction_ent, "size", measuring)
+
+    await compactions.context(gem_id)
+
+    # Well within the cache's lifetime, the next request still starts cold for the change,
+    # so the long page found before it is counted as it would be sent: expired.
+    [items] = measured
+    assert _results({"input": items}) == [EXPIRED]
+    await _close(socket, linked)
 
 
 async def test_settings_changed_back_before_the_next_request_leave_the_cache_as_it_was(
