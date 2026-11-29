@@ -132,7 +132,7 @@ that none tells is waiting (see [the contract](chat-contract.md#an-event)).
   since the latest reset, and `count` says how many, each as stored or, before the line
   of the latest `cache.cold`, expired; with a `context.compacted` before it, its summary
   in place of everything before its `through`; and for a compaction's own request, the
-  message that asks for the summary last. `count` counts those too. That is how
+  line of ours that marks where the conversation ends last. `count` counts those too. That is how
   `/sent` rebuilds it, and how a lost entry shows: the numbers do not add up, and
   `exact` is false. A `cache.cold` is kept like what the gem remembers, since what was
   sent depends on it.
