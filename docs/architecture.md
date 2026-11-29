@@ -61,7 +61,7 @@ config ← core ← adapters ← entities ← routers ← main
 | `compaction_ent.py` | compacting a gem's conversation when the user asks, and where its context stands |
 | `gem_log.py` | everything that happens with a gem, numbered and written down as it happens |
 | `model.py` | either provider's model behind one interface, and the list of models |
-| `prices.py` | what a model request cost, from its tokens |
+| `prices.py` | what a model request cost, from its tokens, and what a web search cost, from its searches (and for OpenAI's own, its tokens) |
 | `providers_ent.py` | how OpenAI is reached (the API key or the proxy), and the proxy's account |
 | `instructions.py` | what the model is told, in layers |
 | `tools.py` | the tools a model may call, each a small object, and which a gem is offered |

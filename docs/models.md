@@ -181,10 +181,9 @@ A request's tokens and cost are written to the gem's log
 A web search is costed by each try (`search.ran`), from the same table, dated the same:
 
 - **OpenAI's own search** is $10 for a thousand searches, plus its request's tokens at
-  the prices of 6 Luna, which runs it: what it read of the pages is part of the input
-  (about 8,600 and 12,800 tokens in two searches measured through the proxy, partly
-  from a cache). A search is each `web_search_call` that searched, whatever number of
-  queries it held; a page it opened is not one.
+  the prices of 6 Luna, which runs it: what it read of the pages is part of the input.
+  A search is each `web_search_call` that searched, whatever number of queries it held;
+  a page it opened is not one.
 - **Parallel's** is $1 for a thousand searches in `turbo`, the mode used ($5 in `basic`
   and `advanced`), and $1 for a thousand results beyond 10 a search: it is asked for 5.
   It says how many searches it charged, and is taken as one when it does not.
