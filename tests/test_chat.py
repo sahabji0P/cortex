@@ -85,6 +85,14 @@ def test_a_gem_in_writing_is_told_what_it_is_told_in_a_call() -> None:
     )
 
 
+def test_a_worker_is_told_its_own_instructions_and_no_darbar_text() -> None:
+    worker = _a_gem(name="reader", instructions="You read for your gem.", boss=str(ObjectId()))
+
+    for darbar in (None, "The Darbar's own words."):
+        told = instructions(darbar=darbar, gem=worker, model_needs="- A need of the model's.\n")
+        assert told == "You are reader.\n\nYou read for your gem.\n\n- A need of the model's.\n\n"
+
+
 # ---- the store
 
 
