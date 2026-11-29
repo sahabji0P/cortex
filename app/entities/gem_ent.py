@@ -9,6 +9,11 @@ step in `upgrade_gem_document` that brings older documents up to the new shape.
 
 A call is held with a gem when it is opened with the gem's id, in `call.start` on the
 standing socket. A chat names the gem in every `chat.send`.
+
+A worker is a gem config too, with `boss` set to the id of the gem it works for (see
+`worker_ent.py`). Everything a gem has works for it. It is made by its boss, never by a
+route, and its `boss` never changes. The gem list holds gems only, and a worker's name
+is its own among its boss's workers only. Deleting a gem deletes its workers.
 """
 
 from collections.abc import Callable, Mapping
@@ -17,11 +22,19 @@ from typing import Annotated, Any, ClassVar, cast
 
 from bson import ObjectId
 from bson.errors import InvalidId
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, TypeAdapter, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    TypeAdapter,
+    ValidationError,
+    model_validator,
+)
 from pydantic_mongo import PydanticObjectId
 
 from app.adapters.docdb_adp import DocDBAdapterClass
-from app.core.errors import NotFoundError
+from app.core.errors import ConflictError, NotFoundError
 from app.core.times import UtcDatetime
 from app.entities.conversation_store import ConversationStoreClass
 
@@ -33,6 +46,7 @@ __all__ = [
     "DEFAULT_GEM_INSTRUCTIONS",
     "DEFAULT_GEM_TOOLS",
     "GEM_CONFIG_VERSION",
+    "WORKER_INSTRUCTIONS",
     "GemConfig",
     "GemDescription",
     "GemEntityClass",
@@ -49,7 +63,7 @@ __all__ = [
 ]
 
 # The version of the config's shape. Raise it when a field is added, renamed or changed.
-GEM_CONFIG_VERSION = 3
+GEM_CONFIG_VERSION = 4
 
 # The models a gem can be answered by: the same names a call accepts.
 type GemModelName = ModelName
@@ -84,6 +98,15 @@ up, first say in a few words what you are going to do, the way a person would.
 
 Always:
 - When you answer from search results, name the source."""
+
+# The instructions a worker is made with: what a worker is, in short plain words. They
+# are the worker's own from then on, as a gem's are. A DRAFT THE OWNER HAS NOT READ YET.
+WORKER_INSTRUCTIONS = """\
+You work for a gem: another of the user's assistants. It sends you tasks, each as a \
+message.
+- Do the task with your tools.
+- Your last message is your answer. It is all your gem sees of your work, so make it \
+complete on its own, and keep it short."""
 
 _NAME_MAX_LENGTH = 100
 # Long enough for a detailed brief. A limit keeps a stray paste out of every request.
@@ -172,10 +195,16 @@ def _version_2_to_3(document: dict[str, Any]) -> dict[str, Any]:
     return {**document, "instructions": instructions}
 
 
+def _version_3_to_4(document: dict[str, Any]) -> dict[str, Any]:
+    """Version 4 added `boss`: every config stored before it is a gem's, not a worker's."""
+    return {"boss": None, **document}
+
+
 # One step per version: the step under key N takes a document from version N to N + 1.
 _UPGRADES: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     1: _version_1_to_2,
     2: _version_2_to_3,
+    3: _version_3_to_4,
 }
 
 
@@ -230,6 +259,8 @@ class GemConfig(BaseModel):
     # so they have one home. A call does not use them yet.
     voice: GemVoice | None = None
     speech_speed: GemSpeechSpeed = 1.0
+    # For a worker, the id of the gem it works for. None for a gem. Never changed.
+    boss: str | None = None
     created_at: UtcDatetime
     updated_at: UtcDatetime
 
@@ -272,6 +303,11 @@ def _gem_id(value: str) -> PydanticObjectId:
         raise NotFoundError("Gem") from err
 
 
+def _same_name(one: str, other: str) -> bool:
+    """Whether two names are one worker's name: told apart by more than their case."""
+    return one.strip().casefold() == other.strip().casefold()
+
+
 class GemEntityClass:
     """Create, read, change and delete gems' configs."""
 
@@ -281,10 +317,22 @@ class GemEntityClass:
         self._conversations = ConversationStoreClass(docdb)
         # Told the id of each gem as it is deleted, before its conversation goes.
         self._deleting: list[Callable[[ObjectId], None]] = []
+        # Told the boss's id and the worker's of each worker saved or deleted.
+        self._workers_changed: list[Callable[[str, str], None]] = []
 
     def when_deleted(self, told: Callable[[ObjectId], None]) -> None:
-        """Tell `told` each gem that is deleted, so nothing is kept of it in memory."""
+        """Tell `told` each gem that is deleted, so nothing is kept of it in memory.
+
+        A gem's workers are deleted with it: each is told too, before the gem.
+        """
         self._deleting.append(told)
+
+    def when_worker_changed(self, told: Callable[[str, str], None]) -> None:
+        """Tell `told` the boss's id and the worker's of each worker saved or deleted.
+
+        A worker deleted with its boss is not told: its boss is gone. It must not raise.
+        """
+        self._workers_changed.append(told)
 
     async def create(
         self,
@@ -324,13 +372,67 @@ class GemEntityClass:
         )
         return await self._docdb.insert(gem)
 
+    async def create_worker(self, boss: GemConfig, name: str) -> GemConfig:
+        """Make one of a gem's workers, named as the gem named it.
+
+        It is given `WORKER_INSTRUCTIONS`, and the model and built-in tools its boss has
+        now. Raises `ValueError` for a name that cannot be one, and `ConflictError` if
+        the gem has a worker of that name already, or is a worker itself.
+        """
+        if boss.boss is not None:
+            raise ConflictError("A worker has no workers of its own")
+        if await self.worker_named(str(boss.id), name) is not None:
+            raise ConflictError(f"The gem has a worker called {name.strip()} already")
+        now = datetime.now(UTC)
+        worker = GemConfig.model_validate(
+            {
+                "version": GEM_CONFIG_VERSION,
+                "name": name,
+                "instructions": WORKER_INSTRUCTIONS,
+                "model": _MODEL_TO_SAVE.validate_python(boss.model),
+                # A tool the boss has that has since gone is not given.
+                "tools": [tool for tool in boss.tools if tool in GEM_TOOL_NAMES],
+                "boss": str(boss.id),
+                "created_at": now,
+                "updated_at": now,
+            }
+        )
+        return await self._docdb.insert(worker)
+
     async def list_all(self) -> list[GemConfig]:
-        """Every gem, in the order they were made.
+        """Every gem, in the order they were made. A worker is not one of them.
 
         The order does not move when a gem is changed: the app shows them in a row, and
         a gem that jumped to the front on every edit would be hard to find.
         """
-        return await self._docdb.get_many(GemConfig, filters={}, sort=[("created_at", 1)])
+        return await self._docdb.get_many(
+            GemConfig, filters={"boss": None}, sort=[("created_at", 1)]
+        )
+
+    async def workers_of(self, boss_id: str) -> list[GemConfig]:
+        """A gem's workers, the newest first. None for an id that names no gem."""
+        if not ObjectId.is_valid(boss_id):
+            return []
+        return await self._docdb.get_many(
+            GemConfig, filters={"boss": str(ObjectId(boss_id))}, sort=[("created_at", -1)]
+        )
+
+    async def all_workers(self) -> list[GemConfig]:
+        """Every gem's workers, in the order they were made."""
+        return [
+            worker
+            for worker in await self._docdb.get_many(
+                GemConfig, filters={}, sort=[("created_at", 1)]
+            )
+            if worker.boss is not None
+        ]
+
+    async def worker_named(self, boss_id: str, name: str) -> GemConfig | None:
+        """The gem's worker of that name, whatever its case, if it has one."""
+        return next(
+            (worker for worker in await self.workers_of(boss_id) if _same_name(worker.name, name)),
+            None,
+        )
 
     async def get(self, gem_id: str) -> GemConfig:
         gem = await self._docdb.get(GemConfig, filters={"id": _gem_id(gem_id)})
@@ -355,6 +457,11 @@ class GemEntityClass:
                 "instructions": _INSTRUCTIONS_TO_SAVE.validate_python(changes["instructions"]),
             }
         current = await self.get(gem_id)
+        if current.boss is not None and "name" in changes:
+            # A worker is found by its name, among its boss's workers.
+            named = await self.worker_named(current.boss, str(changes["name"]))
+            if named is not None and named.id != current.id:
+                raise ConflictError(f"The gem has a worker called {named.name} already")
         # Checked as a whole, so a change can never leave a config that would not load.
         updated = GemConfig.model_validate(
             {
@@ -368,6 +475,9 @@ class GemEntityClass:
         document = updated.model_dump(by_alias=True, exclude={"id"})
         if await self._docdb.update(GemConfig, {"id": updated.id}, document) == 0:
             raise NotFoundError("Gem")
+        if updated.boss is not None:
+            for told in self._workers_changed:
+                told(updated.boss, str(updated.id))
         return updated
 
     async def exists(self, gem_id: str) -> bool:
@@ -379,10 +489,31 @@ class GemEntityClass:
         return await self._docdb.count(GemConfig, filters={"id": found}) > 0
 
     async def delete(self, gem_id: str) -> None:
-        """Delete a gem, and its conversation with it."""
+        """Delete a gem, and its conversation with it, and its workers with theirs."""
         found = _gem_id(gem_id)
+        # Read first: once it is gone, nothing says whose worker it was.
+        boss = await self._boss_of(found)
+        workers = await self.workers_of(str(found))
         if await self._docdb.delete(GemConfig, {"id": found}) == 0:
             raise NotFoundError("Gem")
+        for worker in workers:
+            await self._docdb.delete(GemConfig, {"id": worker.id})
+            await self._forget(worker.id)
+        await self._forget(found)
+        if boss is not None:
+            for told in self._workers_changed:
+                told(boss, str(found))
+
+    async def _forget(self, gem_id: ObjectId) -> None:
+        """A gem is deleted: tell whoever asked, then delete its conversation."""
         for told in self._deleting:
-            told(found)
-        await self._conversations.forget(found)
+            told(gem_id)
+        await self._conversations.forget(gem_id)
+
+    async def _boss_of(self, gem_id: ObjectId) -> str | None:
+        """The boss of a worker, whether or not the rest of its config can be read."""
+        try:
+            gem = await self._docdb.get(GemConfig, filters={"id": gem_id})
+        except ValidationError:
+            return None
+        return None if gem is None else gem.boss
