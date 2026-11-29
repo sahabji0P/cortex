@@ -924,6 +924,40 @@ async def test_a_compaction_stopped_while_it_is_stored_is_done_once_it_is(
     await _close(setup.socket, setup.linked)
 
 
+async def test_a_message_sent_while_a_stopped_compaction_is_stored_waits_for_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    setup = await _a_new_sitting(monkeypatch)
+    setup.llm.then(_summary(), _said("Four."))
+    # Only the compaction's own entry is slow to be stored.
+    stored, insert = asyncio.Event(), setup.docdb.insert_many
+
+    async def insert_many(data: Any) -> Any:
+        if any(getattr(item, "kind", None) == "context.compacted" for item in data):
+            await stored.wait()
+        return await insert(data)
+
+    monkeypatch.setattr(setup.docdb, "insert_many", insert_many)
+    compacting = asyncio.create_task(setup.compactions.compact(str(setup.gem.id)))
+    await _eventually_asked(setup, 4)
+    for _ in range(20):
+        await asyncio.sleep(0)
+    compacting.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await compacting
+
+    # The gem is still held: the message is not answered from what is stored so far.
+    setup.socket.send(setup.gem.id, "message 4")
+    for _ in range(20):
+        await asyncio.sleep(0)
+    assert len(setup.llm.requests) == 4
+    stored.set()
+    await setup.socket.until("chat.done", 4)
+
+    assert setup.llm.requests[-1]["input"][0] == summed_up(_SUMMARY)
+    await _close(setup.socket, setup.linked)
+
+
 async def test_a_message_sent_during_a_compaction_waits_for_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1178,6 +1212,31 @@ async def test_the_size_counts_what_is_sent_summed_up_and_expired(
     await setup.compactions.compact(gem_id)
 
     assert (await setup.compactions.context(gem_id)).tokens < whole.tokens + len(_SUMMARY)
+    await _close(setup.socket, setup.linked)
+
+
+async def test_whoever_listens_is_told_after_a_failed_compaction_but_not_a_refused_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    setup = await _a_new_sitting(monkeypatch)
+    told: list[str] = []
+
+    async def listener(gem: str) -> None:
+        told.append(gem)
+
+    setup.compactions.listen(listener)
+    # It may have written down a change of settings, which the context counts.
+    await setup.gems.update(str(setup.gem.id), {"instructions": "You are terse."})
+    setup.llm.then([_FAILED])
+    with pytest.raises(UpstreamError):
+        await setup.compactions.compact(str(setup.gem.id))
+    await _quiet(setup.compactions)
+    setup.conversations.gem(str(setup.gem.id)).call = cast("Any", SimpleNamespace())
+    with pytest.raises(ConflictError):
+        await setup.compactions.compact(str(setup.gem.id))
+    await _quiet(setup.compactions)
+
+    assert told == [str(setup.gem.id)]
     await _close(setup.socket, setup.linked)
 
 
