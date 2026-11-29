@@ -63,6 +63,12 @@ unless it says otherwise:
                      of the request that made it.
 - `tool.backgrounded`  its reply was over while it still ran: it carries on in the
                      background, and the gem was given a placeholder as its result.
+- `search.ran`       one try of a web search call ended: the `service` that ran it
+                     (`openai` or `parallel`), the `model` that ran OpenAI's, its
+                     `attempt` (a try after the first ran because the one before
+                     failed), `outcome` (`done`, `failed` or `cancelled`), `error`,
+                     `seconds`, and how many `sources` it gave the gem. Written as the
+                     try ends, before its call's `tool.done`.
 - `tool.done`        it ended: `done`, `failed` or `cancelled`, and how many `seconds`
                      it ran. `background` says whether it ended in the background, and
                      only then is its `result` here: nothing remembers it yet. It
@@ -73,7 +79,8 @@ unless it says otherwise:
 Every entry of a tool call names the turn that made the call, whenever it is written,
 and the call by its `call_id`. So a call that went on in the background reads, in the
 order of time: started, backgrounded, done, and then delivered, or cancelled, or closed
-as lost after a restart (a stub whose `source` is `lost-call`).
+as lost after a restart (a stub whose `source` is `lost-call`). A web search's tries
+fall between its start and its end, each where it ended.
 
 - `context.compacted`  the conversation was compacted (see `compaction.py`): `summary`,
                      `through` (the seq of its own `request.sent`: remembered
@@ -154,7 +161,7 @@ from app.entities.instructions import Layer
 from app.entities.loop import ToolCall
 from app.entities.model import MODELS, Item, ModelCall, ModelName, Provider, Usage
 from app.entities.prices import PRICED, cost
-from app.entities.tools import Tool
+from app.entities.tools import SearchTry, Tool
 
 __all__ = [
     "CompactionRecord",
@@ -751,6 +758,24 @@ class TurnRecord:
             if call.running is not None:
                 began = time.monotonic()
                 call.running.add_done_callback(functools.partial(self._tool_done, call, began))
+
+    def tried(self, call: ToolCall, tried: SearchTry) -> None:
+        """A try of a web search ended: write down which service ran it, and how it went."""
+        with contextlib.suppress(Exception):
+            self._recording.note(
+                "search.ran",
+                self.number,
+                {
+                    "call_id": call.call_id,
+                    "attempt": tried.attempt,
+                    "service": tried.service,
+                    "model": tried.model,
+                    "outcome": tried.outcome,
+                    "error": tried.error,
+                    "seconds": tried.seconds,
+                    "sources": tried.sources,
+                },
+            )
 
     def backgrounded(self, call: ToolCall) -> None:
         """The reply is over and the call still runs: it carries on in the background."""
