@@ -11,6 +11,7 @@ from bson import ObjectId
 
 from app.core.errors import NotFoundError
 from app.entities.conversation_store import REMEMBERED
+from app.entities.prices import PRICED
 from app.routers.gems.service import GemsServiceV1Class
 from app.routers.link.service import _trimmed
 from tests.test_chat import (
@@ -360,6 +361,12 @@ async def test_a_search_left_running_at_a_cut_ends_later_and_its_result_is_told(
         "error": "OpenAI's own search is not scripted here",
         "seconds": failed["seconds"],
         "sources": None,
+        # A try that failed may have been charged or not: its cost is not known.
+        "usage": None,
+        "calls": None,
+        "via": "api",
+        "cost_usd": None,
+        "priced": None,
     }
     assert done == {
         "call_id": call_id,
@@ -370,6 +377,12 @@ async def test_a_search_left_running_at_a_cut_ends_later_and_its_result_is_told(
         "error": None,
         "seconds": done["seconds"],
         "sources": 1,
+        # Parallel's says no count here, so it is one search, in its fastest mode.
+        "usage": None,
+        "calls": 1,
+        "via": None,
+        "cost_usd": 0.001,
+        "priced": PRICED,
     }
     # The search belongs to the turn that made it, though it ended two turns later.
     lifecycle = ("tool.started", "search.ran", "tool.backgrounded", "tool.done")

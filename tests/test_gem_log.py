@@ -22,7 +22,8 @@ from app.entities.history import Added, line, said, stubs
 from app.entities.instructions import Layer
 from app.entities.loop import ToolCall
 from app.entities.model import ModelCall, ToolSpec, Usage
-from app.entities.tools import Tool
+from app.entities.prices import PRICED
+from app.entities.tools import SearchTry, Tool
 from tests.test_chat import _docdb, _stored_items
 
 _NOW = datetime(2026, 11, 19, 12, 0, tzinfo=UTC)
@@ -254,6 +255,121 @@ async def test_a_request_cut_while_the_model_produced_has_no_usage_and_no_cost()
         None,
     )
     assert (failed["outcome"], failed["error"]) == ("failed", "the model call failed")
+
+
+async def _searched(*tries: SearchTry) -> list[dict[str, Any]]:
+    """The `search.ran` entries written for these tries of one search, in order."""
+    docdb, conversations, _, recording = await _recording()
+    turn = _described(recording).turn("user")
+    for tried in tries:
+        turn.tried(ToolCall("c1", "web_search", '{"query": "x"}'), tried)
+    await conversations.log.written()
+    return [d["data"] for d in _log(docdb) if d["kind"] == "search.ran"]
+
+
+def _openai_try(outcome: str = "done", **fields: Any) -> SearchTry:
+    done = outcome == "done"
+    return SearchTry(
+        **{
+            "attempt": 1,
+            "service": "openai",
+            "model": "6 Luna",
+            "outcome": cast("Any", outcome),
+            "error": None,
+            "seconds": 4.2,
+            "sources": 3 if done else None,
+            "usage": Usage(input=3000, cache_read=5600, cache_write=0, output=200, thinking=0)
+            if done
+            else None,
+            "calls": 1 if done else None,
+            "via": "proxy",
+            **fields,
+        }
+    )
+
+
+def _parallel_try(outcome: str = "done", **fields: Any) -> SearchTry:
+    done = outcome == "done"
+    return SearchTry(
+        **{
+            "attempt": 2,
+            "service": "parallel",
+            "model": None,
+            "outcome": cast("Any", outcome),
+            "error": None,
+            "seconds": 0.9,
+            "sources": 5 if done else None,
+            "calls": 1 if done else None,
+            "mode": "turbo",
+            **fields,
+        }
+    )
+
+
+async def test_openais_own_search_is_written_with_its_tokens_searches_and_cost() -> None:
+    (tried,) = await _searched(_openai_try())
+
+    assert {key: tried[key] for key in ("usage", "calls", "via", "cost_usd", "priced")} == {
+        "usage": {
+            "input": 3000,
+            "cache_read": 5600,
+            "cache_write": 0,
+            "output": 200,
+            "thinking": 0,
+        },
+        "calls": 1,
+        # Through the proxy, costed as with the API key.
+        "via": "proxy",
+        # 3,000 at $0.10, 5,600 at $0.01 and 200 at $0.50 for a million: $0.000456; and
+        # one search at $10 for a thousand.
+        "cost_usd": 0.010456,
+        "priced": PRICED,
+    }
+
+
+async def test_parallels_search_is_written_with_its_searches_and_cost() -> None:
+    (tried,) = await _searched(_parallel_try())
+
+    assert {key: tried[key] for key in ("usage", "calls", "via", "cost_usd", "priced")} == {
+        "usage": None,
+        "calls": 1,
+        "via": None,
+        # One search in its fastest mode, at $1 for a thousand.
+        "cost_usd": 0.001,
+        "priced": PRICED,
+    }
+
+
+async def test_a_try_that_failed_or_was_stopped_has_no_cost_not_a_cost_of_nothing() -> None:
+    tries = await _searched(
+        _openai_try("failed", error="down"),
+        _parallel_try("cancelled"),
+        # Even were something counted of one that did not end well.
+        _openai_try("failed", calls=1, usage=Usage(10, 0, 0, 0)),
+    )
+
+    assert [(t["outcome"], t["cost_usd"], t["priced"]) for t in tries] == [
+        ("failed", None, None),
+        ("cancelled", None, None),
+        ("failed", None, None),
+    ]
+    # The way OpenAI's request went is known whatever became of it.
+    assert [t["via"] for t in tries] == ["proxy", None, "proxy"]
+
+
+async def test_a_long_search_is_costed_at_the_higher_prices() -> None:
+    long = Usage(input=272_001, cache_read=0, cache_write=0, output=0)
+
+    (tried,) = await _searched(_openai_try(usage=long))
+
+    # 272,001 at $0.20 for a million, and one search at $10 for a thousand.
+    assert tried["cost_usd"] == 0.0644002
+
+
+async def test_a_search_whose_count_or_tokens_are_not_known_has_no_cost() -> None:
+    tries = await _searched(_openai_try(calls=None), _openai_try(usage=None))
+
+    assert [(t["cost_usd"], t["priced"]) for t in tries] == [(None, None), (None, None)]
 
 
 async def test_a_request_was_sent_what_the_gem_remembered_before_it() -> None:
