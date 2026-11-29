@@ -257,7 +257,7 @@ result (all Enforced, `app/entities/voice_ent.py` and `app/entities/pending_even
 | --- | --- |
 | An event comes while the gem speaks, or while the user speaks | Nothing changes: the event never cuts a reply and is never an interruption. It waits |
 | The user's turn ends, with words, while an event waits | The event goes in ahead of the user's words, after any late result waiting with it. One reply answers the user and tells the event |
-| An event comes while the call is quiet, or waits until it is | At the next quiet moment: the event, then the model replies with no user turn before it. The turn opens `by` `event` |
+| An event comes while the call is quiet, or waits until it is | At the next quiet moment: the event, then the model replies with no user turn before it. The turn opens `by` `event`, and names the event in `cause` |
 | Several events come before the next turn | All of them go into it, in the order they came |
 | An event waits when the call opens | Told at the call's first quiet moment, after the call-start and time lines |
 | The call ends while an event waits | It is told in writing after the call, after the call-ended line |

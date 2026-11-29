@@ -93,7 +93,7 @@ seq turn kind               of note
  15  2   request.sent       request 2, sent 6 items, think true: a search is still running
  19  1   search.ran         call_1, attempt 2, parallel: done, 1 source
  20  1   tool.done          call_1, done in the background, with its result
- 23  3   turn.opened        by background_result
+ 23  3   turn.opened        by background_result, cause call_1
  26  3   gem.said           "It is sunny in Pune."
 ```
 
