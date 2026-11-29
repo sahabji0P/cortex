@@ -11,6 +11,9 @@ most:
 2. the gem: who this gem is, and its own instructions
 3. what the model itself needs
 
+A worker (see `worker_ent.py`) is not told the Darbar text: it never talks to the user,
+and works only for its boss. Its own instructions say so.
+
 Nothing in them changes by itself: only an edit of the Darbar text or the gem, or a
 change of model. The date and the time are not in them: a line of ours in the
 conversation gives them (see `history.py`).
@@ -72,8 +75,11 @@ def instruction_layers(
     """The layers of a gem's instructions, in the order they are sent.
 
     `darbar` is the Darbar text the user wrote, or None for the built-in one. An empty
-    one tells the gem nothing. `model_needs` is what the model adds of its own.
+    one tells the gem nothing, and a worker is told none. `model_needs` is what the
+    model adds of its own.
     """
+    if gem.boss is not None:
+        darbar = ""
     return [
         Layer("darbar", _paragraph(DEFAULT_DARBAR if darbar is None else darbar)),
         Layer("gem", f"You are {gem.name}.\n\n" + _paragraph(gem.instructions)),
