@@ -480,6 +480,14 @@ class GemEntityClass:
                 told(updated.boss, str(updated.id))
         return updated
 
+    async def is_gem(self, gem_id: str) -> bool:
+        """Whether this id names a gem that is not a worker."""
+        if not ObjectId.is_valid(gem_id):
+            return False
+        return (
+            await self._docdb.count(GemConfig, filters={"id": ObjectId(gem_id), "boss": None}) > 0
+        )
+
     async def exists(self, gem_id: str) -> bool:
         """Whether there is a gem with this id, whether or not its config can be read."""
         try:

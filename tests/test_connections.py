@@ -475,8 +475,10 @@ def test_a_connection_that_cannot_be_used_is_refused(fields: dict[str, Any], why
 
 async def test_a_gem_that_is_not_there_cannot_be_named(setup: _Setup) -> None:
     missing = str(ObjectId())
+    # Nor can a worker: it may use what its boss may use.
+    worker = str((await setup.gems.create_worker(setup.one, "reader")).id)
 
-    for gems in ([missing], ["not an id"]):
+    for gems in ([missing], ["not an id"], [worker]):
         with pytest.raises(InvalidError, match="There is no gem with the id"):
             await setup.connections.create(name="Tracker", url=_URL, gems=gems)
     assert await setup.connections.list_all() == []
