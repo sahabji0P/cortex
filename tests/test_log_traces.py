@@ -346,6 +346,9 @@ async def test_a_search_left_running_at_a_cut_ends_later_and_its_result_is_told(
     assert ended["seconds"] >= 0
     delivered = [e for e in _remembered(log) if e.get("delivers")]
     assert [e["delivers"] for e in delivered] == [call_id, call_id]
+    # The turn that tells it names the call it delivers, not the stub's own id.
+    opened = _of(log, "turn.opened")
+    assert [turn.get("cause") for turn in opened] == [None, None, {"calls": [call_id]}]
     # It ended in the background, so its result is written where it ended, and again
     # where the gem was given it: the one thing the log holds twice.
     assert delivered[1]["item"]["output"] == ended["result"]
