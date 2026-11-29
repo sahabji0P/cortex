@@ -4,7 +4,7 @@ from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Mappi
 from types import MappingProxyType
 from typing import Literal, NamedTuple, cast
 
-from openai import AsyncOpenAI, AsyncStream, Omit, omit, pydantic_function_tool
+from openai import APIStatusError, AsyncOpenAI, AsyncStream, Omit, omit, pydantic_function_tool
 from openai.types.chat import ChatCompletionFunctionToolParam
 from openai.types.responses import (
     EasyInputMessageParam,
@@ -378,7 +378,9 @@ class OpenAIAdapterClass:
 
         The model must search (`tool_choice` "required"), and nothing is stored at the
         provider. A request that fails, takes longer than `_SEARCH_TIMEOUT_SECONDS` or stops
-        early raises, with no retry, and so does an answer with no text.
+        early raises, with no retry, and so does an answer with no text. One the provider
+        refuses raises with its status and code only: its own words can repeat the key it
+        was sent, masked, and what this raises is written down where the user reads it.
 
         The model marks each page it cites inline, as a link, at the span its citation
         gives. Each such mark is replaced by the page's number, as "[1]": the pages are in
@@ -387,15 +389,19 @@ class OpenAIAdapterClass:
         holds no link of it keeps its number in `sources` and gets no mark.
         """
         client = self.client.with_options(timeout=_SEARCH_TIMEOUT_SECONDS, max_retries=0)
-        response = await client.responses.create(
-            model=_Types.model_map[model],
-            input=query,
-            instructions=instructions,
-            tools=[self.Tools.web_search()],
-            tool_choice="required",
-            reasoning=reasoning,
-            store=False,
-        )
+        try:
+            response = await client.responses.create(
+                model=_Types.model_map[model],
+                input=query,
+                instructions=instructions,
+                tools=[self.Tools.web_search()],
+                tool_choice="required",
+                reasoning=reasoning,
+                store=False,
+            )
+        except APIStatusError as error:
+            code = f", {error.code}" if error.code else ""
+            raise RuntimeError(f"OpenAI refused the search ({error.status_code}{code})") from error
         if response.status != "completed":
             raise RuntimeError(f"the search stopped before finishing ({response.status})")
         sources: dict[str, str] = {}

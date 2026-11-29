@@ -2,8 +2,9 @@ import json
 from types import SimpleNamespace
 from typing import cast
 
+import httpx
 import pytest
-from openai import AsyncOpenAI, Omit
+from openai import AsyncOpenAI, AuthenticationError, Omit
 from pydantic import BaseModel
 
 from app.adapters.openai_adp import (
@@ -283,3 +284,26 @@ async def test_a_web_search_with_no_text_raises() -> None:
 
     with pytest.raises(RuntimeError, match="gave no answer"):
         await adapter.search_web(model="6 Luna", query="x", instructions="Report.")
+
+
+class _Refusing(_SearchResponses):
+    async def create(self, **kwargs: object) -> object:
+        request = httpx.Request("POST", "https://api.example/v1/responses")
+        raise AuthenticationError(
+            "Error code: 401 - Incorrect API key provided: sk-proj-****abc.",
+            response=httpx.Response(401, request=request),
+            body={
+                "message": "Incorrect API key provided: sk-proj-****abc.",
+                "code": "invalid_api_key",
+            },
+        )
+
+
+async def test_a_refused_web_search_says_its_status_and_code_and_never_the_key() -> None:
+    adapter = OpenAIAdapterClass()
+    adapter._client = cast("AsyncOpenAI", _SearchClient(_Refusing()))
+
+    with pytest.raises(RuntimeError) as refused:
+        await adapter.search_web(model="6 Luna", query="x", instructions="Report.")
+
+    assert str(refused.value) == "OpenAI refused the search (401, invalid_api_key)"
