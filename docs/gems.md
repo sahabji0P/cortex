@@ -22,8 +22,10 @@ it. It is in [`app/entities/gem_ent.py`](../app/entities/gem_ent.py).
 | `voice` | the voice its replies are spoken in, as the app names it. Null for none chosen; at most 100 characters. Kept, but a call does not use it yet |
 | `speech_speed` | how fast it is spoken, 0.5 to 2.0. Default 1.0. Kept, but a call does not use it yet |
 
-A gem is offered `web_search` only if its `tools` name it and `PARALLEL_API_KEY` is set,
-and with it the tools of the connections open to it. With any tool comes
+A gem is offered `web_search` only if its `tools` name it and it can run: on an OpenAI
+model when OpenAI is set up, on an Anthropic model when `PARALLEL_API_KEY` is set (which
+search runs is in [Models](models.md#web-search)). With it come the tools of the
+connections open to it. With any tool comes
 `cancel_tool_call`. A stored config that names a tool which has since gone still loads:
 it is just not offered.
 

@@ -134,6 +134,26 @@ No login ever reaches this backend's database or the app. The way in is in
 [`app/entities/providers_ent.py`](../app/entities/providers_ent.py), and the proxy's
 management API in [`app/adapters/cliproxy_adp.py`](../app/adapters/cliproxy_adp.py).
 
+## Web search
+
+A gem searches with one tool, `web_search`, whatever its model. The model is told the
+same tool either way, and what a search returns never names the service behind it
+([`tools.py`](../app/entities/tools.py)).
+
+- **On an OpenAI model** a search is OpenAI's own built-in web search first: one request
+  of its own, by 6 Luna with no thinking whatever the gem's model is, the same way the
+  gem's requests go (the API key or the proxy). It must search, is told today's date, and writes what it
+  found as plain text. Each link it writes into the text becomes the page's number, as
+  "[1]", and the pages are listed below the text under the same numbers. The result goes
+  to the gem only: what the user hears or reads is the gem's own reply. It is slower than Parallel's
+  ([measured](voice-spec.md#measured-in-live-runs)).
+- **If that fails** (an error, no answer, or 20 seconds gone), Parallel's search is used,
+  and the failure is written to the backend's log as a warning.
+- **On an Anthropic model** a search is always Parallel's.
+- **When it is offered:** on an OpenAI model whenever OpenAI is set up, on an Anthropic
+  model only with `PARALLEL_API_KEY`. A search runs as a tool call of ours either way, so
+  it carries on in the background when a reply is cut, like any other.
+
 ## Cost
 
 No provider reports a cost. Both report the tokens they charged for with every reply:
@@ -153,7 +173,8 @@ which is kept by hand and dated.
 - **To change a price**, change it in the table and move `PRICED` on.
 
 A request's tokens and cost are written to the gem's log
-([Observability](observability.md)). Speech and search are not costed yet.
+([Observability](observability.md)). Speech and search are not costed yet: neither
+Parallel's search nor the request OpenAI's own search is made by.
 
 From the same table, a gem's context estimates what is to come
 ([`/context`](chat-contract.md#get-v1gemsgem_idcontext)): what its next request would

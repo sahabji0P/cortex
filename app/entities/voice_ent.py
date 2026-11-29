@@ -250,7 +250,11 @@ class VoiceConversation:
         # `llm` has to be the adapter of the provider that `model` belongs to. The gem is
         # offered the tools its config names and those of its connections, as in
         # writing (see `tools.py`).
-        self._tools = gem_toolbox(gem.tools, search, self._late.tool, self._history, connected)
+        # On an OpenAI model a search is OpenAI's own first (see `tools.py`).
+        native = llm if isinstance(llm, OpenAIAdapterClass) else None
+        self._tools = gem_toolbox(
+            gem.tools, search, self._late.tool, self._history, connected, native
+        )
         self._model = model_for(llm, model, self._tools.specs)
         # The instructions and the tool list are the start of every request, so they are
         # fixed for the whole conversation: a prompt cache only helps while that start

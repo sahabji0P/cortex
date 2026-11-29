@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.adapters.cartesia_tts_adp import CartesiaTTSSession, CartesiaTTSWord
+from app.adapters.openai_adp import OpenAIAdapterClass
 from app.entities.cold_start import EXPIRED
 from app.entities.gem_ent import GEM_CONFIG_VERSION, GemConfig
 from app.entities.voice_ent import VoiceConversation, VoiceEvent, _is_stray, _without_stray_tail
@@ -1282,6 +1283,27 @@ async def test_without_a_search_key_the_tool_is_not_offered() -> None:
 
     assert llm.requests[0]["tools"] == []
     assert "web_search" not in llm.requests[0]["instructions"]
+    await f.conversation.close()
+
+
+class _OpenAILLM(_LLM, OpenAIAdapterClass):
+    """The scripted model, as the OpenAI adapter it stands in for, set up."""
+
+    configured = True
+
+
+async def test_on_openai_the_tool_is_offered_without_a_search_key() -> None:
+    # Its searches are OpenAI's own (see `tools.py`).
+    llm = _OpenAILLM([_delta("Hi."), _completed(_message("Hi."))])
+    f = _conversation(llm, _Search(configured=False))
+
+    f.stt.say("hello")
+    await _read_until(f.conversation, "assistant.done")
+
+    assert [tool["name"] for tool in llm.requests[0]["tools"]] == [
+        "web_search",
+        "cancel_tool_call",
+    ]
     await f.conversation.close()
 
 

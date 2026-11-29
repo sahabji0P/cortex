@@ -176,7 +176,8 @@ curl -s localhost:8000/v1/gems/$GEM/log/22/sent | jq '.items | length'
   reply starts is tried up to twice more, unseen; the log shows one request, and its
   wait for the first token includes the tries before.
 - **Speech.** Speech-to-text and text-to-speech have their own times and their own cost,
-  and are not written down yet. Nor is the cost of a web search.
+  and are not written down yet. Nor is the cost of a web search, Parallel's or OpenAI's
+  own (whose request is not written down either).
 - **The tokens of a reply cut while the model was still producing.**
 - **Thinking a provider does not hand over**, and whatever the ChatGPT proxy does on its
   own side.

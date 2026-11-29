@@ -57,7 +57,8 @@ mic ─▶ speech to text ─▶ conversation ─▶ model ─▶ text to speech
   configured one (`VOICE_MODEL`) when the gem names none. It does not change during the
   call.
 - **The tools are the gem's.** (Enforced) `web_search`, when the gem's tools name it and
-  a search key is set, and the tools of the connections open to the gem, as they were
+  it can run (on OpenAI it is OpenAI's own search first, which is slower:
+  [measured](#measured-in-live-runs); see [Models](models.md#web-search)), and the tools of the connections open to the gem, as they were
   when the call opened (see [Connections](connections.md)). With any of them comes
   `cancel_tool_call`. Otherwise the model has no tools. A connection's tool is run like
   a search: left running at an interruption, its result told late.
@@ -532,6 +533,10 @@ measurements, not guarantees. All but scenario 17 and the deferred tools were ru
   the runs where the user only said "hello?"; with it, about one run in twenty. The
   switch costs one prompt-cache miss, on the first request made with thinking on; the
   request after the switch back was served from the cache again.
+- **How long a search takes** (30 November 2026, a few runs). OpenAI's own search, by
+  6 Luna through the ChatGPT proxy, took about 5 seconds to answer; Parallel's took
+  about 1. A whole written reply on 6 Luna that searched once took about 6 seconds
+  either way, and on Haiku 5.5 with Parallel about 3.5.
 - **No thinking needed on Anthropic.** Asked "hello?" over a running search, Haiku 5.5
   and Opus 5.5 each started no second search in 20 runs of 20.
 - **A result told with the user's turn** (scenario 17): see

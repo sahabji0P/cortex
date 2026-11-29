@@ -421,7 +421,9 @@ class ChatEntityClass:
         connected = [] if self._connections is None else await self._connections.tools_for(gem.id)
         if self._watches is not None:
             connected = [*connected, *self._watches.tools_for(gem.id)]
-        return gem_toolbox(gem.tools, self._search, late.tool, history, connected)
+        # On an OpenAI model a search is OpenAI's own first (see `tools.py`).
+        native = self._openai if is_openai(gem.model or settings.voice_model) else None
+        return gem_toolbox(gem.tools, self._search, late.tool, history, connected, native)
 
     def _release(self, turn: ChatTurn, key: str) -> None:
         """A reply is stored and its last frame sent: free the gem's slot."""
