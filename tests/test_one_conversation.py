@@ -646,3 +646,23 @@ async def test_a_message_no_reply_got_through_to_is_stored_before_a_call() -> No
         _user("hello"),
         _gem_said("Hello."),
     ]
+
+
+async def test_the_time_zone_the_app_last_sent_a_gem_is_kept_until_it_is_deleted() -> None:
+    world = await _world(_said("Hi."), _said("Hello."))
+    key = str(world.gem.id)
+    assert world.conversations.time_zone(key) is None
+
+    client = _Client()
+    turn = world.chat.send(key, "hello", client.deliver, time_zone="Asia/Kolkata")
+    await asyncio.wait_for(turn.over.wait(), 2)
+    assert world.conversations.time_zone(key) == "Asia/Kolkata"
+    # A message with none sent leaves it as it was; a call that sends one changes it.
+    await world.write("again")
+    assert world.conversations.time_zone(key) == "Asia/Kolkata"
+    call = await world.calls.open(key, time_zone="Europe/Berlin")
+    await call.close()
+    assert world.conversations.time_zone(key) == "Europe/Berlin"
+
+    await world.conversations._gems.delete(key)  # pyright: ignore[reportPrivateUsage]
+    assert world.conversations.time_zone(key) is None

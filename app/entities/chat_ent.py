@@ -251,6 +251,7 @@ class ChatEntityClass:
             # written to again.
             if not turn.was_cut:
                 self._latest[key] = (gem_id, deliver)
+            self._conversations.told_time_zone(key, time_zone)
             # A call lost to a restart is closed before the new message. Late results
             # and events waiting go in ahead of it, so the reply to it tells them too.
             # No `chat.result` or `chat.event` goes before that reply: the client takes
