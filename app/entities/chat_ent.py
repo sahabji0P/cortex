@@ -44,7 +44,7 @@ from app.entities.connection_ent import ConnectionEntityClass
 from app.entities.conversation_ent import ConversationEntityClass, Stored, Writer, gem_key
 from app.entities.darbar_ent import DarbarEntityClass
 from app.entities.gem_ent import GemConfig, GemEntityClass
-from app.entities.gem_log import Recording
+from app.entities.gem_log import Cause, Recording
 from app.entities.history import Mode, TimeTold, mode_line, shown, told
 from app.entities.instructions import Layer, instruction_layers, joined
 from app.entities.late_results import LateResult
@@ -303,11 +303,12 @@ class ChatEntityClass:
         *,
         time_zone: str | None = None,
         woken_by: Literal["background_result", "event"] = "background_result",
+        cause: Cause | None = None,
     ) -> None:
         """Write one reply from `history`, deliver it, store it, and send its last frame.
 
         `text` is the user's new message, or None for a reply with no message: then
-        `woken_by` says what it tells.
+        `woken_by` says what it tells, and `cause` which ones.
         """
         tell = _teller(gem_id, deliver)
         gem = ready.gem
@@ -325,7 +326,7 @@ class ChatEntityClass:
             time_told=TimeTold(time_zone, history.last_time),
         )
         turn.begin(conversation)
-        ended, failure = await _read(conversation, text, at, gem_id, deliver, woken_by)
+        ended, failure = await _read(conversation, text, at, gem_id, deliver, woken_by, cause)
         try:
             # What the reply added was handed to the gem's log as it was added. The
             # reply's last frame waits until it is stored.
@@ -527,6 +528,10 @@ class ChatEntityClass:
                 gem_id,
                 deliver,
                 woken_by="event" if events else "background_result",
+                cause=Cause(
+                    events=tuple(event.seq for event in events),
+                    calls=tuple(late.call.call_id for late in results),
+                ),
             )
         except Exception as exc:
             # As when the store is out of reach. A result taken and not stored is lost:
@@ -601,6 +606,7 @@ async def _read(
     gem_id: str,
     deliver: Deliver,
     woken_by: Literal["background_result", "event"] = "background_result",
+    cause: Cause | None = None,
 ) -> tuple[WrittenEvent | None, Exception | None]:
     """Deliver one reply as it is written. Return the event that ended it, or its failure.
 
@@ -608,7 +614,9 @@ async def _read(
     then nothing ended it that can be told.
     """
     try:
-        async with contextlib.aclosing(conversation.send(text, at=at, woken_by=woken_by)) as stream:
+        async with contextlib.aclosing(
+            conversation.send(text, at=at, woken_by=woken_by, cause=cause)
+        ) as stream:
             async for event in stream:
                 if event.type in ("done", "cut"):
                     return event, None
