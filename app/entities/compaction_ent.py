@@ -46,7 +46,7 @@ from bson import ObjectId
 from app.config import settings
 from app.core.errors import ConflictError, NotFoundError, UpstreamError
 from app.entities.chat_ent import ChatEntityClass, Ready
-from app.entities.cold_start import Numbered, cold
+from app.entities.cold_start import Numbered, cold, compacted_since
 from app.entities.compaction import (
     COMPACT_OVER,
     INSTRUCTIONS,
@@ -204,9 +204,9 @@ class CompactionEntityClass:
             self._conversations.let_go(key)
             tokens = size(joined(layers), items, tools.specs)
         cache_until = await self._conversations.cache_until(found, cache)
-        if reason == "compaction":
-            # The last request was a compaction's own, which caches nothing: no request
-            # after it is sent what came before its line.
+        if compacted_since(cache):
+            # No request after the compaction is sent what came before its line, and its
+            # own request cached nothing.
             cache_until = None
         keep, compact = costs(name, tokens)
         return Context(

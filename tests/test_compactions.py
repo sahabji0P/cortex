@@ -33,7 +33,8 @@ from app.entities.compaction import (
 from app.entities.compaction_ent import CompactionEntityClass
 from app.entities.conversation_ent import gem_key
 from app.entities.darbar_ent import DarbarEntityClass
-from app.entities.model import Structured, Usage
+from app.entities.history import Added
+from app.entities.model import Message, Structured, Usage
 from app.main import app
 from app.routers.gems.service import GemsServiceV1Class, get_gems_service_v1
 from app.routers.link.service import LinkServiceV1Class
@@ -609,6 +610,38 @@ async def test_a_failed_compaction_with_nothing_changed_leaves_the_next_reply_wa
     await setup.socket.until("chat.done", 4)
 
     assert len(_of(await _log(setup), "cache.cold")) == colds
+    await _close(setup.socket, setup.linked)
+
+
+async def test_a_compaction_that_fails_after_a_stored_one_leaves_the_next_reply_cold(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    setup = await _a_new_sitting(monkeypatch)
+    gem_id = str(setup.gem.id)
+    setup.llm.then(_summary(), [_FAILED], _said("Four."))
+    first = await setup.compactions.compact(gem_id)
+    # Something is remembered with no request of its own.
+    record = setup.conversations.recording(ObjectId(gem_id), "chat")
+    record.remember(
+        Added(
+            Message(role="developer", content="A line of ours."),
+            _START + timedelta(minutes=31),
+            source="chat-line",
+        )
+    )
+    await setup.conversations.log.written()
+    with pytest.raises(UpstreamError):
+        await setup.compactions.compact(gem_id)
+    colds = len(_of(await _log(setup), "cache.cold"))
+
+    # No request after the stored compaction reads the cache the gem had.
+    assert (await setup.compactions.context(gem_id)).cache_until is None
+    setup.socket.send(setup.gem.id, "message 4")
+    await setup.socket.until("chat.done", 4)
+
+    [cold] = _of(await _log(setup), "cache.cold")[colds:]
+    assert (cold["reason"], cold["before"]) == ("compaction", await _asked_at(setup))
+    assert setup.llm.requests[-1]["input"][0] == summed_up(first.summary)
     await _close(setup.socket, setup.linked)
 
 

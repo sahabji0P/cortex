@@ -485,12 +485,13 @@ class ConversationEntityClass:
     async def cache_until(self, gem_id: ObjectId, cache: Cache) -> datetime | None:
         """When the gem's cache expires: its last request's time and its provider's lifetime.
 
-        The provider is the one of the model in force when that request was sent. None
-        if no request was sent since the gem was last reset.
+        The last request that is not a compaction's own, which keeps no cache alive. The
+        provider is the one of the model in force when that request was sent. None if no
+        such request was sent since the gem was last reset.
         """
-        if cache.sent is None or cache.sent_at is None:
+        if cache.cached is None or cache.sent_at is None:
             return None
-        model = (await self._settings(gem_id, upto=cache.sent))["model"]
+        model = (await self._settings(gem_id, upto=cache.cached))["model"]
         if model is None or model.get("provider") not in CACHE_LIFETIME:
             return None
         return cache.sent_at + CACHE_LIFETIME[model["provider"]]
