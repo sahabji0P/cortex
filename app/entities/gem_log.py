@@ -29,8 +29,10 @@ unless it says otherwise:
                      `gem` or the `user`). No turn. Written by `watch_ent.py`.
 - `turn.opened`      a reply was asked for. `by` says by what: the `user`, the `gem`
                      speaking first, a `background_result` that is to be told, or an
-                     `event` that came in. `mode` is `call` or `chat`. An older log
-                     also has `compaction`: a compaction was once a turn of its own.
+                     `event` that came in. `mode` is `call` or `chat`. A turn that
+                     tells results or events says which in `cause` (see `Cause`). An
+                     older log also has `compaction`: a compaction was once a turn of
+                     its own.
 - `compaction.started`  a compaction began (see `compaction.py`). No turn: a compaction
                      is no reply, and takes no turn number. Its number is the
                      compaction's id, which its other entries name (`compaction`): its
@@ -139,6 +141,7 @@ import json
 import logging
 import time
 from collections.abc import Callable, Coroutine, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -164,6 +167,7 @@ from app.entities.prices import PRICED, cost
 from app.entities.tools import SearchTry, Tool
 
 __all__ = [
+    "Cause",
     "CompactionRecord",
     "Listener",
     "LogEntityClass",
@@ -184,6 +188,26 @@ type Listener = Callable[[str, dict[str, Any]], Coroutine[Any, Any, None]]
 
 # What opened a turn.
 type OpenedBy = Literal["user", "gem", "background_result", "event"]
+
+
+@dataclass(frozen=True, slots=True)
+class Cause:
+    """What a turn with nothing new from the user tells: the results and events that opened it."""
+
+    # The `seq` of the `event.came` of each event told.
+    events: tuple[int, ...] = ()
+    # The `call_id` of each call whose late result is told: the call the model made,
+    # which its stub `delivers`, not the stub's own.
+    calls: tuple[str, ...] = ()
+
+    def shown(self) -> dict[str, list[int] | list[str]]:
+        """As `turn.opened` holds it: only what there is."""
+        shown: dict[str, list[int] | list[str]] = {}
+        if self.events:
+            shown["events"] = list(self.events)
+        if self.calls:
+            shown["calls"] = list(self.calls)
+        return shown
 
 
 class _Gem:
@@ -665,13 +689,16 @@ class Recording:
         if self._log is not None and self._gem_id is not None:
             self._log.remember(self._gem_id, added, self.mode)
 
-    def turn(self, by: OpenedBy) -> "TurnRecord":
-        """A reply is asked for: open its turn."""
+    def turn(self, by: OpenedBy, cause: Cause | None = None) -> "TurnRecord":
+        """A reply is asked for: open its turn. `cause` is what it tells, if it is woken."""
         number = None
         if self._log is not None and self._gem_id is not None:
             number = self._log.turn_number(self._gem_id)
         record = TurnRecord(self, number)
-        self.note("turn.opened", number, {"by": by, "mode": self.mode})
+        data: dict[str, Any] = {"by": by, "mode": self.mode}
+        if cause is not None and (shown := cause.shown()):
+            data["cause"] = shown
+        self.note("turn.opened", number, data)
         return record
 
     def compaction(self) -> "CompactionRecord":

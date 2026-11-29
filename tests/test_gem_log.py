@@ -17,7 +17,7 @@ from app.entities.conversation_store import (
     remembered,
 )
 from app.entities.gem_ent import GemEntityClass
-from app.entities.gem_log import LogEntityClass, Recording
+from app.entities.gem_log import Cause, LogEntityClass, Recording
 from app.entities.history import Added, line, said, stubs
 from app.entities.instructions import Layer
 from app.entities.loop import ToolCall
@@ -1050,4 +1050,29 @@ async def test_a_turn_can_be_opened_by_an_event() -> None:
 
     assert [(d["kind"], d["data"]) for d in _log(docdb)] == [
         ("turn.opened", {"by": "event", "mode": "chat"})
+    ]
+
+
+async def test_a_woken_turn_says_what_opened_it() -> None:
+    docdb, conversations, _, recording = await _recording()
+
+    recording.turn("event", Cause(events=(4, 7)))
+    recording.turn("background_result", Cause(calls=("call_1",)))
+    # Results and events told together: both are named, and `by` is the event.
+    recording.turn("event", Cause(events=(9,), calls=("call_2", "call_3")))
+    # Nothing to name: no cause, as for a turn the user or the gem opens.
+    recording.turn("background_result", Cause())
+    recording.turn("user")
+    await conversations.log.written()
+
+    assert [d["data"] for d in _log(docdb)] == [
+        {"by": "event", "mode": "chat", "cause": {"events": [4, 7]}},
+        {"by": "background_result", "mode": "chat", "cause": {"calls": ["call_1"]}},
+        {
+            "by": "event",
+            "mode": "chat",
+            "cause": {"events": [9], "calls": ["call_2", "call_3"]},
+        },
+        {"by": "background_result", "mode": "chat"},
+        {"by": "user", "mode": "chat"},
     ]
