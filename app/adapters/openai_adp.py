@@ -15,6 +15,7 @@ from openai.types.responses import (
     ResponseInputParam,
     ResponseStreamEvent,
     ResponseTextConfigParam,
+    ResponseUsage,
     ToolParam,
     ToolSearchToolParam,
     WebSearchToolParam,
@@ -88,6 +89,22 @@ def _untagged(url: str) -> str:
     )
 
 
+def _searches(output: Iterable[object]) -> int | None:
+    """How many searches the built-in web search made, or None if none can be read.
+
+    Each `web_search_call` whose action is a search is one, whatever number of queries
+    it carries. A page it opens or looks in is not. It must search, so a count of none
+    means the response is of a shape not read here, as an answer by way of a proxy may be.
+    """
+    searches = sum(
+        1
+        for item in output
+        if getattr(item, "type", None) == "web_search_call"
+        and getattr(getattr(item, "action", None), "type", None) == "search"
+    )
+    return searches or None
+
+
 class WebSource(NamedTuple):
     """A page an answer from the web search cites."""
 
@@ -96,10 +113,18 @@ class WebSource(NamedTuple):
 
 
 class WebAnswer(NamedTuple):
-    """What the built-in web search answered: the model's text, and the pages it cites."""
+    """What the built-in web search answered: the model's text, and the pages it cites.
+
+    Also what it was charged for: the tokens of its request, as the provider reported
+    them (what the search read of the pages is part of the input), and how many searches
+    it made, the only actions of the tool charged as calls. Each is None if it could not
+    be read.
+    """
 
     text: str
     sources: list[WebSource]
+    usage: ResponseUsage | None = None
+    searches: int | None = None
 
 
 class OpenAIAdapterClass:
@@ -432,7 +457,12 @@ class OpenAIAdapterClass:
         text = "".join(texts).strip()
         if not text:
             raise RuntimeError("the search gave no answer")
-        return WebAnswer(text, [WebSource(title, url) for url, title in sources.items()])
+        return WebAnswer(
+            text,
+            [WebSource(title, url) for url, title in sources.items()],
+            response.usage,
+            _searches(response.output),
+        )
 
     async def structured_response[OutputModelT: BaseModel](
         self,
