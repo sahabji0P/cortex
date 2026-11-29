@@ -100,7 +100,8 @@ What that means in practice:
   the gem remembers is ever sent to a model, with two exceptions, both text of ours: the
   `summary` of the compaction in force, sent later in place of the remembered entries
   before its `through`, and in a compaction's own request, our compaction instructions
-  (`INSTRUCTIONS`) and the message that asks for the summary (`ASK`), sent last.
+  (`INSTRUCTIONS`), which hold the whole job, and the line that marks where the
+  conversation ends (`END`), sent last. That line asks nothing and is never the user's.
 - **Cost comes from the log.** No provider reports a cost, so the backend works it out
   from the tokens and its own price table (`app/entities/prices.py`), which is kept by
   hand. A cost is null when it is not known, never zero. The app's figures are sums of

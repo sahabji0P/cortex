@@ -519,7 +519,7 @@ starts from them, and no model is ever sent anything else from the log, with two
 exceptions, both text of ours that reaches the model without being a remembered entry:
 the `summary` of the compaction in force, which stands in for the remembered entries
 before its `through`, and in a compaction's own request, the instructions it is told
-and the message that asks for the summary, sent last (see
+and the line that marks where the conversation ends, sent last (see
 [A compaction](#a-compaction)). Each has the same fields:
 
 | Field | Meaning |
@@ -574,9 +574,9 @@ as stored, except that a long tool result before the `before` of the latest
 `cache.cold` since that reset is sent expired (see [A cold start](#a-cold-start)), and
 that with a `context.compacted` since that reset, the entries before the `through` of
 the latest one are not sent: its `summary` is, as one line of ours, first (see
-[A compaction](#a-compaction)). A compaction's own request is sent one more message
-after them all: the one that asks for the summary. `count` is how many items that was,
-those included. So to show what request N was sent, ask
+[A compaction](#a-compaction)). A compaction's own request is sent one more line of
+ours after them all: the one that marks where the conversation ends. `count` is how many
+items that was, those included. So to show what request N was sent, ask
 `GET /v1/gems/{gem_id}/log/{seq}/sent`. If its items do not come to `count`, an entry
 before it was lost. Besides its items, a request is sent the instructions and the tools
 of the latest `settings.changed` before it, except a compaction's own request (see
@@ -691,10 +691,13 @@ own for `/sent` and for the context.
 
 The request is one plain call, not a reply. It is sent the whole conversation as the
 gem's next reply would be, after the compaction in force, but with the expiry of the
-latest `cache.cold` (no cold start is checked for), then one plain user message,
-`Summarise the conversation above.` It is told
-instructions of ours in place of the Darbar text and the gem's own (their words are in
-[the spec](voice-spec.md#a-compactions-request)). It may not call a tool, and is
+latest `cache.cold` (no cold start is checked for), then one line of ours,
+`{"role": "developer", "content": "End of the conversation."}`, sent as our other lines
+are: a developer message on OpenAI, a note in a user turn on Anthropic (so its request
+ends on the user's side, after the gem's own reply too). That line only marks where the
+conversation ends: it asks nothing, and is never the user's. The job is in the
+instructions it is told, ours in place of the Darbar text and the gem's own (their
+words are in [the spec](voice-spec.md#a-compactions-request)), and in the schema. It may not call a tool, and is
 told of the tools only where the history needs them. It is not marked for a cache, so
 it neither reads nor writes the gem's cache. What it writes is JSON held to a schema, by
 the provider's own structured output: one list of points for each heading. It has room
@@ -924,8 +927,10 @@ latest reset, in order, as sent (tool results before the line of the latest
 `cache.cold` before it are expired, see [A cold start](#a-cold-start); with a
 `context.compacted` before it, its summary first, and nothing from before its
 `through`, see [A compaction](#a-compaction); for a
-compaction's own request, the message that asks for the summary last), and the settings
-in force. For a compaction's own request, `instructions` is ours, one part named
+compaction's own request, the line that marks where the conversation ends last), and
+the settings in force. A compaction's request from before 29 November 2026 was sent a
+plain user message there instead, `Summarise the conversation above.`: its `/sent`
+shows today's line, and the same count. For a compaction's own request, `instructions` is ours, one part named
 `compaction`, and `tools` is what it was told of: those in force where the history
 needed them (on Anthropic, when a search's result in it loads a tool; on OpenAI,
 always), else none.
