@@ -97,9 +97,11 @@ class Numbered(NamedTuple):
 class Cache(NamedTuple):
     """Where a gem's cache stands, since the gem was last reset."""
 
-    # The number of the last request sent, and when the last one that could keep a cache
-    # alive was sent: a compaction's own cannot. None if there was none.
+    # The number of the last request sent. None if there was none.
     sent: int | None = None
+    # The number of the last request that could keep a cache alive, and when it was sent:
+    # a compaction's own cannot. None if there was none.
+    cached: int | None = None
     sent_at: datetime | None = None
     # The line drawn by the latest cold start: results before it are sent expired. None
     # if there was none.

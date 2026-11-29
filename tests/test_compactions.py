@@ -334,10 +334,13 @@ async def test_what_the_summary_request_was_sent_is_read_back_exactly(
     await _close(setup.socket, setup.linked)
 
 
-async def _compacted_the_old_way(setup: Any, *, described: bool = False) -> tuple[int, int]:
+async def _compacted_the_old_way(
+    setup: Any, *, described: bool = False, failed: bool = False
+) -> tuple[int, int]:
     """A compaction as an older backend wrote it: in a turn of its own, opened `by`
     `compaction`, with its `context.compacted` in that turn. Its request's number, and
-    its turn's. `described`: it writes down a change of settings first, as it did."""
+    its turn's. `described`: it writes down a change of settings first, as it did.
+    `failed`: it wrote no `context.compacted`."""
     gem_id = ObjectId(str(setup.gem.id))
     log = setup.conversations.log
     stored = await setup.conversations.load(gem_id)
@@ -355,9 +358,10 @@ async def _compacted_the_old_way(setup: Any, *, described: bool = False) -> tupl
     request.done(
         json.dumps(_fields(_POINT)), [], Usage(input=3000, cache_read=0, cache_write=0, output=9)
     )
-    record.note(
-        "context.compacted", turn, {"summary": _SUMMARY, "through": request.seq, "by": "user"}
-    )
+    if not failed:
+        record.note(
+            "context.compacted", turn, {"summary": _SUMMARY, "through": request.seq, "by": "user"}
+        )
     record.note("turn.closed", turn, {"outcome": "finished", "error": None})
     await log.written()
     return request.seq, turn
@@ -411,6 +415,28 @@ async def test_a_change_of_settings_in_a_compaction_written_the_old_way_starts_c
 
     [cold] = _of(await _log(setup), "cache.cold")[colds:]
     assert cold["reason"] == "settings"
+    await _close(socket, linked)
+
+
+async def test_a_failed_compaction_written_the_old_way_keeps_no_cache_alive(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    setup = await _a_new_sitting(monkeypatch)
+    replied_at = _START + timedelta(minutes=31)
+    setup.move(replied_at + timedelta(minutes=29))
+    line, _ = await _compacted_the_old_way(setup, failed=True)
+    await _close(setup.socket, setup.linked)
+
+    # After a restart, its request, in a turn, is known as a compaction's own: the cache
+    # is as old as the reply before it, and gone a minute later.
+    setup.move(replied_at + timedelta(minutes=31))
+    setup.llm.then(_said("Four."))
+    socket, linked = await _open(setup.again().service())
+    socket.send(setup.gem.id, "message 4")
+    await socket.until("chat.done")
+
+    cold = _of(await _log(setup), "cache.cold")[-1]
+    assert (cold["reason"], cold["before"]) == ("quiet", line)
     await _close(socket, linked)
 
 

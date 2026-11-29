@@ -249,29 +249,25 @@ class ConversationStoreClass:
     async def cache(self, gem_id: ObjectId, *, before: int | None = None) -> Cache:
         """Where the gem's cache stands, since it was last reset (see `cold_start.py`).
 
-        The last request sent, the line of the latest cold start, and the latest
-        compaction. With `before`, as it stood just before that entry. The time is that
-        of the last request that is not a compaction's own: one reads no cache and
-        writes none, so it keeps none alive.
+        The last request sent, the last that is not a compaction's own and when it was
+        sent (`last_request`), the line of the latest cold start, and the latest
+        compaction. With `before`, as it stood just before that entry.
         """
         seq = await self._since(gem_id, before)
         latest = [
             await self._docdb.get_many(
                 LogEntry,
-                filters={"gem_id": gem_id, "kind": kind, "seq": seq, **more},
+                filters={"gem_id": gem_id, "kind": kind, "seq": seq},
                 sort=[("seq", -1)],
                 limit=1,
             )
-            for kind, more in (
-                ("request.sent", {}),
-                ("request.sent", {"data.compaction": None}),
-                (COLD, {}),
-                (COMPACTED, {}),
-            )
+            for kind in ("request.sent", COLD, COMPACTED)
         ]
-        sent, cached, started_cold, compacted = (found[0] if found else None for found in latest)
+        sent, started_cold, compacted = (found[0] if found else None for found in latest)
+        cached = await self.last_request(gem_id, before=before)
         return Cache(
             sent=None if sent is None else sent.seq,
+            cached=None if cached is None else cached.seq,
             sent_at=None if cached is None else cached.at,
             before=None if started_cold is None else int(started_cold.data["before"]),
             compacted=None if compacted is None else compacted.seq,
@@ -307,9 +303,12 @@ class ConversationStoreClass:
         )
         return opened is not None and opened.data.get("by") == "compaction"
 
-    async def last_request(self, gem_id: ObjectId) -> LogEntry | None:
-        """The last `request.sent` since the gem was last reset that is not a compaction's own."""
-        seq = await self._since(gem_id, None)
+    async def last_request(self, gem_id: ObjectId, *, before: int | None = None) -> LogEntry | None:
+        """The last `request.sent` since the gem was last reset that is not a compaction's own.
+
+        With `before`, the last one before that entry.
+        """
+        seq = await self._since(gem_id, before)
         while True:
             found = await self._docdb.get_many(
                 LogEntry,
