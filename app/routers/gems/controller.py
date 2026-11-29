@@ -19,13 +19,25 @@ async def create_gem(
 
 @router.get("")
 async def list_gems(service: GemsServiceRegistry.V1) -> list[GemsModels.V1.Output.Gem]:
-    """Every gem, in the order they were made."""
+    """Every gem, in the order they were made. A worker is not one: see `/workers`."""
     return await service.list_gems()
 
 
 @router.get("/{gem_id}")
 async def get_gem(gem_id: str, service: GemsServiceRegistry.V1) -> GemsModels.V1.Output.Gem:
     return await service.get_gem(gem_id)
+
+
+@router.get("/{gem_id}/workers")
+async def list_workers(
+    gem_id: str, service: GemsServiceRegistry.V1
+) -> list[GemsModels.V1.Output.Worker]:
+    """The gem's workers, the newest first, each with what it does now and did last.
+
+    A worker's own id works with every other route of a gem. 404 for a gem that is not
+    there.
+    """
+    return await service.list_workers(gem_id)
 
 
 @router.get("/{gem_id}/chat")
