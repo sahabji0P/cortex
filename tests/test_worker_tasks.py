@@ -11,8 +11,10 @@ from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Any, cast
 
+import pytest
 from bson import ObjectId
 
+from app.entities.call_ent import CallEntityClass, CallRefused
 from app.entities.chat_ent import ChatEntityClass, ChatEvent
 from app.entities.conversation_ent import ConversationEntityClass
 from app.entities.conversation_store import ConversationStoreClass
@@ -23,7 +25,16 @@ from app.entities.tools import Tool, Toolbox
 from app.entities.worker_ent import WorkerEntityClass
 from app.entities.written_ent import STOPPED
 from tests.test_chat import _LLM, _docdb, _NoKey, _said, _Searches
-from tests.test_voice_conversation import _completed, _delta, _Item, _search_call, _starts
+from tests.test_one_conversation import _Model, _spoken, _Voice
+from tests.test_voice_conversation import (
+    _completed,
+    _delta,
+    _Item,
+    _read_until,
+    _Search,
+    _search_call,
+    _starts,
+)
 from tests.time_lines import TIME_LINE
 
 
@@ -68,6 +79,7 @@ class _World(SimpleNamespace):
     worker_model: _LLM
     client: _Client
     boss: GemConfig
+    adapter: Any
 
     async def log(self, gem_id: object) -> list[dict[str, Any]]:
         entries, _ = await self.conversations.log_page(str(gem_id))
@@ -116,6 +128,7 @@ async def _world(
         worker_model=worker_model,
         client=client,
         boss=made,
+        adapter=adapter,
     )
 
 
@@ -339,3 +352,32 @@ async def test_a_worker_uses_its_bosss_connections_and_has_no_tools_for_workers(
     ]
     assert [tool.name for tool in worker_tools.tools] == ["web_search", "cancel_tool_call"]
     assert connections.asked == [world.boss.id, world.boss.id]
+
+
+async def test_a_worker_has_no_calls_and_a_gem_in_a_call_is_offered_its_tools_for_workers() -> None:
+    world = await _world(boss=[], worker=[])
+    worker = await world.gems.create_worker(world.boss, "reader")
+    model = _Model(_spoken("Hello."))
+    voice = _Voice(model, _Search())
+    calls = CallEntityClass(
+        gems=world.gems,
+        darbar=DarbarEntityClass(world.adapter),
+        voice=cast("Any", voice),
+        conversations=world.conversations,
+        workers=world.workers,
+    )
+
+    with pytest.raises(CallRefused, match="a worker has no calls"):
+        await calls.open(str(worker.id))
+    call = await calls.open(str(world.boss.id))
+    f = voice.calls[-1]
+    f.stt.say("hi")
+    await _read_until(f.conversation, "assistant.done")
+    await call.close()
+
+    assert [tool["name"] for tool in model.requests[0]["tools"]] == [
+        "web_search",
+        "cancel_tool_call",
+        "send_worker",
+        "stop_worker",
+    ]
