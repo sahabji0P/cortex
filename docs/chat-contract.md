@@ -564,6 +564,7 @@ Every other kind is something that happened. No model is ever sent them.
 | `request.done` | `request`, `attempt`, `outcome`, `text`, `calls`, `first_token_at`, `usage`, `cost_usd`, `priced`, `error`, and `compaction` for a compaction's own | How that request ended (see below). Its `turn` and `compaction` are its `request.sent`'s |
 | `tool.started` | `request`, `call_id`, `name`, `connection` | A tool call started running. `request` is the request that made it: its arguments are in that request's `request.done`, under `calls`. `connection` is the connection's name, or null for a built-in tool |
 | `tool.backgrounded` | `call_id` | The reply that made the call was over while the call still ran. It carries on in the background, and the gem was given the placeholder as its result |
+| `search.ran` | `call_id`, `attempt`, `service`, `model`, `outcome`, `error`, `seconds`, `sources` | One try at a web search ended (see [The life of a tool call](#the-life-of-a-tool-call)). `call_id` is the `web_search` call it is a try of. `attempt` is 1, 2, … within that call: a try after the first ran because the one before it failed. `service` is `openai` (OpenAI's own built-in search) or `parallel`. `model` is the model that ran OpenAI's search, or null for Parallel's. `outcome` is `done`, `failed` or `cancelled` (the call was stopped while this try ran). `error` is why it failed, in words (a timeout says so), or null. `seconds` is how long the try took. `sources` is how many pages it gave the gem (OpenAI's: the sources it cited; Parallel's: the pages it returned), or null unless `done`. Written when the try ends, before its call's `tool.done`. Its `turn` is its call's |
 | `tool.done` | `call_id`, `outcome`, `seconds`, `background`, and `result` when `background` is true | The tool call ended. `outcome` is `done`, `failed` or `cancelled`. `seconds` is how long it ran. `background` is whether it ended in the background. Only then is `result` here, what the gem will be told, in full: nothing remembers it yet. It is left out for a cancelled call. A call that ended within its reply has its result in its `tool.result`, and only there |
 | `turn.closed` | `outcome`, `error` | The reply was settled into what the gem remembers. `outcome` is `finished`, `cut` or `failed`. `error` is why it failed, or null. What was kept of the reply is not here: it is the turn's `gem.said` entries. A turn closed as `cut` with no `gem.said` kept nothing of its text |
 
@@ -645,7 +646,8 @@ and `calls`, in full. What the gem remembers of it is the `gem.said`, `tool.call
 different facts, and differ when a reply was cut.
 
 **Times.** A request took `request.done.at` − `request.sent.at`. Its first output came
-after `first_token_at` − `request.sent.at`. A tool call ran `tool.done.seconds`.
+after `first_token_at` − `request.sent.at`. A tool call ran `tool.done.seconds`, and each
+try of a web search `search.ran.seconds`.
 `turn.closed.at` is when the reply was settled, not when it stopped: in a call a reply
 is settled when the user next speaks, a background result is told, or the call ends. A
 reply the user cuts into is settled at that instant and its request is stopped after,
@@ -846,6 +848,15 @@ late it is written. A client can draw it as a lane of its own.
     `tool.done` was written, or after it ended, with its result waiting to be told. Before
     the next reply a stub pair closes it, `source` `lost-call`, `delivers` the call's id,
     with no turn, written or in a call.
+
+**A web search's tries.** A `web_search` call also writes one `search.ran` for each try
+it makes at a search service, when that try ends: between its `tool.started` and its
+`tool.done`, in its turn, within its reply or in the background. On an OpenAI model a
+search is OpenAI's own built-in search, and Parallel's if that fails: a fallback writes
+two, the failed `openai` try (`attempt` 1) and then the `parallel` one (`attempt` 2).
+On an Anthropic model it is Parallel's alone, one try. A search that runs writes at least
+one; a call stopped before it ran (arguments that cannot be read) writes none. The
+example below leaves them out.
 
 The one thing the log holds twice on purpose is the result of a call that ended in the
 background: in `tool.done.result`, until it is told, and again in the stub's

@@ -302,6 +302,8 @@ async def test_a_search_left_running_at_a_cut_ends_later_and_its_result_is_told(
         "request.sent",
         "request.done",
         "tool.started",
+        # OpenAI's own search fails at once (it is not scripted here), and Parallel's runs.
+        "search.ran",
         # Settled at the cut. The search still runs, so it carries on in the background,
         # and what is remembered is what the gem said, its call, and the placeholder.
         "tool.backgrounded",
@@ -318,6 +320,7 @@ async def test_a_search_left_running_at_a_cut_ends_later_and_its_result_is_told(
         "turn.closed",
         # The search ends, in nobody's turn of the moment. Its result is added as a stub
         # call with the result, and told in a reply.
+        "search.ran",
         "tool.done",
         "tool.called",
         "tool.result",
@@ -346,9 +349,31 @@ async def test_a_search_left_running_at_a_cut_ends_later_and_its_result_is_told(
     # It ended in the background, so its result is written where it ended, and again
     # where the gem was given it: the one thing the log holds twice.
     assert delivered[1]["item"]["output"] == ended["result"]
+    # Which service ran each try of it, and why the first did not do.
+    failed, done = _of(log, "search.ran")
+    assert failed == {
+        "call_id": call_id,
+        "attempt": 1,
+        "service": "openai",
+        "model": "6 Luna",
+        "outcome": "failed",
+        "error": "OpenAI's own search is not scripted here",
+        "seconds": failed["seconds"],
+        "sources": None,
+    }
+    assert done == {
+        "call_id": call_id,
+        "attempt": 2,
+        "service": "parallel",
+        "model": None,
+        "outcome": "done",
+        "error": None,
+        "seconds": done["seconds"],
+        "sources": 1,
+    }
     # The search belongs to the turn that made it, though it ended two turns later.
-    lifecycle = ("tool.started", "tool.backgrounded", "tool.done")
-    assert [e["turn"] for e in log if e["kind"] in lifecycle] == [1, 1, 1]
+    lifecycle = ("tool.started", "search.ran", "tool.backgrounded", "tool.done")
+    assert [e["turn"] for e in log if e["kind"] in lifecycle] == [1, 1, 1, 1, 1]
     cut, _, _ = _of(log, "turn.closed")
     # Cut while the tool ran: the text before the call is whole, so nothing was cut off.
     assert cut == {"outcome": "cut", "error": None}
@@ -716,6 +741,13 @@ async def test_a_search_that_goes_to_the_background_in_a_call_is_told_with_the_n
     ]
     (ended,) = _shown(log, "tool.done")
     assert (ended["outcome"], ended["background"]) == ("done", True)
+    # The call's model here is a stand-in with no search of its own, so the search is
+    # Parallel's alone: one try, written as it ended, in the turn that made the call and
+    # before the call's end.
+    (tried,) = _shown(log, "search.ran")
+    assert (tried["turn"], tried["call_id"], tried["seq"] < ended["seq"]) == (1, "call_1", True)
+    assert (tried["attempt"], tried["service"], tried["model"]) == (1, "parallel", None)
+    assert (tried["outcome"], tried["error"], tried["sources"]) == ("done", None, 1)
     # It is delivered in the turn that tells it: a stub call and its result, ahead of
     # what the user said in that turn, each naming the call whose result they carry.
     delivered = [e for e in log if e.get("delivers")]

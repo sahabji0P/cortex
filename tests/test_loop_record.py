@@ -1,7 +1,7 @@
 """What the loop hands to whoever writes down a reply's requests and tool calls."""
 
 import asyncio
-from collections.abc import AsyncGenerator, Sequence
+from collections.abc import AsyncGenerator, Callable, Sequence
 from typing import Any
 
 import pytest
@@ -16,7 +16,7 @@ from app.entities.model import (
     ToolSpec,
     Usage,
 )
-from app.entities.tools import Tool, Toolbox
+from app.entities.tools import SearchTry, Tool, Toolbox
 
 _USED = Usage(input=10, cache_read=90, cache_write=0, output=4)
 
@@ -101,6 +101,9 @@ class _Record:
     def tool(self, call: ToolCall) -> None:
         self.seen.append(("tool", call.name))
         self.calls.append(call)
+
+    def tried(self, call: ToolCall, tried: SearchTry) -> None:
+        self.seen.append(("tried", call.name, tried.service, tried.outcome))
 
 
 def _tool(name: str, result: str | Exception) -> Tool:
@@ -220,3 +223,28 @@ async def test_a_tool_call_says_whether_its_tool_failed_without_changing_its_res
         ("gone", "Unknown tool: gone", True),
         ("fine", "ok", False),
     ]
+
+
+async def test_each_try_a_search_tells_is_handed_on_with_its_call() -> None:
+    async def run(arguments: str) -> str:
+        return "untold"
+
+    async def run_tried(arguments: str, tried: Callable[[SearchTry], None]) -> str:
+        tried(SearchTry(1, "openai", "6 Luna", "failed", "down", 0.1, None))
+        tried(SearchTry(2, "parallel", None, "done", None, 0.2, 3))
+        return "found"
+
+    spec = ToolSpec("look", "A tool.", {"type": "object", "properties": {}})
+    tools = Toolbox([Tool(spec, run, run_tried=run_tried), _tool("fine", "ok")])
+    record = _Record()
+
+    await _reply(_searching(), tools, record)
+
+    assert [step for step in record.seen if step[0] == "tried"] == [
+        ("tried", "look", "openai", "failed"),
+        ("tried", "look", "parallel", "done"),
+    ]
+    # Told between the call's start and the next request, and its result is the same.
+    steps = [step[0] for step in record.seen if step[0] in ("sent", "tool", "tried")]
+    assert steps == ["sent", "tool", "tried", "tried", "sent"]
+    assert record.calls[0].output == "found"

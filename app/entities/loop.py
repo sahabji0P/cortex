@@ -30,12 +30,13 @@ the conversation's own. It hands them over at the start of each round.
 
 import asyncio
 import contextlib
+import functools
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Literal, NamedTuple, Protocol
 
 from app.entities.model import Item, Model, ModelCall, RoundDone, TextDelta, Usage
-from app.entities.tools import Tool, Toolbox
+from app.entities.tools import SearchTry, Tool, Toolbox
 
 __all__ = [
     "CUT_MARK",
@@ -238,6 +239,10 @@ class Record(Protocol):
         """A tool call has started running."""
         ...
 
+    def tried(self, call: ToolCall, tried: SearchTry) -> None:
+        """A try of a web search call ended. It may come after the reply is over."""
+        ...
+
 
 class _NoRequestRecord:
     def first(self) -> None:
@@ -257,6 +262,9 @@ class _NoRecord:
         return _NoRequestRecord()
 
     def tool(self, call: ToolCall) -> None:
+        pass
+
+    def tried(self, call: ToolCall, tried: SearchTry) -> None:
         pass
 
 
@@ -355,7 +363,7 @@ async def _model_round(
     # Each call runs as its own task, so that cutting the reply off does not stop it.
     for call in calls:
         reply.add_call(call)
-        call.running = asyncio.create_task(_run(tools, call, show))
+        call.running = asyncio.create_task(_run(tools, call, show, record))
         record.tool(call)
     for call in calls:
         if call.running is not None:
@@ -363,7 +371,12 @@ async def _model_round(
     return True
 
 
-async def _run(tools: Toolbox, call: ToolCall, show: Callable[[str], None]) -> str:
-    """Run one tool call to its result for the model, noting on it whether the tool failed."""
-    result, call.failed = await tools.attempt(call.name, call.arguments, show=show)
+async def _run(tools: Toolbox, call: ToolCall, show: Callable[[str], None], record: Record) -> str:
+    """Run one tool call to its result for the model, noting on it whether the tool failed.
+
+    The record is told each try a web search makes, beside the call it is a try of.
+    """
+    result, call.failed = await tools.attempt(
+        call.name, call.arguments, show=show, tried=functools.partial(record.tried, call)
+    )
     return result

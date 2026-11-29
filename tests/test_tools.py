@@ -1,15 +1,18 @@
 """The tools a conversation's model may call, without a conversation around them."""
 
+import asyncio
 import json
 import re
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
+import httpx
+import openai
 import pytest
 
 from app.adapters.openai_adp import WebAnswer, WebSource
 from app.entities.model import ToolSpec
-from app.entities.tools import Tool, Toolbox, gem_toolbox, web_search_tool
+from app.entities.tools import SearchTry, Tool, Toolbox, gem_toolbox, web_search_tool
 
 if TYPE_CHECKING:
     from app.adapters.openai_adp import OpenAIAdapterClass
@@ -33,15 +36,20 @@ def _tool(name: str, *, answer: str = "done", fails: bool = False, shows: bool =
 
 
 class _Search:
-    """The Parallel adapter: records each search and answers with the pages given."""
+    """The Parallel adapter: records each search and answers with the pages given, or fails."""
 
-    def __init__(self, *pages: SimpleNamespace, configured: bool = True) -> None:
+    def __init__(
+        self, *pages: SimpleNamespace, configured: bool = True, fails: Exception | None = None
+    ) -> None:
         self.configured = configured
         self.searches: list[dict[str, object]] = []
         self._pages = list(pages)
+        self._fails = fails
 
     async def search(self, **request: object) -> SimpleNamespace:
         self.searches.append(request)
+        if self._fails is not None:
+            raise self._fails
         return SimpleNamespace(results=self._pages)
 
 
@@ -50,12 +58,24 @@ class _Native:
 
     configured = True
 
-    def __init__(self, answer: WebAnswer | None = None) -> None:
+    def __init__(
+        self,
+        answer: WebAnswer | None = None,
+        *,
+        fails: Exception | None = None,
+        gate: asyncio.Event | None = None,
+    ) -> None:
         self.searches: list[dict[str, object]] = []
         self._answer = answer
+        self._fails = fails
+        self._gate = gate
 
     async def search_web(self, **request: object) -> WebAnswer:
         self.searches.append(request)
+        if self._gate is not None:
+            await self._gate.wait()
+        if self._fails is not None:
+            raise self._fails
         if self._answer is None:
             raise RuntimeError("the search stopped before finishing (incomplete)")
         return self._answer
@@ -248,6 +268,107 @@ async def test_a_failed_openai_search_with_no_parallel_key_fails() -> None:
 
     assert output == "web_search failed: the search stopped before finishing (incomplete)"
     assert search.searches == []
+
+
+# ---- each try of a search, told
+
+
+async def _tried(search: _Search, native: _Native | None = None) -> tuple[str, list[SearchTry]]:
+    """A search for "x", with each try it told: its result for the model, and the tries."""
+    tries: list[SearchTry] = []
+    output = await _searching(search, native).run(
+        "web_search", '{"query": "x"}', show=print, tried=tries.append
+    )
+    return output, tries
+
+
+def _try(tried: SearchTry) -> tuple[object, ...]:
+    """A try as it is told, but for how long it took."""
+    return (
+        tried.attempt,
+        tried.service,
+        tried.model,
+        tried.outcome,
+        tried.error,
+        tried.sources,
+    )
+
+
+async def test_openais_own_search_tells_one_try_with_its_model_and_its_sources() -> None:
+    sources = [WebSource("Race report", "https://example.com/race"), WebSource("", "https://x.org")]
+    native = _Native(WebAnswer("Norris won [1][2].", sources))
+
+    _, tries = await _tried(_Search(_page()), native)
+
+    assert [_try(tried) for tried in tries] == [(1, "openai", "6 Luna", "done", None, 2)]
+    assert tries[0].seconds >= 0
+
+
+async def test_a_fallback_tells_the_failed_openai_try_and_then_parallels() -> None:
+    search = _Search(_page(), _page(url="https://example.com/2"))
+
+    output, tries = await _tried(search, _Native())
+
+    assert [_try(tried) for tried in tries] == [
+        (1, "openai", "6 Luna", "failed", "the search stopped before finishing (incomplete)", None),
+        (2, "parallel", None, "done", None, 2),
+    ]
+    # Telling the tries changes nothing of what the model is given.
+    assert output == (
+        "Race report (https://example.com/race)\n\nRace report (https://example.com/2)"
+    )
+
+
+async def test_on_a_claude_model_a_search_tells_parallels_one_try() -> None:
+    _, tries = await _tried(_Search(_page()))
+
+    assert [_try(tried) for tried in tries] == [(1, "parallel", None, "done", None, 1)]
+
+
+async def test_a_try_that_times_out_says_so() -> None:
+    timed_out = openai.APITimeoutError(request=httpx.Request("POST", "https://api.openai.com"))
+
+    _, tries = await _tried(_Search(fails=TimeoutError()), _Native(fails=timed_out))
+
+    assert [(tried.service, tried.outcome, tried.error) for tried in tries] == [
+        ("openai", "failed", "Request timed out."),
+        ("parallel", "failed", "timed out"),
+    ]
+
+
+async def test_a_failed_openai_try_with_no_parallel_key_is_the_only_try() -> None:
+    _, tries = await _tried(_Search(configured=False), _Native())
+
+    assert [(tried.attempt, tried.service, tried.outcome) for tried in tries] == [
+        (1, "openai", "failed")
+    ]
+
+
+async def test_a_search_stopped_while_a_try_runs_tells_that_try_cancelled() -> None:
+    tries: list[SearchTry] = []
+    running = asyncio.create_task(
+        _searching(_Search(_page()), _Native(gate=asyncio.Event())).run(
+            "web_search", '{"query": "x"}', show=print, tried=tries.append
+        )
+    )
+    await asyncio.sleep(0)
+
+    running.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await running
+
+    assert [_try(tried) for tried in tries] == [(1, "openai", "6 Luna", "cancelled", None, None)]
+
+
+async def test_a_search_whose_tries_cannot_be_told_still_answers() -> None:
+    def broken(tried: SearchTry) -> None:
+        raise RuntimeError("the log is down")
+
+    output = await _searching(_Search(_page()), _Native()).run(
+        "web_search", '{"query": "x"}', show=print, tried=broken
+    )
+
+    assert output == "Race report (https://example.com/race)"
 
 
 def _offered(search: _Search, native: _Native | None) -> list[str]:

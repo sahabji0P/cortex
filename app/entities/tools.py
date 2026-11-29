@@ -14,14 +14,17 @@ and loads them with `tool_search` (see `model.py`). A tool it loads stays loaded
 the search's result stays in the history.
 """
 
+import asyncio
+import contextlib
 import json
 import logging
 import math
 import re
+import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
-from typing import cast
+from typing import Literal, cast
 
 from app.adapters.openai_adp import OpenAIAdapterClass, WebAnswer
 from app.adapters.parallel_adp import ParallelAdapterClass, SearchResult
@@ -29,6 +32,7 @@ from app.entities.model import SEARCH_TOOL, Item, ToolSpec, found
 
 __all__ = [
     "GEM_TOOL_NAMES",
+    "SearchTry",
     "Tool",
     "Toolbox",
     "gem_toolbox",
@@ -46,6 +50,36 @@ def _not_shown(arguments: str) -> str | None:
     return None
 
 
+type _Service = Literal["openai", "parallel"]
+type _Outcome = Literal["done", "failed", "cancelled"]
+
+
+@dataclass(frozen=True, slots=True)
+class SearchTry:
+    """One try at a web search, as it ended (see `web_search_tool`)."""
+
+    # 1, 2, … within its call. A try after the first ran because the one before failed.
+    attempt: int
+    # Who ran it: OpenAI's own built-in search, or Parallel's.
+    service: _Service
+    # The model that ran OpenAI's search; None for Parallel's.
+    model: str | None
+    # `cancelled`: the call was stopped while this try ran.
+    outcome: _Outcome
+    error: str | None  # why it failed, in words
+    seconds: float
+    # How many pages it gave the gem; None unless it is done.
+    sources: int | None
+
+
+# Is told each try a web search makes, as that try ends.
+type Tried = Callable[[SearchTry], None]
+
+
+def _not_told(tried: SearchTry) -> None:
+    pass
+
+
 @dataclass(frozen=True, slots=True)
 class Tool:
     """One tool: what the model is told of it, and what a call of it does."""
@@ -60,6 +94,9 @@ class Tool:
     shown: Callable[[str], str | None] = _not_shown
     # The name of the connection it is of, if it is one of a connection's tools.
     connection: str | None = None
+    # Runs one call as `run` does, and tells the callable it is given each try it makes
+    # at a search service, as that try ends. Only web search has it.
+    run_tried: Callable[[str, Tried], Awaitable[str]] | None = None
 
     @property
     def name(self) -> str:
@@ -90,16 +127,29 @@ class Toolbox:
         """Every tool, in the order the model is told of them."""
         return list(self._tools.values())
 
-    async def run(self, name: str, arguments: str, *, show: Callable[[str], None]) -> str:
+    async def run(
+        self,
+        name: str,
+        arguments: str,
+        *,
+        show: Callable[[str], None],
+        tried: Tried | None = None,
+    ) -> str:
         """Run one call. A failure goes back to the model as text, so it can say so.
 
         `show` is given the text of the call's `tool.call` event, if it has one, just
-        before the call runs. Arguments that cannot be read send no event.
+        before the call runs. Arguments that cannot be read send no event. `tried` is
+        told each try a web search makes, if anything is to be.
         """
-        return (await self.attempt(name, arguments, show=show))[0]
+        return (await self.attempt(name, arguments, show=show, tried=tried))[0]
 
     async def attempt(
-        self, name: str, arguments: str, *, show: Callable[[str], None]
+        self,
+        name: str,
+        arguments: str,
+        *,
+        show: Callable[[str], None],
+        tried: Tried | None = None,
     ) -> tuple[str, bool]:
         """Run one call, as `run` does. Return its result for the model, and whether it failed.
 
@@ -112,6 +162,8 @@ class Toolbox:
         try:
             if (shown := tool.shown(arguments)) is not None:
                 show(shown)
+            if tool.run_tried is not None and tried is not None:
+                return await tool.run_tried(arguments, tried), False
             return await tool.run(arguments), False
         except Exception as exc:
             return f"{name} failed: {exc}", True
@@ -250,12 +302,39 @@ def web_search_tool(search: ParallelAdapterClass, native: OpenAIAdapterClass | N
     With `native` (the OpenAI adapter, for a gem whose model is OpenAI's), a search is
     OpenAI's own built-in search first, run by its fastest model, and Parallel's if that
     fails. Otherwise it is Parallel's. The model is told the same tool either way, and
-    its result never names the service.
+    its result never names the service. Each try is told, as it ends, to whoever runs
+    the call with `run_tried` (see `SearchTry`).
     """
 
-    async def run(arguments: str) -> str:
+    async def run(arguments: str, tried: Tried) -> str:
         query = _query(arguments)
+        attempt = 0
+
+        def told(
+            service: _Service,
+            began: float,
+            outcome: _Outcome,
+            *,
+            error: str | None = None,
+            sources: int | None = None,
+        ) -> None:
+            # Never into the search: telling of it is no part of what it does.
+            with contextlib.suppress(Exception):
+                tried(
+                    SearchTry(
+                        attempt=attempt,
+                        service=service,
+                        model=_NATIVE_MODEL if service == "openai" else None,
+                        outcome=outcome,
+                        error=error,
+                        seconds=round(time.monotonic() - began, 3),
+                        sources=sources,
+                    )
+                )
+
         if native is not None and native.configured:
+            attempt += 1
+            began = time.monotonic()
             try:
                 answer = await native.search_web(
                     model=_NATIVE_MODEL,
@@ -263,16 +342,42 @@ def web_search_tool(search: ParallelAdapterClass, native: OpenAIAdapterClass | N
                     instructions=_native_instructions(datetime.now(UTC).date()),
                     reasoning={"effort": "none"},
                 )
-                return _format_answer(answer)
-            except Exception:
+            except asyncio.CancelledError:
+                told("openai", began, "cancelled")
+                raise
+            except Exception as exc:
+                told("openai", began, "failed", error=_why(exc))
                 if not search.configured:
                     raise
                 _log.warning("OpenAI's web search failed, so Parallel's is used", exc_info=True)
-        # The fastest mode: the user is waiting in silence while this runs.
-        found = await search.search(objective=query, queries=[query], mode="turbo")
+            else:
+                told("openai", began, "done", sources=len(answer.sources))
+                return _format_answer(answer)
+        attempt += 1
+        began = time.monotonic()
+        try:
+            # The fastest mode: the user is waiting in silence while this runs.
+            found = await search.search(objective=query, queries=[query], mode="turbo")
+        except asyncio.CancelledError:
+            told("parallel", began, "cancelled")
+            raise
+        except Exception as exc:
+            told("parallel", began, "failed", error=_why(exc))
+            raise
+        told("parallel", began, "done", sources=len(found.results))
         return _format_search(found)
 
-    return Tool(_WEB_SEARCH, run, shown=_query)
+    async def untold(arguments: str) -> str:
+        return await run(arguments, _not_told)
+
+    return Tool(_WEB_SEARCH, untold, shown=_query, run_tried=run)
+
+
+def _why(error: BaseException) -> str:
+    """Why a try failed, in words: a timeout reads as one."""
+    if isinstance(error, TimeoutError) and not str(error):
+        return "timed out"
+    return str(error) or type(error).__name__
 
 
 def _query(arguments: str) -> str:
