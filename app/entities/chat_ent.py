@@ -79,7 +79,7 @@ from app.entities.pending_events import PendingEvent, told_events
 from app.entities.tools import Toolbox, gem_toolbox
 from app.entities.watch_ent import WatchEntityClass
 from app.entities.worker_ent import Task, Worked, WorkerEntityClass
-from app.entities.written_ent import WrittenConversation, WrittenEvent
+from app.entities.written_ent import Progress, WrittenConversation, WrittenEvent
 
 __all__ = ["ChatEntityClass", "ChatEvent", "ChatTurn", "Deliver", "NextRequest", "Ready"]
 
@@ -164,6 +164,10 @@ class ChatTurn:
         self._cut = self._stop = True
         if self._conversation is not None:
             self._conversation.stop()
+
+    def progress(self) -> Progress | None:
+        """How far the reply has got, once it has begun. Looking changes nothing."""
+        return None if self._conversation is None else self._conversation.progress()
 
     def begin(self, conversation: WrittenConversation) -> None:
         """The reply is about to be written in `conversation`."""
