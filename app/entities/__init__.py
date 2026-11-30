@@ -61,7 +61,6 @@ class EntitiesRegistry:
         )
         cls.Gems = GemEntityClass(docdb=adapter.DocDB)
         cls.Darbar = DarbarEntityClass(docdb=adapter.DocDB)
-        cls.Connections = ConnectionEntityClass(docdb=adapter.DocDB, mcp=adapter.Mcp, gems=cls.Gems)
         cls.Providers = ProviderEntityClass(
             docdb=adapter.DocDB, openai=adapter.OpenAI, proxy=adapter.CLIProxy
         )
@@ -75,6 +74,10 @@ class EntitiesRegistry:
         # conversations, so it may come after.
         cls.Events = EventsEntityClass(
             gems=cls.Gems, conversations=cls.Conversations, store=cls.ConversationStore
+        )
+        # A sign-in is told to the gems whose calls it refused, as an event.
+        cls.Connections = ConnectionEntityClass(
+            docdb=adapter.DocDB, mcp=adapter.Mcp, gems=cls.Gems, events=cls.Events
         )
         # Run from the app's start (`start`) until it stops (`close`).
         cls.Watches = WatchEntityClass(
