@@ -5,7 +5,7 @@ from decimal import Decimal
 import pytest
 
 from app.entities import prices
-from app.entities.model import Usage
+from app.entities.model import ModelName, Usage
 from app.entities.prices import cost, search_cost
 
 
@@ -16,22 +16,22 @@ def test_a_cost_is_each_kind_of_token_times_its_price() -> None:
     assert cost("6 Luna", usage) == Decimal("0.0001035")
 
 
-def test_every_model_on_offer_has_a_price() -> None:
+@pytest.mark.parametrize(
+    ("model", "price"),
+    [
+        # Input, cache read, cache write and output, each for a million:
+        ("6 Luna", "0.0007"),  # $0.10, $0.01, $0.125, $0.50
+        ("6.1 Terra", "0.0065"),  # $1.00, $0.05, $1.25, $5.00
+        ("6.1 Sol", "0.013"),  # $2.00, $0.10, $2.50, $10.00
+        ("Haiku 5.5", "0.0007"),  # $0.10, $0.01, $0.125, $0.50
+        ("Sonnet 5.5", "0.013"),  # $2, $0.10, $2.50, $10
+        ("Opus 5.5", "0.026"),  # $4, $0.20, $5, $20
+    ],
+)
+def test_every_model_on_offer_has_a_price(model: ModelName, price: str) -> None:
     usage = Usage(input=1000, cache_read=10_000, cache_write=2000, output=500)
 
-    # Input, cache read, cache write and output, each for a million:
-    # 6 Luna $0.10, $0.01, $0.125, $0.50.
-    assert cost("6 Luna", usage) == Decimal("0.0007")
-    # 6.1 Terra $1.00, $0.05, $1.25, $5.00.
-    assert cost("6.1 Terra", usage) == Decimal("0.0065")
-    # 6.1 Sol $2.00, $0.10, $2.50, $10.00.
-    assert cost("6.1 Sol", usage) == Decimal("0.013")
-    # Haiku 5.5 $0.10, $0.01, $0.125, $0.50.
-    assert cost("Haiku 5.5", usage) == Decimal("0.0007")
-    # Sonnet 5.5 $2, $0.10, $2.50, $10.
-    assert cost("Sonnet 5.5", usage) == Decimal("0.013")
-    # Opus 5.5 $4, $0.20, $5, $20.
-    assert cost("Opus 5.5", usage) == Decimal("0.026")
+    assert cost(model, usage) == Decimal(price)
 
 
 def test_thinking_is_part_of_the_output_and_not_charged_twice() -> None:
@@ -58,24 +58,26 @@ def test_a_model_with_no_price_has_no_cost(monkeypatch: pytest.MonkeyPatch) -> N
     assert cost("Opus 5.5", Usage(input=10, cache_read=0, cache_write=0, output=10)) is None
 
 
-def test_openai_charges_a_whole_request_more_above_272k_tokens_sent() -> None:
-    at = Usage(input=200_000, cache_read=71_000, cache_write=1000, output=10)
-    over = Usage(input=200_000, cache_read=71_001, cache_write=1000, output=10)
+@pytest.mark.parametrize(
+    ("model", "at", "price_at", "price_over"),
+    [
+        # OpenAI's above 272K. 272,000 sent: 200,000 at $0.10, 71,000 at $0.01, 1,000 at
+        # $0.125, 10 at $0.50. One more: 200,000 at $0.20, 71,001 at $0.02, 1,000 at
+        # $0.25, 10 at $0.75.
+        ("6 Luna", Usage(200_000, 71_000, 1000, 10), "0.02084", "0.04167752"),
+        # Haiku's above 100,000. 100,000 sent: 90,000 at $0.10, 9,000 at $0.01, 1,000 at
+        # $0.125, 100 at $0.50. One more: 90,000 at $0.50, 9,001 at $0.05, 1,000 at
+        # $0.625, 100 at $2.50.
+        ("Haiku 5.5", Usage(90_000, 9000, 1000, 100), "0.009265", "0.04632505"),
+    ],
+)
+def test_a_whole_request_is_charged_more_above_the_long_threshold(
+    model: ModelName, at: Usage, price_at: str, price_over: str
+) -> None:
+    over = Usage(at.input, at.cache_read + 1, at.cache_write, at.output)
 
-    # 272,000 sent: 200,000 at $0.10, 71,000 at $0.01, 1,000 at $0.125, 10 at $0.50.
-    assert cost("6 Luna", at) == Decimal("0.02084")
-    # 272,001 sent: 200,000 at $0.20, 71,001 at $0.02, 1,000 at $0.25, 10 at $0.75.
-    assert cost("6 Luna", over) == Decimal("0.04167752")
-
-
-def test_haiku_charges_a_whole_request_more_above_100k_tokens_sent() -> None:
-    at = Usage(input=90_000, cache_read=9000, cache_write=1000, output=100)
-    over = Usage(input=90_000, cache_read=9001, cache_write=1000, output=100)
-
-    # 100,000 sent: 90,000 at $0.10, 9,000 at $0.01, 1,000 at $0.125, 100 at $0.50.
-    assert cost("Haiku 5.5", at) == Decimal("0.009265")
-    # 100,001 sent: 90,000 at $0.50, 9,001 at $0.05, 1,000 at $0.625, 100 at $2.50.
-    assert cost("Haiku 5.5", over) == Decimal("0.04632505")
+    assert cost(model, at) == Decimal(price_at)
+    assert cost(model, over) == Decimal(price_over)
 
 
 def test_sonnet_keeps_one_price_for_a_long_request() -> None:

@@ -250,37 +250,31 @@ def _marked(request: dict) -> list[int]:
     return [len(blocks) - 1 - at for at, block in enumerate(blocks) if "cache_control" in block]
 
 
-async def test_a_long_request_gets_a_second_cache_mark_far_enough_back() -> None:
-    # Twelve calls in one round are 24 blocks after the question: further back than the
-    # provider looks from the end for what the request before cached.
-    llm = _Claude([_final()], [_final()])
+@pytest.mark.parametrize(
+    ("history", "marked"),
+    [
+        # Twelve calls in one round are 24 blocks after the question: further back than
+        # the provider looks from the end for what the request before cached.
+        (_round_of_calls(12), [18]),
+        # A request of 18 blocks or fewer has only the mark at its end.
+        (_round_of_calls(8), []),
+        (_round_of_calls(9)[1:], []),  # 18 blocks: nine calls, no question
+        # 19 blocks (the question too): the mark goes on the first block.
+        (_round_of_calls(9), [18]),
+    ],
+)
+async def test_a_request_of_more_than_eighteen_blocks_gets_a_second_cache_mark(
+    history: list[Item], marked: list[int]
+) -> None:
+    llm = _Claude([_final()])
     model = model_for(cast("AnthropicAdapterClass", llm), "Haiku 5.5", [_SEARCH])
 
-    for history in (_round_of_calls(12), _round_of_calls(8)):
-        async for _ in model.round(history, instructions="", think=False):
-            pass
+    async for _ in model.round(history, instructions="", think=False):
+        pass
 
-    long, short = llm.requests
-    assert _marked(long) == [18]
-    assert long["cache_control"] == {"type": "ephemeral"}
-    # A request of 18 blocks or fewer has only the mark at its end.
-    assert _marked(short) == []
-    assert short["cache_control"] == {"type": "ephemeral"}
-
-
-async def test_the_second_cache_mark_starts_at_nineteen_blocks() -> None:
-    llm = _Claude([_final()], [_final()])
-    model = model_for(cast("AnthropicAdapterClass", llm), "Haiku 5.5", [_SEARCH])
-
-    # 18 blocks (nine calls, no question), then 19 (the question too).
-    for history in (_round_of_calls(9)[1:], _round_of_calls(9)):
-        async for _ in model.round(history, instructions="", think=False):
-            pass
-
-    eighteen, nineteen = llm.requests
-    assert _marked(eighteen) == []
-    # The mark goes on the first block.
-    assert _marked(nineteen) == [18]
+    (request,) = llm.requests
+    assert _marked(request) == marked
+    assert request["cache_control"] == {"type": "ephemeral"}
 
 
 def _reads_cache(request: dict, added: int) -> bool:
