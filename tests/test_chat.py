@@ -1151,11 +1151,7 @@ async def test_a_gem_that_lost_its_search_still_declares_it_while_its_history_ho
     assert asked["instructions"] == setup.llm.requests[0]["instructions"]
     assert setup.search.queries == ["Pune weather"]
     refused = setup.llm.requests[3]["input"][-1]
-    assert refused == {
-        "type": "function_call_output",
-        "call_id": "call_2",
-        "output": "This tool is not available to you now.",
-    }
+    assert refused == _output("call_2", "This tool is not available to you now.")
     await _close(socket, linked)
 
 
@@ -1257,6 +1253,11 @@ def _cancel_call(call_id: str, named: str) -> Any:
         name="cancel_tool_call",
         arguments=json.dumps({"call_id": named}),
     )
+
+
+def _output(call_id: str, output: str) -> dict[str, str]:
+    """A call's result, as it is stored and sent to the model."""
+    return {"type": "function_call_output", "call_id": call_id, "output": output}
 
 
 def _kinds(items: Sequence[Any]) -> list[str]:
@@ -1368,11 +1369,7 @@ async def test_a_message_that_cuts_a_reply_while_a_search_runs_leaves_the_search
         "user",
         "assistant",
     ]
-    assert stored[4] == {
-        "type": "function_call_output",
-        "call_id": "call_1",
-        "output": _placeholder("call_1"),
-    }
+    assert stored[4] == _output("call_1", _placeholder("call_1"))
     # The new message is answered first, from a history that ends that way.
     assert setup.llm.requests[1]["input"] == stored[:6]
     assert _thinks(setup) == [False, True]
@@ -1404,11 +1401,7 @@ async def test_a_finished_search_is_stored_after_the_conversation_and_told_unask
     stub, result, told = stored[7:]
     assert _stub_of(stub) == "call_1"
     assert stub["name"] == "web_search"
-    assert result == {
-        "type": "function_call_output",
-        "call_id": stub["call_id"],
-        "output": searches.found(_WEATHER),
-    }
+    assert result == _output(stub["call_id"], searches.found(_WEATHER))
     assert told == {"role": "assistant", "content": "It is sunny in Pune."}
     # The reply about it is asked for with no new message: the history ends in the result.
     assert setup.llm.requests[2]["input"] == stored[:9]
@@ -1779,7 +1772,7 @@ async def test_cancel_tool_call_stops_a_search_still_running() -> None:
             "name": "cancel_tool_call",
             "arguments": json.dumps({"call_id": "call_1"}),
         },
-        {"type": "function_call_output", "call_id": "call_9", "output": "Cancelled."},
+        _output("call_9", "Cancelled."),
     ]
     # Thinking stops with it, nothing is told later, and the cancel is not shown.
     assert _thinks(setup) == [False, True, False]
@@ -1820,11 +1813,7 @@ async def test_cancel_tool_call_drops_a_result_that_has_not_been_told() -> None:
     await _settle()
 
     stored = await grows.check()
-    assert stored[7] == {
-        "type": "function_call_output",
-        "call_id": "call_9",
-        "output": "Cancelled.",
-    }
+    assert stored[7] == _output("call_9", "Cancelled.")
     assert ("chat.result", _WEATHER) not in socket.chat()
     assert not any(item.get("call_id", "").startswith("late_") for item in stored)
     assert len(setup.llm.requests) == 3
@@ -1849,11 +1838,7 @@ async def test_cancel_tool_call_with_nothing_running_says_so(named: str) -> None
     socket.send(setup.gem.id, "stop that search")
     await socket.until("chat.done", 3)
 
-    assert (await setup.stored())[-2] == {
-        "type": "function_call_output",
-        "call_id": "call_9",
-        "output": "Nothing is running under that call_id.",
-    }
+    assert (await setup.stored())[-2] == _output("call_9", "Nothing is running under that call_id.")
     await _close(socket, linked)
 
 
@@ -1904,11 +1889,7 @@ async def test_a_search_lost_to_a_restart_is_closed_once_before_the_next_message
     assert _kinds(stored[7:]) == ["function_call", "function_call_output", "user", "assistant"]
     assert _stub_of(stored[7]) == "call_1"
     assert stored[7]["name"] == "web_search"
-    assert stored[8] == {
-        "type": "function_call_output",
-        "call_id": stored[7]["call_id"],
-        "output": _LOST,
-    }
+    assert stored[8] == _output(stored[7]["call_id"], _LOST)
     assert setup.llm.requests[2]["input"] == [
         *before,
         stored[7],
@@ -2157,14 +2138,7 @@ async def test_placeholder_stub_and_result_make_a_valid_anthropic_history() -> N
                         },
                         None,
                     ),
-                    (
-                        {
-                            "type": "function_call_output",
-                            "call_id": "toolu_2",
-                            "output": _placeholder("toolu_2"),
-                        },
-                        "placeholder",
-                    ),
+                    (_output("toolu_2", _placeholder("toolu_2")), "placeholder"),
                 ],
                 strict=True,
             )
@@ -2295,11 +2269,7 @@ async def test_a_search_cancelled_in_the_instant_it_finishes_is_not_told() -> No
     assert "chat.result" not in [type_ for type_, _ in socket.chat()]
     stored = await grows.check()
     _a_valid_chain(stored)
-    assert stored[7] == {
-        "type": "function_call_output",
-        "call_id": "call_9",
-        "output": "Cancelled.",
-    }
+    assert stored[7] == _output("call_9", "Cancelled.")
     assert not any(item.get("call_id", "").startswith("late_") for item in stored)
     assert len(setup.llm.requests) == 3
     await _close(socket, linked)
