@@ -3,8 +3,9 @@ from html import escape
 from typing import Annotated
 
 from fastapi import Depends
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
+from app.core.errors import AppError
 from app.entities import EntitiesRegistry
 from app.entities.connection_ent import Connection, ConnectionEntityClass, offered_name
 from app.routers.connections.models import ConnectionsModels
@@ -114,6 +115,21 @@ class ConnectionsServiceV1Class:
             url=await self.connections.begin_sign_in(connection_id)
         )
 
+    async def start_sign_in(self, connection_id: str) -> Response:
+        """Send the browser to the server's sign-in, or a page saying why not.
+
+        A connection signed in to already is not signed in to again: the link a gem gave
+        may be opened after the user has signed in another way.
+        """
+        try:
+            connection = await self.connections.get(connection_id)
+            if connection.signed_in():
+                return _page("Signed in", f"Cortex is signed in to {connection.name}.", 200)
+            address = await self.connections.begin_sign_in(connection_id)
+        except AppError as exc:
+            return _page("Not signed in", exc.message, exc.status_code)
+        return RedirectResponse(address, status_code=302, headers={"Cache-Control": "no-store"})
+
     async def finish_sign_in(
         self, *, state: str | None, code: str | None, iss: str | None, error: str | None
     ) -> HTMLResponse:
@@ -121,12 +137,17 @@ class ConnectionsServiceV1Class:
             state=state, code=code, iss=iss, error=error
         )
         title = "Signed in" if outcome.signed_in else "Not signed in"
-        return HTMLResponse(
-            _PAGE.format(title=escape(title), text=escape(outcome.text)),
-            status_code=200 if outcome.signed_in else 400,
-            # The page holds nothing worth keeping, and is not to be kept.
-            headers={"Cache-Control": "no-store"},
-        )
+        return _page(title, outcome.text, 200 if outcome.signed_in else 400)
+
+
+def _page(title: str, text: str, status: int) -> HTMLResponse:
+    """A short page for the user's browser."""
+    return HTMLResponse(
+        _PAGE.format(title=escape(title), text=escape(text)),
+        status_code=status,
+        # The page holds nothing worth keeping, and is not to be kept.
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 # Cached, so every request gets the one service.
