@@ -5,51 +5,16 @@ Voice entity: a spoken conversation as a cascade of three services.
                   (Cartesia)         (OpenAI or (Cartesia)
                                       Anthropic)
 
-One `VoiceConversation` per call. It starts from the gem's conversation as it is stored,
-since a gem has one conversation whether the user calls it or writes to it. Each thing
-it adds to the history it hands to the gem's log at that moment, to be remembered (see
-`gem_log.py`); whoever holds the call sees that it is stored (see `call_ent.py`). The
-speech-to-text service also detects turns:
-
-- `turn.end`   the user finished a sentence. Its transcript starts a reply: the model's
-               text is pushed to text-to-speech as it streams, and the audio is forwarded.
-- `turn.start` the user began speaking. Whatever reply is in progress is cancelled (model
-               and speech), and the client is told to drop audio it has not played yet.
-
-The model may call `web_search` (Parallel) before it answers. Which model it is is chosen
-when the conversation opens, and everything here is the same for either provider: what
-differs between them is in `model.py`. Running a reply's model calls and its searches
-is not particular to a call either: that loop is in `loop.py`, and speech is the surface
-the call's replies are delivered on.
-
-The history is what the model is sent on every call, and it holds what the user heard,
-not what was generated. Speech is generated much faster than it plays, so a reply only
-joins the history once it has been heard in full or cut off. A reply that is cut off is
-stored as the words that were heard, ending in "…". The rest is never sent back.
-
-Nothing the model has been sent is changed afterwards, so each request starts with the
-whole of the one before it.
-
-What the user says joins the history when they have said it, as an item of its own.
-Words that arrive before any of the reply to them has been heard are one more user item
-after it: speech recognition often splits one sentence in two, and the model reads the
-two halves together. The rule is the same in writing, and in one place (`history.py`).
-
-A tool call is not stopped by an interruption. If the user speaks while one is running,
-it carries on, as it does in writing (see `late_results.py`). When its real result comes
-in, it is added at the next quiet moment, and the model tells the user about it in a
-reply of its own, without waiting to be asked. If the user's turn ends while a result is
-waiting, the result is added ahead of what they said, and one reply answers them and
-tells the result. The same goes for a tool call left running by a written reply before
-the call: the gem has one set of calls that outlive their replies. A call still running
-when the call ends carries on too, and its result is told in writing.
-
-An event that comes in for one of the gem's watches (see `pending_events.py`) is told the
-same way. It never cuts a reply and is never an interruption: it waits for the gem's
-next turn. If the user's turn ends first, it goes in ahead of what they said, after any
-late results, and one reply does both. If the call is quiet, nobody speaking and nothing
-playing, the gem is woken by it, in the call. Events still waiting when the call ends
-are told in writing after it.
+One `VoiceConversation` per call, started from the gem's one conversation as it is
+stored. What it adds goes to the gem's log the moment it joins the history (see
+`gem_log.py`), and whoever holds the call sees that it is stored (`call_ent.py`). The
+speech-to-text service also detects turns: `turn.end` starts a reply, and `turn.start`
+cuts the one in progress, model and speech. The reply's loop is `loop.py`: speech is the
+surface it is delivered on. Speech is made faster than it plays, so a reply joins the
+history only once it was heard in full or cut off, as the words heard ending in "…".
+A late tool result or an event never cuts a reply: it waits for the next quiet moment,
+or goes in ahead of the user's next turn. All of it in full, and why:
+docs/voice-spec.md.
 """
 
 import asyncio
