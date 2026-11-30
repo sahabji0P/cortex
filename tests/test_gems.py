@@ -155,20 +155,30 @@ async def test_a_new_gem_has_the_defaults() -> None:
     assert gem.created_at == gem.updated_at
 
 
-@pytest.mark.parametrize("name", ["", "   ", "x" * 101])
-async def test_a_gem_needs_a_name_that_is_not_blank_or_too_long(name: str) -> None:
+@pytest.mark.parametrize(
+    ("fields", "match"),
+    [
+        pytest.param({"name": ""}, None, id="empty name"),
+        pytest.param({"name": "   "}, None, id="blank name"),
+        pytest.param({"name": "x" * 101}, None, id="name too long"),
+        pytest.param({"tools": ["web_search", " web_search"]}, "more than once", id="tool twice"),
+        pytest.param({"description": "x" * 201}, None, id="description too long"),
+        pytest.param({"image": ""}, None, id="empty image"),
+        pytest.param({"image": "x" * 501}, None, id="image too long"),
+        pytest.param({"voice": ""}, None, id="empty voice"),
+        pytest.param({"speech_speed": 0.4}, None, id="speech too slow"),
+        pytest.param({"speech_speed": 2.1}, None, id="speech too fast"),
+    ],
+)
+async def test_a_gem_that_breaks_a_rule_is_not_stored(
+    fields: dict[str, Any], match: str | None
+) -> None:
     gems, docdb = _gems()
+    sent: dict[str, Any] = {"name": "Gem Two", **fields}
 
-    with pytest.raises(ValidationError):
-        await gems.create(name=name)
+    with pytest.raises(ValidationError, match=match):
+        await gems.create(**sent)
     assert docdb.documents == {}
-
-
-async def test_a_tool_cannot_be_named_twice() -> None:
-    gems, _ = _gems()
-
-    with pytest.raises(ValidationError, match="more than once"):
-        await gems.create(name="Gem Two", tools=["web_search", " web_search"])
 
 
 async def test_a_gem_can_only_be_given_a_tool_there_is() -> None:
@@ -497,25 +507,6 @@ async def test_a_gem_keeps_what_the_app_shows_of_it_and_how_it_is_to_be_spoken()
     cleared = await gems.update(str(made.id), {"image": None, "voice": None})
     assert (cleared.image, cleared.voice) == (None, None)
     assert cleared.description == "Looks after my money."
-
-
-@pytest.mark.parametrize(
-    "fields",
-    [
-        {"description": "x" * 201},
-        {"image": ""},
-        {"image": "x" * 501},
-        {"voice": ""},
-        {"speech_speed": 0.4},
-        {"speech_speed": 2.1},
-    ],
-)
-async def test_a_gem_s_new_fields_keep_to_their_limits(fields: dict[str, Any]) -> None:
-    gems, docdb = _gems()
-
-    with pytest.raises(ValidationError):
-        await gems.create(name="Gem One", **fields)
-    assert docdb.documents == {}
 
 
 def test_a_patch_may_set_the_picture_and_the_voice_to_null_but_not_the_rest() -> None:
