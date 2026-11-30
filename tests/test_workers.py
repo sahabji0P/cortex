@@ -631,7 +631,7 @@ async def test_the_service_lists_a_gems_workers_and_hands_out_a_workers_boss() -
         None,
         None,
         None,
-        None,
+        1_000,
     )
     assert (await service.get_gem(str(worker.id))).boss == str(boss.id)
     assert (await service.get_gem(str(boss.id))).boss is None

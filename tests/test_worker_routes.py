@@ -52,7 +52,11 @@ async def test_every_route_of_a_gem_works_with_a_workers_id() -> None:
     told = _changes(world)
 
     assert (await service.get_gem(key)).boss == boss
-    assert (await service.get_context(key)).tokens > 0
+    tokens = (await service.get_context(key)).tokens
+    assert tokens > 0
+    # The workers route gives the same estimate.
+    [listed] = await service.list_workers(boss)
+    assert listed.context_tokens == tokens
     log = await service.get_log(key, before=None, limit=200)
     [request] = [entry for entry in log.entries if entry["kind"] == "request.sent"]
     sent = await service.get_log_sent(key, request["seq"])
