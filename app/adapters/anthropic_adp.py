@@ -1,19 +1,14 @@
-import inspect
-import json
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import Iterable
 from types import MappingProxyType
-from typing import Literal, cast
+from typing import Literal
 
 from anthropic import AsyncAnthropic, Omit, omit, transform_schema
 from anthropic.lib.streaming import AsyncMessageStreamManager
 from anthropic.types import (
     CacheControlEphemeralParam,
     CodeExecutionTool20260521Param,
-    Message,
     MessageParam,
-    MessageTokensCount,
     OutputConfigParam,
-    ParsedMessage,
     TextBlockParam,
     ThinkingConfigParam,
     ToolChoiceParam,
@@ -21,20 +16,17 @@ from anthropic.types import (
     ToolReferenceBlockParam,
     ToolResultBlockParam,
     ToolUnionParam,
-    ToolUseBlock,
     WebFetchTool20260209Param,
     WebSearchTool20260209Param,
 )
-from anthropic.types.message_count_tokens_tool_param import MessageCountTokensToolParam
 from anthropic.types.user_location_param import UserLocationParam
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel
 
 from app.config import settings
 
 # Re-exported so callers can type a conversation without importing the SDK themselves.
 __all__ = [
     "AnthropicAdapterClass",
-    "AnthropicRefusalError",
     "MessageParam",
     "Omit",
     "OutputConfigParam",
@@ -44,27 +36,7 @@ __all__ = [
     "omit",
 ]
 
-type ToolHandler = Callable[..., object | Awaitable[object]]
-
-# A request that is not streamed has to finish inside the SDK's HTTP timeout, so its
-# reply is kept shorter. A streamed one has no such limit.
-_MAX_TOKENS = 16_000
 _MAX_TOKENS_STREAMED = 64_000
-
-
-class AnthropicRefusalError(RuntimeError):
-    """The model declined the request (`stop_reason: "refusal"`).
-
-    `category` is the safety classifier's reason when the API gives one.
-    """
-
-    def __init__(self, message: Message) -> None:
-        details = message.stop_details
-        self.category = details.category if details else None
-        self.explanation = details.explanation if details else None
-        super().__init__(
-            f"Claude declined the request (category={self.category}): {self.explanation}"
-        )
 
 
 class _Types:
@@ -93,18 +65,6 @@ class AnthropicAdapterClass:
       is the nearest thing to off. Haiku 5.5 accepts `disabled`.
     - Nothing is cached unless the request asks for it with `cache_control`.
     """
-
-    @staticmethod
-    def build_text_input(
-        messages: Iterable[tuple[Literal["user", "assistant"], str]],
-        prompt: str,
-    ) -> list[MessageParam]:
-        """Build Messages API input from normalized persisted text."""
-        result: list[dict[str, str]] = [
-            {"role": role, "content": content} for role, content in messages
-        ]
-        result.append({"role": "user", "content": prompt})
-        return cast("list[MessageParam]", result)
 
     class Tools:
         """Tool builders for the Messages API."""
@@ -290,198 +250,6 @@ class AnthropicAdapterClass:
             stop_sequences=stop_sequences,
             speed=speed,
         )
-
-    async def text_response(
-        self,
-        *,
-        model: _Types.AvailableModels,
-        messages: str | Iterable[MessageParam],
-        system: str | Iterable[TextBlockParam] | Omit = omit,
-        max_tokens: int = _MAX_TOKENS,
-        thinking: ThinkingConfigParam | Omit = omit,
-        output_config: OutputConfigParam | Omit = omit,
-    ) -> str:
-        """Create one non-streamed Messages API request and return its text.
-
-        Thinking is paid for out of `max_tokens`, so a small limit on a model that
-        thinks can leave no room for the answer. That, and any other reply cut off at
-        the limit, is returned as it stands; a refusal raises `AnthropicRefusalError`.
-        """
-        response = await self.client.messages.create(
-            model=_Types.model_map[model],
-            messages=self._as_messages(messages),
-            system=system,
-            max_tokens=max_tokens,
-            thinking=thinking,
-            output_config=output_config,
-        )
-        if response.stop_reason == "refusal":
-            raise AnthropicRefusalError(response)
-        return "".join(block.text for block in response.content if block.type == "text")
-
-    async def structured_response[OutputModelT: BaseModel](
-        self,
-        *,
-        model: _Types.AvailableModels,
-        messages: str | Iterable[MessageParam],
-        output_model: type[OutputModelT],
-        tools: Iterable[ToolUnionParam] = (),
-        tool_handlers: Mapping[str, ToolHandler] | None = None,
-        argument_models: Mapping[str, type[BaseModel]] | None = None,
-        system: str | Iterable[TextBlockParam] | Omit = omit,
-        max_tokens: int = _MAX_TOKENS,
-        thinking: ThinkingConfigParam | Omit = omit,
-        output_config: OutputConfigParam | Omit = omit,
-        initial_tool_choice: ToolChoiceParam | Omit = omit,
-        max_tool_rounds: int = 8,
-    ) -> ParsedMessage[OutputModelT]:
-        """Run custom tools until the model returns the requested Pydantic output.
-
-        Server tools run on Anthropic's servers. Custom `tool_use` calls are dispatched
-        through `tool_handlers`, and all of one round's results go back in a single
-        user message. A handler gets the call's input as a dict, or as an instance of
-        the model registered for that tool in `argument_models`. Each round's whole
-        reply is sent back unchanged, thinking blocks included: the API rejects a
-        history in which they have been dropped or edited.
-
-        `initial_tool_choice` applies only to the first request. Forcing a call there
-        (`any` or `tool`) is rejected by Fable 5.2, Opus 5.5 and Sonnet 5.5; name the
-        tool in the prompt instead.
-
-        The answer is `response.parsed_output`. Raises `AnthropicRefusalError` if the
-        model declines, and `RuntimeError` if it runs out of `max_tokens` or of rounds.
-        """
-        if max_tool_rounds < 1:
-            raise ValueError("max_tool_rounds must be at least 1")
-
-        history = self._as_messages(messages)
-        selected_tools = tuple(tools)
-        handlers = tool_handlers or {}
-        models = argument_models or {}
-
-        for round_index in range(max_tool_rounds + 1):
-            response = await self.client.messages.parse(
-                model=_Types.model_map[model],
-                messages=history,
-                system=system,
-                max_tokens=max_tokens,
-                thinking=thinking,
-                output_config=output_config,
-                output_format=output_model,
-                tools=selected_tools or omit,
-                tool_choice=initial_tool_choice if round_index == 0 else omit,
-            )
-
-            if response.stop_reason == "refusal":
-                raise AnthropicRefusalError(response)
-            if response.stop_reason == "max_tokens":
-                # A tool input cut off here still parses, as a partial object: never run it.
-                raise RuntimeError(f"Claude ran out of max_tokens ({max_tokens}) before finishing")
-
-            calls = [block for block in response.content if block.type == "tool_use"]
-            paused = response.stop_reason == "pause_turn"
-            if not calls and not paused:
-                if response.parsed_output is not None:
-                    return response
-                raise RuntimeError(
-                    "Claude finished without a tool call or parsed structured output "
-                    f"(stop_reason={response.stop_reason})"
-                )
-
-            if round_index == max_tool_rounds:
-                raise RuntimeError(f"Claude exceeded {max_tool_rounds} tool rounds")
-
-            history.append(self._replayable(response))
-            # A server tool that paused has nothing to answer: sending the turn back
-            # as it is makes the server carry on with it.
-            if calls:
-                results = [await self._run_tool(call, handlers, models) for call in calls]
-                history.append({"role": "user", "content": results})
-
-        raise AssertionError("unreachable")
-
-    async def count_tokens(
-        self,
-        *,
-        model: _Types.AvailableModels,
-        messages: str | Iterable[MessageParam],
-        system: str | Iterable[TextBlockParam] | Omit = omit,
-        tools: Iterable[MessageCountTokensToolParam] | Omit = omit,
-        thinking: ThinkingConfigParam | Omit = omit,
-    ) -> MessageTokensCount:
-        """Count the input tokens a request would use, without running it."""
-        return await self.client.messages.count_tokens(
-            model=_Types.model_map[model],
-            messages=self._as_messages(messages),
-            system=system,
-            tools=tools,
-            thinking=thinking,
-        )
-
-    @staticmethod
-    def _as_messages(messages: str | Iterable[MessageParam]) -> list[MessageParam]:
-        """Turn a bare prompt into a one-message conversation, and copy any other."""
-        if isinstance(messages, str):
-            return [{"role": "user", "content": messages}]
-        return list(messages)
-
-    @staticmethod
-    def _replayable[OutputModelT: BaseModel](response: ParsedMessage[OutputModelT]) -> MessageParam:
-        """The reply as the assistant message the API accepts back as input."""
-        blocks: list[dict[str, object]] = []
-        for block in response.content:
-            item = block.to_dict()
-            # messages.parse() adds this SDK-only convenience field to text blocks. It
-            # is not part of the API input schema.
-            item.pop("parsed_output", None)
-            blocks.append(item)
-        return cast("MessageParam", {"role": "assistant", "content": blocks})
-
-    async def _run_tool(
-        self,
-        call: ToolUseBlock,
-        handlers: Mapping[str, ToolHandler],
-        models: Mapping[str, type[BaseModel]],
-    ) -> ToolResultBlockParam:
-        """Run one custom tool call and build the `tool_result` block that answers it."""
-        handler = handlers.get(call.name)
-        if handler is None:
-            raise KeyError(f"No tool handler registered for {call.name!r}")
-
-        arguments: object = call.input
-        if (arguments_model := models.get(call.name)) is not None:
-            try:
-                arguments = arguments_model.model_validate(call.input)
-            except ValidationError as exc:
-                # The model wrote the input, so the model is told, and can try again.
-                return {
-                    "type": "tool_result",
-                    "tool_use_id": call.id,
-                    "content": f"Invalid input for {call.name}: {exc}",
-                    "is_error": True,
-                }
-
-        try:
-            tool_result = handler(arguments)
-            if inspect.isawaitable(tool_result):
-                tool_result = await cast("Awaitable[object]", tool_result)
-        except Exception as exc:
-            raise RuntimeError(f"Tool {call.name!r} failed") from exc
-
-        return {
-            "type": "tool_result",
-            "tool_use_id": call.id,
-            "content": self._serialize_tool_output(tool_result),
-        }
-
-    @staticmethod
-    def _serialize_tool_output(value: object) -> str:
-        """Serialize local tool results into the text a `tool_result` block carries."""
-        if isinstance(value, str):
-            return value
-        if isinstance(value, BaseModel):
-            return value.model_dump_json()
-        return json.dumps(value, default=str)
 
     @property
     def configured(self) -> bool:
