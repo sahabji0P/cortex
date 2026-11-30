@@ -11,7 +11,7 @@ it. It is in [`app/entities/gem_ent.py`](../app/entities/gem_ent.py).
 
 | Field | Meaning |
 | --- | --- |
-| `version` | the version of the config's shape, 3 today. Every stored config carries it |
+| `version` | the version of the config's shape, 4 today. Every stored config carries it |
 | `name` | what the gem is called: required, trimmed, at most 100 characters |
 | `description` | one line on what the gem is for, shown under its name. The model is not told it. May be empty; at most 200 characters |
 | `image` | the gem's picture, as one value the backend does not read: today the app's built-in face and colour, later perhaps the address of a picture. Null for none; at most 500 characters |
@@ -21,6 +21,7 @@ it. It is in [`app/entities/gem_ent.py`](../app/entities/gem_ent.py).
 | `tools` | the names of the built-in tools it may use, no name twice. Default `["web_search"]`, the only one there is today. Any other name is refused when a gem is made or changed. A connection's tools are not named here: who may use them is said on the connection (see [Connections](connections.md#who-may-use-what)) |
 | `voice` | the voice its replies are spoken in, as the app names it. Null for none chosen; at most 100 characters. Kept, but a call does not use it yet |
 | `speech_speed` | how fast it is spoken, 0.5 to 2.0. Default 1.0. Kept, but a call does not use it yet |
+| `boss` | for a worker, the id of the gem it works for; null for a gem. Set when its boss makes it, and never changed: a save that names it leaves it out (see [Workers](workers.md)) |
 
 A gem is offered `web_search` only if its `tools` name it and it can run: on an OpenAI
 model when OpenAI is set up, on an Anthropic model when `PARALLEL_API_KEY` is set (which
@@ -40,6 +41,7 @@ brings older configs up to the new shape (`upgrade_gem_document`):
 - **Version 3** made the rules for a call and for writing part of a gem's instructions,
   where the code used to add them. An older config's instructions read as its own text,
   a blank line, then the default instructions (or the defaults alone if it had none).
+- **Version 4** added `boss`. An older config reads as a gem's: `boss` null.
 
 An older config is stored in the new shape the next time it is changed, whatever the
 change. A config from a newer version than the code knows is refused: a call with that
@@ -57,6 +59,9 @@ least to what changes most:
    talks in a call and how it writes.
 3. **What the model itself needs**: on an Anthropic model, the line that explains
    `<note>` tags.
+
+A worker is told no Darbar text: only "You are {name}." and its own instructions, which
+start as the worker instructions (see [Workers](workers.md)).
 
 The order keeps the start of every request the same for as long as possible, which is
 what a prompt cache needs. **Nothing in it changes by itself**: the instructions change
@@ -94,10 +99,11 @@ change, in [`app/entities/darbar_ent.py`](../app/entities/darbar_ent.py).
 | Route | Does |
 | --- | --- |
 | `POST /v1/gems` | makes a gem (201) |
-| `GET /v1/gems` | lists them in the order they were made. Changing a gem does not move it |
+| `GET /v1/gems` | lists them in the order they were made. Changing a gem does not move it. A worker is not listed |
 | `GET /v1/gems/{gem_id}` | one gem |
 | `PATCH /v1/gems/{gem_id}` | changes only the fields sent. Only `model`, `image` and `voice` may be null |
-| `DELETE /v1/gems/{gem_id}` | deletes it (204), with its conversation and its log. It is taken out of every connection that names it |
+| `DELETE /v1/gems/{gem_id}` | deletes it (204), with its conversation and its log, and its workers with theirs. It is taken out of every connection that names it |
+| `GET /v1/gems/{gem_id}/workers` | its workers, the newest first (see [the contract](chat-contract.md#workers)). Every route here works with a worker's id. A worker's name is its own among its boss's workers: a save that takes another's is a 409 |
 | `GET /v1/gems/{gem_id}/chat` | its conversation so far, calls included |
 | `POST /v1/gems/{gem_id}/reset` | resets it (204): it starts again, knowing nothing from before. Its config and its log stay. 409 while it is in a call (see [the contract](chat-contract.md#post-v1gemsgem_idreset)) |
 | `POST /v1/gems/{gem_id}/compact` | compacts its conversation now, as only the user does: everything it remembers so far is sent as a summary from then on (200, with `summary` and `through`). 409 in a call or with nothing to compact, 502 if the summary could not be written, 500 if it could not be stored (see [the contract](chat-contract.md#post-v1gemsgem_idcompact)) |
