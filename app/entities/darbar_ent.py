@@ -1,9 +1,8 @@
 """
-The Darbar text: what every gem is told first, ahead of its own name and instructions.
+The Darbar text: what every gem is told first (see "The Darbar text" in `docs/gems.md`).
 
-The user can change it. It is one document in the `Darbar` collection. When there is
-none, the built-in text in `instructions.py` is used, so going back to it is deleting
-the document. A call reads it once, when it opens, and keeps that text to its end.
+It is one document in the `Darbar` collection. When there is none, the built-in text in
+`instructions.py` is used, so going back to it is deleting the document.
 """
 
 from dataclasses import dataclass

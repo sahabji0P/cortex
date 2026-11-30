@@ -1,17 +1,10 @@
 """
-How a provider's models are reached. Only OpenAI has a choice: straight with the API
-key, or through a proxy such as CLIProxyAPI signed in with a ChatGPT account (see
-`openai_proxy_url` in the settings).
+How a provider's models are reached, and the proxy's ChatGPT account (see "OpenAI through
+a ChatGPT login" in `docs/models.md`). Only OpenAI has a choice: straight with the API
+key, or through a proxy.
 
-The user's choice is one document in the `Providers` collection. With none, the API key
-is used when it is set up. The choice is put back on the adapter when the backend starts,
-unless that way is no longer set up.
-
-The proxy's ChatGPT account can be changed from here too, when the proxy's management
-key is set up. A sign-in is started on the proxy, the user finishes it in the browser,
-and the browser goes back to the proxy, which keeps the new login. This backend only
-watches for the end of it, and then removes the proxy's other ChatGPT logins, so the
-account just signed in is the one every request uses.
+The user's choice is one document in the `Providers` collection. It is put back on the
+adapter when the backend starts, unless that way is no longer set up.
 """
 
 import asyncio
