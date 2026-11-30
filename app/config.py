@@ -16,10 +16,9 @@ class Settings(BaseSettings):
     mongodb_url: str = "mongodb://localhost:27017"
     mongodb_db_name: str = "cortex"
 
-    # Auth
+    # The secret each MCP event webhook is signed with is made from this
+    # (`mcp_events_ent.py`). Changing it changes the secret of every watch on MCP events.
     secret_key: str = "change-me-in-production"
-    access_token_expire_minutes: int = 60
-    jwt_algorithm: str = "HS256"
 
     # App
     environment: Literal["local", "staging", "production"] = "local"
