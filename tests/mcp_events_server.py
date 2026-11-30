@@ -16,7 +16,20 @@ may be plain `http` on this machine when `allow_http` is on, and a webhook addre
 taken as verified (the spec's allowlist), so no challenge is sent to it. A subscription
 needs a pass only when `token` is set.
 
-`scripts/mcp_events_server.py` runs it on a port of its own.
+Run it for a live trial, from the repository root:
+
+    uv run python -m tests.mcp_events_server              # http://127.0.0.1:8765/mcp
+    uv run python -m tests.mcp_events_server 9000         # another port
+    uv run python -m tests.mcp_events_server 9000 TOKEN   # webhooks need this pass
+
+Add it to Cortex as a connection with that address (and, with a token, the header
+`Authorization: Bearer TOKEN`). Its two kinds of event are `issue.opened` (poll, push
+and webhook; the argument `repo`) and `build.finished` (poll only). Send one with:
+
+    curl -s localhost:8765/emit -d '{"name": "issue.opened", "data": {"repo": "a/b", "number": 7}}'
+
+It takes a webhook address over plain http, so a backend on this machine can be posted
+to. Everything it keeps is lost when it stops.
 """
 
 import asyncio
@@ -530,3 +543,15 @@ async def running(server: EventsServer, port: int = 0) -> AsyncGenerator[Running
         server.drop()
         serving.should_exit = True
         await task
+
+
+if __name__ == "__main__":
+    import sys
+
+    async def _serve(port: int, token: str | None) -> None:
+        async with running(EventsServer(allow_http=True, token=token), port) as served:
+            print(f"Serving events at {served.url}. Send one with POST /emit. Ctrl-C stops it.")
+            await asyncio.Event().wait()
+
+    port = int(sys.argv[1]) if len(sys.argv) > 1 else 8765
+    asyncio.run(_serve(port, sys.argv[2] if len(sys.argv) > 2 else None))
