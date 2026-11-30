@@ -62,8 +62,10 @@ Things that came up while planning. One line each, as a reminder. Started 2026-1
 - A gem's own `tools` are the built-in ones only.
 - A connection can sign in through the browser (OAuth): add it by address only, and Cortex gets the pass itself. Built.
 - A server that asks for a sign-in only when a tool is called (Gmail's): its sign-in is found at that call. Built.
-- A sign-in a call needs is shown as a card in the chat, drawn by the app, not written by the gem. It never blocks the chat, and goes once the connection is signed in. Next.
-- The gem learns of sign-ins by events, never a note: `connection.signed_in` wakes the gems whose calls were refused; `connection.sign_in_needed` goes only to gems that did not find out by their own call. Next.
+- A sign-in a call needs: the gem gives a link in the chat, one that never runs out. Built.
+- A sign-in card drawn by the app: built in the app as an experiment, not wired. Picked up only if gems skip the link.
+- The gem learns of a sign-in by an event, never a note: `connection.signed_in` wakes only the gems whose calls were refused. Built.
+- No `connection.sign_in_needed` event: a gem finds out from its own refused call.
 - The browser comes back to a route on the backend, on localhost: the backend runs on your Mac. Rethink when it is deployed or runs on another machine.
 - A pass is renewed by itself when it can. One that cannot is dropped when refused, the app is told, and the gem is told in plain words.
 - A tool call never waits on a browser.
