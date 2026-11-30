@@ -551,11 +551,7 @@ async def _nowhere(event: Any) -> None:
 
 
 async def test_a_message_gets_the_time_again_once_the_last_line_is_over_ten_minutes_old() -> None:
-    setup = await _chat(
-        [_delta("One."), _completed()],
-        [_delta("Two."), _completed()],
-        [_delta("Three."), _completed()],
-    )
+    setup = await _chat(_said("One."), _said("Two."), _said("Three."))
     gem = str(setup.gem.id)
 
     await setup.chat.send(gem, "one", _nowhere, time_zone="Asia/Kolkata").over.wait()
@@ -594,7 +590,7 @@ async def test_a_message_gets_the_time_again_once_the_last_line_is_over_ten_minu
     ],
 )
 async def test_chat_send_carries_the_users_time_zone(time_zone: object, ends: str) -> None:
-    setup = await _chat([_delta("Hi."), _completed()])
+    setup = await _chat(_said("Hi."))
     socket, linked = await _open(setup.service())
 
     socket.raw(
@@ -611,7 +607,7 @@ async def test_chat_send_carries_the_users_time_zone(time_zone: object, ends: st
 
 
 async def test_a_zone_that_cannot_be_read_gives_the_time_in_utc() -> None:
-    setup = await _chat([_delta("Hi."), _completed()])
+    setup = await _chat(_said("Hi."))
 
     await setup.chat.send(str(setup.gem.id), "hi", _nowhere, time_zone="Mars/Olympus").over.wait()
 
