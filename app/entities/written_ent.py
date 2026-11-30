@@ -32,9 +32,15 @@ is the placeholder, and the calls this conversation left running are in `left_ru
 A reply can also be stopped (`stop`), as a worker's boss stops its task: it is cut, and
 its tool calls still running are stopped with it. Each is given `STOPPED` as its result,
 so nothing is left running and nothing is promised.
+
+How far the reply being written has got can be looked at while it runs (`progress`), as
+a worker's boss looks at its task: how many requests it has sent the model, the text the
+reader has been handed so far, whether the current request has written any yet, and its
+tool calls. Looking changes nothing.
 """
 
 import asyncio
+import time
 from collections.abc import AsyncGenerator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -57,7 +63,7 @@ from app.entities.loop import CUT_MARK, Reply, RoundInput, ToolCall, run_reply
 from app.entities.model import Item, Model
 from app.entities.tools import Toolbox
 
-__all__ = ["STOPPED", "WrittenConversation", "WrittenEvent"]
+__all__ = ["STOPPED", "CallSeen", "Progress", "WrittenConversation", "WrittenEvent"]
 
 # The result of a tool call stopped with its reply (`WrittenConversation.stop`). THE
 # OWNER HAS NOT RULED ON THIS WORDING.
@@ -81,6 +87,32 @@ class WrittenEvent:
 
     type: Literal["text", "tool.call", "done", "cut"]
     text: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class CallSeen:
+    """One tool call of a reply, as it stands when the reply is looked at."""
+
+    name: str
+    arguments: str
+    # How many seconds it has run, while it still runs. None once it has ended.
+    running: float | None
+
+
+@dataclass(frozen=True, slots=True)
+class Progress:
+    """How far a reply has got, as it stands when it is looked at.
+
+    `rounds` is how many requests it has sent the model. `text` is all the text the
+    reader has been handed, a blank line between stretches that a tool call parts.
+    `writing` is whether the latest request has written any of it: until it has, the
+    model is thinking. `calls` are its tool calls, in the order they were made.
+    """
+
+    rounds: int
+    text: str
+    writing: bool
+    calls: tuple[CallSeen, ...]
 
 
 class _Passage:
@@ -187,6 +219,12 @@ class WrittenConversation:
         # Settling the latest reply into the history. Kept so the task is not lost if
         # the reader that started it is cancelled while it runs.
         self._settling: asyncio.Task[WrittenEvent] | None = None
+        # How far the latest reply has got (`progress`).
+        self._reply: Reply | None = None
+        self._rounds = 0
+        self._text = ""
+        # Whether the latest request has written any text yet.
+        self._wrote = False
 
     async def send(
         self,
@@ -240,6 +278,7 @@ class WrittenConversation:
         out: asyncio.Queue[_Handed] = asyncio.Queue()
         self._out = out
         reply = Reply(_Page(out))
+        self._reply, self._rounds, self._text, self._wrote = reply, 0, "", False
         # A reply cut before it began is not begun at all: the model is not asked.
         producing = None if self._cut else asyncio.create_task(self._produce(reply, out, turn))
         try:
@@ -247,6 +286,10 @@ class WrittenConversation:
                 event, passage, taken = handed
                 if passage is not None:
                     passage.handed += len(event.text)
+                if event.type == "text":
+                    # Before the model is told the reader has it: the next round then
+                    # starts after it.
+                    self._handed(event.text)
                 if taken is not None:
                     taken.set_result(None)
                 yield event
@@ -274,6 +317,26 @@ class WrittenConversation:
                 if "role" in added.item and added.item["role"] == "assistant"
             ),
             "",
+        )
+
+    def progress(self) -> Progress:
+        """How far the latest reply has got, as it stands now. Changes nothing."""
+        calls = () if self._reply is None else self._reply.calls()
+        now = time.monotonic()
+        return Progress(
+            rounds=self._rounds,
+            text=self._text,
+            writing=self._wrote,
+            calls=tuple(
+                CallSeen(
+                    call.name,
+                    call.arguments,
+                    None
+                    if call.running is None or call.running.done() or call.started is None
+                    else now - call.started,
+                )
+                for call in calls
+            ),
         )
 
     def cut(self) -> None:
@@ -321,6 +384,8 @@ class WrittenConversation:
         for call in reply.calls():
             self._late.settle(call)
         self._keep(reply, reply.send_back(), turn)
+        self._rounds += 1
+        self._wrote = False
         # As in a call: the least thinking the model allows, except while a tool call has
         # no result in the history yet. Whether writing wants more is not settled.
         return RoundInput(list(self._history), think=self._late.pending)
@@ -362,6 +427,14 @@ class WrittenConversation:
             self._cut = False
             self._stopping = False
             self._writing = False
+
+    def _handed(self, text: str) -> None:
+        """The reader has been handed a piece of the reply's text."""
+        if not self._wrote and self._text:
+            # The first of a request that follows a tool call: a new stretch.
+            self._text += "\n\n"
+        self._text += text
+        self._wrote = True
 
     def _keep(self, reply: Reply, items: list[Item], turn: TurnRecord) -> None:
         """Add what a reply leaves in the history: these items, final as they stand."""
