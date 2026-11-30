@@ -524,11 +524,7 @@ async def test_a_cold_gem_whose_summary_failed_is_compacted_the_same_when_asked_
 ) -> None:
     setup = await _a_new_sitting(monkeypatch)
     setup.move(_START + timedelta(minutes=31 + 31))
-    failed = SimpleNamespace(
-        type="response.failed",
-        response=SimpleNamespace(error=SimpleNamespace(message="overloaded")),
-    )
-    setup.llm.then([failed], _summary())
+    setup.llm.then([_FAILED], _summary())
 
     with pytest.raises(UpstreamError):
         await setup.compactions.compact(str(setup.gem.id))
@@ -653,11 +649,7 @@ async def test_a_failed_compaction_keeps_no_cache_alive(
     setup = await _a_new_sitting(monkeypatch)
     replied_at = _START + timedelta(minutes=31)
     setup.move(replied_at + timedelta(minutes=29))
-    failed = SimpleNamespace(
-        type="response.failed",
-        response=SimpleNamespace(error=SimpleNamespace(message="overloaded")),
-    )
-    setup.llm.then([failed], _said("Four."))
+    setup.llm.then([_FAILED], _said("Four."))
     with pytest.raises(UpstreamError):
         await setup.compactions.compact(str(setup.gem.id))
     # Its request read no cache and wrote none: the cache is as old as the last reply's.
@@ -767,11 +759,7 @@ async def test_a_gem_that_is_not_there_is_not_found(gem_id: str) -> None:
 
 async def test_a_summary_that_fails_changes_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     setup = await _a_new_sitting(monkeypatch)
-    failed = SimpleNamespace(
-        type="response.failed",
-        response=SimpleNamespace(error=SimpleNamespace(message="overloaded")),
-    )
-    setup.llm.then([failed], _said("Four."))
+    setup.llm.then([_FAILED], _said("Four."))
 
     with pytest.raises(UpstreamError, match="overloaded"):
         await setup.compactions.compact(str(setup.gem.id))
@@ -1176,11 +1164,7 @@ async def test_after_a_compaction_no_cache_is_offered_until_the_next_request(
     monkeypatch.setattr(compaction_ent, "COMPACT_OVER", 10)
     setup = await _a_new_sitting(monkeypatch)
     gem_id = str(setup.gem.id)
-    failed = SimpleNamespace(
-        type="response.failed",
-        response=SimpleNamespace(error=SimpleNamespace(message="overloaded")),
-    )
-    setup.llm.then([failed], _summary(), _said("Four."))
+    setup.llm.then([_FAILED], _summary(), _said("Four."))
 
     # A summary that failed changed nothing: the cache is still offered.
     with pytest.raises(UpstreamError):
@@ -1478,11 +1462,7 @@ async def test_the_compact_route_says_why_a_summary_failed_and_stores_nothing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     setup = await _a_new_sitting(monkeypatch)
-    failed = SimpleNamespace(
-        type="response.failed",
-        response=SimpleNamespace(error=SimpleNamespace(message="overloaded")),
-    )
-    setup.llm.then([failed])
+    setup.llm.then([_FAILED])
 
     async with _routes(setup) as client:
         answer = await client.post(f"/v1/gems/{setup.gem.id}/compact")
