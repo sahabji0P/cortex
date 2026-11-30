@@ -1340,6 +1340,14 @@ async def _cut_while_searching(
     await socket.until("chat.done")
 
 
+async def _story_while_searching(setup: _Chat, socket: _Socket) -> None:
+    """The gem searches, and a story asked for meanwhile has begun."""
+    socket.send(setup.gem.id, "weather?")
+    await socket.until("chat.tool")
+    socket.send(setup.gem.id, "a story while we wait")
+    await socket.until("chat.text", 2)
+
+
 async def test_a_message_that_cuts_a_reply_while_a_search_runs_leaves_the_search_running() -> None:
     searches = _Searches(_WEATHER)
     setup = await _chat(
@@ -1436,10 +1444,7 @@ async def test_a_result_that_comes_while_a_reply_is_written_waits_for_it() -> No
     )
     grows = _Grows(setup)
     socket, linked = await _open(setup.service())
-    socket.send(setup.gem.id, "weather?")
-    await socket.until("chat.tool")
-    socket.send(setup.gem.id, "a story while we wait")
-    await socket.until("chat.text", 2)
+    await _story_while_searching(setup, socket)
 
     searches.gates[_WEATHER].set()
     await _settle()
@@ -1656,10 +1661,7 @@ async def test_a_message_that_cuts_a_reply_while_a_result_waits_is_answered_with
     )
     grows = _Grows(setup)
     socket, linked = await _open(setup.service())
-    socket.send(setup.gem.id, "weather?")
-    await socket.until("chat.tool")
-    socket.send(setup.gem.id, "a story while we wait")
-    await socket.until("chat.text", 2)
+    await _story_while_searching(setup, socket)
     # The search finishes while the story is written, so its result waits. Then a new
     # message cuts the story.
     searches.gates[_WEATHER].set()
@@ -2192,10 +2194,7 @@ async def test_a_result_told_with_a_message_makes_a_valid_anthropic_history() ->
     setup = await _chat(model="Haiku 5.5", search=searches)
     setup = setup.again(openai=_NoKey(), anthropic=claude, search=searches)
     socket, linked = await _open(setup.service())
-    socket.send(setup.gem.id, "weather?")
-    await socket.until("chat.tool")
-    socket.send(setup.gem.id, "a story while we wait")
-    await socket.until("chat.text", 2)
+    await _story_while_searching(setup, socket)
     searches.gates[_WEATHER].set()
     await _settle()
     socket.send(setup.gem.id, "stop, the weather?")
