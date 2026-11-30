@@ -34,11 +34,13 @@ unless it says otherwise:
                      the `worker`'s id, its `name`, the `call_id` of the `send_worker`
                      call, the `context` asked for, the `task`, and `worker_turn`, the
                      number of the task's turn in the worker's log. No turn.
-- `compaction.started`  a compaction began (see `compaction.py`). No turn: a compaction
-                     is no reply, and takes no turn number. Its number is the
-                     compaction's id, which its other entries name (`compaction`): its
-                     request's `request.sent` and `request.done`, which belong to no
-                     turn, its `context.compacted`, and `compaction.ended`.
+- `compaction.started`  a compaction began (see `compaction.py`), asked for `by` the
+                     `user`, a worker's `boss`, or `auto` (a worker past its line). No
+                     turn: a compaction is no reply, and takes no turn number. Its
+                     number is the compaction's id, which its other entries name
+                     (`compaction`): its request's `request.sent` and `request.done`,
+                     which belong to no turn, its `context.compacted`, and
+                     `compaction.ended`. An older one has no `by`: the user asked.
 - `settings.changed` the model, the instructions or the tools differ from what was
                      last written down. Only the parts that changed, each in full.
                      Written when a conversation says what its requests are made
@@ -90,9 +92,9 @@ fall between its start and its end, each where it ended.
 
 - `context.compacted`  the conversation was compacted (see `compaction.py`): `summary`,
                      `through` (the seq of its own `request.sent`: remembered
-                     entries from it on are sent whole), `by` (always the
-                     `user`) and `compaction`. No turn (an older one is in its
-                     compaction's turn, and names no compaction).
+                     entries from it on are sent whole), `by` (who asked, as its
+                     `compaction.started` says) and `compaction`. No turn (an older one
+                     is in its compaction's turn, and names no compaction).
                      From here on, what the gem remembers before `through` is sent as
                      the summary. Like a reset, it cannot be lost: the compaction is
                      done only once it is stored (`record_compacted`).
@@ -161,6 +163,7 @@ from app.entities.tools import SearchTry, Tool
 
 __all__ = [
     "Cause",
+    "CompactedBy",
     "CompactionRecord",
     "Listener",
     "LogEntityClass",
@@ -181,6 +184,10 @@ type Listener = Callable[[str, dict[str, Any]], Coroutine[Any, Any, None]]
 
 # What opened a turn.
 type OpenedBy = Literal["user", "gem", "background_result", "event", "boss"]
+
+# Who asked for a compaction: the user, a worker's boss, or nobody, as a worker past its
+# line is compacted by itself (`auto`).
+type CompactedBy = Literal["user", "boss", "auto"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -405,10 +412,12 @@ class LogEntityClass:
         *,
         summary: str,
         through: int,
+        by: CompactedBy = "user",
     ) -> int:
         """Write down that the conversation is compacted, once it is stored. Return its number.
 
-        `compaction` is the compaction's id (its `compaction.started`). The log must be
+        `compaction` is the compaction's id (its `compaction.started`), and `by` who
+        asked for it. The log must be
         open. Like a reset, it decides what the model is sent from here
         on, so it is written at once, and raises if it could not be stored. A write
         that is under way is finished, even when whoever waits for it is stopped.
@@ -419,7 +428,7 @@ class LogEntityClass:
             kind=COMPACTED,
             seq=seq,
             at=datetime.now(UTC),
-            data={"summary": summary, "through": through, "by": "user", "compaction": compaction},
+            data={"summary": summary, "through": through, "by": by, "compaction": compaction},
         )
         await asyncio.shield(self._store.write([entry]))
         self._tell(gem_id, entry.shown())
@@ -736,9 +745,9 @@ class Recording:
         self.note("turn.opened", number, data)
         return record
 
-    def compaction(self) -> "CompactionRecord":
-        """A compaction begins: write that down. Its number is the compaction's id."""
-        return CompactionRecord(self, self.note("compaction.started", None, {}))
+    def compaction(self, by: CompactedBy = "user") -> "CompactionRecord":
+        """A compaction `by` someone begins: write that down. Its number is its id."""
+        return CompactionRecord(self, self.note("compaction.started", None, {"by": by}))
 
     def note(self, kind: str, turn: int | None, data: dict[str, Any]) -> int | None:
         """Write down one thing that happened, and return its number, if it has one."""

@@ -993,7 +993,8 @@ async def test_a_compaction_is_no_turn_and_its_entries_name_it() -> None:
         ("request.sent", 1),
         ("request.done", 1),
     ]
-    assert log[0]["data"] == {}
+    # The user asked for it, unless it says who else did.
+    assert log[0]["data"] == {"by": "user"}
     assert (log[1]["data"]["compaction"], log[2]["data"]["compaction"]) == (0, 0)
     assert log[3]["data"] == {"compaction": 0, "outcome": "done", "error": None}
     # Every other request is as it was: it names no compaction.
@@ -1031,9 +1032,11 @@ async def test_a_compaction_is_written_at_once_and_read_back_in_force() -> None:
     gem_id = ObjectId()
     log = conversations.log
     await log.open(gem_id)
-    compaction = conversations.recording(gem_id, "chat").compaction()  # 0
+    compaction = conversations.recording(gem_id, "chat").compaction("boss")  # 0
 
-    first = await log.record_compacted(gem_id, compaction.seq or 0, summary="One.", through=7)
+    first = await log.record_compacted(
+        gem_id, compaction.seq or 0, summary="One.", through=7, by="boss"
+    )
     second = await log.record_compacted(gem_id, 5, summary="Two.", through=9)
 
     await log.written()
@@ -1042,11 +1045,14 @@ async def test_a_compaction_is_written_at_once_and_read_back_in_force() -> None:
         "context.compacted",
         "context.compacted",
     ]
-    [one] = [d for d in _log(docdb) if d["seq"] == first]
-    assert (one["turn"], one["data"]) == (
+    [started, one, two] = _log(docdb)
+    assert started["data"] == {"by": "boss"}
+    assert (one["seq"], one["turn"], one["data"]) == (
+        first,
         None,
-        {"summary": "One.", "through": 7, "by": "user", "compaction": 0},
+        {"summary": "One.", "through": 7, "by": "boss", "compaction": 0},
     )
+    assert two["data"]["by"] == "user"
     # The latest is in force, and before it the one before.
     assert await store.compacted(gem_id) == Compacted("Two.", 9)
     assert (await store.cache(gem_id)).compacted == second
