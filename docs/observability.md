@@ -41,7 +41,9 @@ it. Every kind of entry and its fields are in
   (`done`, `failed` or `cut`), and every entry between that is its own names it
   (`compaction`). Those are its request, with its tokens and cost, then
   `context.compacted` with the summary, its line (`through`, the `seq` of its own
-  `request.sent`) and who asked (always `user`). It takes no turn number. An older log
+  `request.sent`). Both `compaction.started` and `context.compacted` say who asked
+  (`by`): the `user`, a worker's `boss`, or `auto` for a worker past its line (see
+  [Workers](workers.md#compacting-a-worker)). It takes no turn number. An older log
   may hold one as a turn opened `by` `compaction`, and is still read. The request's `request.done` `text` is
   the JSON the model wrote; the summary is what the backend wrote from it. Its `/sent`
   shows our instructions, not the gem's. The next request starts cold for it (its
@@ -71,7 +73,10 @@ other, so it can be followed from the gem's call to the reply its answer woke:
 6. the gem's `turn.opened` `by` `event`, naming that event in `cause.events`, and the
    reply it woke.
 
-A task its gem stopped ends at 4, as `cut`, and a lost one is closed as `failed` after a
+A worker compacted before the task has its compaction in its own log, from
+`compaction.started` (`by` `boss` or `auto`) to `compaction.ended`, before its
+`turn.opened` and the gem's `worker.sent`. A
+task its gem stopped ends at 4, as `cut`, and a lost one is closed as `failed` after a
 restart. Every entry of a worker's log is the worker's own: a gem's figures that include
 its workers' are added up from their logs.
 

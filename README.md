@@ -181,7 +181,7 @@ FastAPI also serves its own schema at `/docs` while the backend runs.
 | [docs/models.md](docs/models.md) | The models, how the two providers differ, the ChatGPT proxy, and cost |
 | [docs/connections.md](docs/connections.md) | MCP tool servers: permissions, the copy of their tools, deferred tools, browser sign-in, and watching their events |
 | [docs/watches.md](docs/watches.md) | What wakes a gem: MCP events, webhooks and timers, how each runs, and the fuse against a gem waking itself in a loop |
-| [docs/workers.md](docs/workers.md) | A gem's workers: what one is, the gem's tools for them, how a task runs, is stopped and is answered, and what a reset, a delete and a restart do |
+| [docs/workers.md](docs/workers.md) | A gem's workers: what one is, the gem's tools for them, how a task runs, is compacted, is stopped and is answered, and what a reset, a delete and a restart do |
 | [docs/chat-contract.md](docs/chat-contract.md) | The contract with the app: every route, frame and field, and the rules for a call's audio |
 | [docs/voice-spec.md](docs/voice-spec.md) | What a call does and what the model is sent, rule by rule, with what was measured live and the known gaps. [voice-context.excalidraw](docs/voice-context.excalidraw) is the same as a picture |
 | [docs/darbar-notes.md](docs/darbar-notes.md) | The plan: the project's words, what is decided, what comes next, what is put off |
