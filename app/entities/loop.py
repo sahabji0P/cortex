@@ -24,6 +24,7 @@ the conversation's own. It hands them over at the start of each round.
 import asyncio
 import contextlib
 import functools
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Literal, NamedTuple, Protocol
@@ -101,6 +102,8 @@ class ToolCall:
     # Whether the tool failed, once it has run. The model is told so in the result's
     # own words: this is for whoever writes down what happened.
     failed: bool = False
+    # When it began to run, by the event loop's clock (`time.monotonic`), once it has.
+    started: float | None = None
 
     def items(self) -> list[Item]:
         return [
@@ -357,6 +360,7 @@ async def _model_round(
     for call in calls:
         reply.add_call(call)
         call.running = asyncio.create_task(_run(tools, call, show, record))
+        call.started = time.monotonic()
         record.tool(call)
     for call in calls:
         if call.running is not None:
