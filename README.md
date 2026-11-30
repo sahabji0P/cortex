@@ -113,11 +113,11 @@ and how to read it.
 
 ## Getting started
 
-You need [uv](https://docs.astral.sh/uv/), Docker (for MongoDB and Redis), a
+You need [uv](https://docs.astral.sh/uv/), Docker (for MongoDB), a
 [Cartesia](https://cartesia.ai) key for speech, and a key for the model's provider.
 
 ```bash
-docker compose up -d          # MongoDB and Redis
+docker compose up -d          # MongoDB
 uv sync --extra dev
 cp .env.example .env          # then set CARTESIA_API_KEY and OPENAI_API_KEY
 uv run uvicorn app.main:app --reload
@@ -144,9 +144,8 @@ Settings are read from the environment, or from `.env`, by
 | `BACKEND_URL` | where the browser comes back to after a connection's sign-in | `http://127.0.0.1:8000` |
 | `PUBLIC_URL` | a gem's webhooks: the public https address of this backend, such as a tunnel to the Mac. Expose only `/v1/hooks/` ([Watches](docs/watches.md#exposing-only-the-hooks)) | none: no webhooks |
 | `MONGODB_URL`, `MONGODB_DB_NAME` | the database | `mongodb://localhost:27017`, `cortex` |
-| `REDIS_URL` | Redis, connected at start-up. Only the user login (`/v1/users`) writes to it | `redis://localhost:6379` |
 | `ENVIRONMENT`, `DEBUG` | `local`, `staging` or `production`; `DEBUG` opens the API to any web origin | `local`, `true` |
-| `SECRET_KEY`, `ACCESS_TOKEN_EXPIRE_MINUTES`, `JWT_ALGORITHM` | the user login (`/v1/users`); `SECRET_KEY` also makes the secret each MCP event webhook is signed with | see `.env.example` |
+| `SECRET_KEY` | the secret each MCP event webhook is signed with, which is made from it | see `.env.example` |
 
 Never commit credentials.
 
@@ -162,7 +161,6 @@ Never commit credentials.
 | `/v1/connections` | The MCP tool servers, who may use them, and their sign-ins |
 | `/v1/providers/openai` | How OpenAI is reached: the API key or the proxy, and the proxy's accounts |
 | `GET /v1/voice/models` | The models a gem can use, and whether each one's key is set |
-| `/v1/users` | Register and log in. The app does not use it |
 | `GET /health` | Whether the backend is up |
 
 Every frame and field the app relies on is in [the contract](docs/chat-contract.md).
@@ -190,7 +188,7 @@ Imports go one way only: `config ← core ← adapters ← entities ← routers 
 ```text
 app/
   config.py     settings, read from the environment
-  core/         errors, password and token helpers, times, webhook signatures
+  core/         errors, times, webhook signatures
   adapters/     one file per outside service, and the only place an SDK is called
   entities/     the logic: the loop, calls, chat, gems, connections, the log
   routers/      HTTP and WebSocket endpoints, one folder each

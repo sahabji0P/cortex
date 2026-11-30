@@ -14,8 +14,8 @@ config ← core ← adapters ← entities ← routers ← main
 ```
 
 - **`config`** reads the settings from the environment.
-- **`core`** holds what every layer may use: errors, password and token helpers, how
-  times are kept and sent, and the check of a Standard Webhooks signature.
+- **`core`** holds what every layer may use: errors, how times are kept and sent, and
+  the check of a Standard Webhooks signature.
 - **`adapters`** are one file per outside service, and the only place an SDK is called.
   Every call to the outside is async.
 - **`entities`** hold the logic. They reach the outside only through adapters.
@@ -37,8 +37,6 @@ config ← core ← adapters ← entities ← routers ← main
 | `mcp_adp.py` | MCP tool servers, over Streamable HTTP, with their sign-in, their icons and their events |
 | `cliproxy_adp.py` | CLIProxyAPI's management API: the proxy's ChatGPT logins |
 | `docdb_adp.py` | MongoDB |
-| `redis_adp.py` | Redis: only the user login writes to it |
-| `http_adp.py` | a shared HTTP client |
 
 ### Entities
 
@@ -71,14 +69,12 @@ config ← core ← adapters ← entities ← routers ← main
 | `mcp_events_ent.py` | the kinds of event a gem's connections serve, and running a watch on one |
 | `gem_ent.py` | a gem's config and its versions |
 | `darbar_ent.py` | the Darbar text every gem is told first |
-| `user_ent.py` | the user account behind `/v1/users` |
 
 ### Routers
 
 `link` (the standing socket, which carries chat, calls and the log), `gems`, `watches` (a
 gem's watches), `hooks` (where a watch's webhook is posted, the one route meant to be
-reached from outside), `darbar`, `connections`, `providers`, `voice` (the model list) and
-`user`.
+reached from outside), `darbar`, `connections`, `providers` and `voice` (the model list).
 
 ## The loop, and the surface a reply is delivered on
 
