@@ -1179,6 +1179,8 @@ def test_the_standard_webhooks_specification_s_example_holds_with_the_secret_s_b
     assert standard_webhook_id(key, _SPEC_HEADERS, _SPEC_BODY + b" ", _SPEC_SENT) is None
     stale = _SPEC_SENT + timedelta(minutes=6)
     assert standard_webhook_id(key, _SPEC_HEADERS, _SPEC_BODY, stale) is None
+    # A secret whose bytes are not base64 stands for no key.
+    assert whsec_key("whsec_not base64!") is None
 
 
 def _access_logged(path: str) -> str:

@@ -351,6 +351,7 @@ async def test_a_post_not_signed_with_our_secret_is_not_believed(
 
     assert mcp.check_post(_SECRET, headers, body) is not None
     assert mcp.check_post(other, headers, body) is None
+    assert mcp.check_post("whsec_not base64!", headers, body) is None
     assert mcp.check_post(_SECRET, headers, body.replace(b"one", b"two")) is None
     assert mcp.check_post(_SECRET, {**headers, "webhook-id": "msg_other"}, body) is None
     assert mcp.check_post(_SECRET, {**headers, "webhook-signature": ""}, body) is None
