@@ -264,7 +264,7 @@ class ConversationStoreClass:
             for kind in ("request.sent", COLD, COMPACTED)
         ]
         sent, started_cold, compacted = (found[0] if found else None for found in latest)
-        cached = await self.last_request(gem_id, before=before)
+        cached = await self._last_request(gem_id, seq)
         return Cache(
             sent=None if sent is None else sent.seq,
             cached=None if cached is None else cached.seq,
@@ -308,7 +308,10 @@ class ConversationStoreClass:
 
         With `before`, the last one before that entry.
         """
-        seq = await self._since(gem_id, before)
+        return await self._last_request(gem_id, await self._since(gem_id, before))
+
+    async def _last_request(self, gem_id: ObjectId, seq: dict[str, int]) -> LogEntry | None:
+        """`last_request`, among the entries numbered in `seq` (see `_since`)."""
         while True:
             found = await self._docdb.get_many(
                 LogEntry,
