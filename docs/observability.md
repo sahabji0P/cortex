@@ -34,7 +34,8 @@ it. Every kind of entry and its fields are in
   with `via`, the way OpenAI's request went. A try that failed or was stopped has no
   cost: it may have been charged or not. A search's cost is the sum of its tries', and
   no request's includes it.
-- **What woke the gem?** An event a watch caught is written down as it comes in
+- **What woke the gem?** An event a watch caught, or a sign-in to a connection that
+  refused one of the gem's calls, is written down as it comes in
   (`event.came`), with all that is known of it, and again when the gem is told it
   (`event.received`, which names the first by its `seq`). The turn it woke opens `by`
   `event`. One written down and never told is still waiting.

@@ -223,7 +223,7 @@ once more. One renewal at a time for a connection.
 dropped the moment the server refuses it, or when it is used past its time. The
 connection then needs a sign-in, every socket is told `connection.changed`, and the
 gem's call is answered "This tool needs the user to sign in to {name} again." within
-seconds. A tool call never waits on a browser. A connection that needs a sign-in still
+seconds, with a link to sign in (see [The link a gem gives, and who is told](#the-link-a-gem-gives-and-who-is-told)). A tool call never waits on a browser. A connection that needs a sign-in still
 offers the tools it has, so a call's tool list does not change, and the gem can tell the
 user why a call did not run.
 
@@ -249,8 +249,8 @@ Some servers list their tools to anyone and ask for a sign-in only when one is c
 tools, and no sign-in. The first call its server refuses with 401 has its sign-in looked
 for, from what that 401 said, as when one is added: when there is one, it is kept, the
 connection needs a sign-in, every socket of the app is told `connection.changed`, and the
-gem's call is answered "This tool needs the user to sign in to {name}." A 401 that names
-no sign-in Cortex can do fails the call, and changes nothing.
+gem's call is answered "This tool needs the user to sign in to {name}.", with a link to
+sign in. A 401 that names no sign-in Cortex can do fails the call, and changes nothing.
 
 **A connection that needs a sign-in still asks its server**, with no pass: a server may
 let anyone use some of its tools, and only its 401 says a call needs a sign-in. So the
@@ -269,6 +269,33 @@ sign-in server of its own that lets Cortex register itself.
 A sign-in server that takes only clients registered by hand (Google's has no
 `registration_endpoint`) is kept all the same, so the connection says it needs a
 sign-in. Beginning one is a 502 until Cortex can be given a client of the user's own.
+
+### The link a gem gives, and who is told
+
+**A call refused for a sign-in is answered with a link**, so the gem can give it to the
+user in the chat: "Give them this link to sign in: {link}", and, since a call is spoken,
+"In a call, do not read the link out: tell them to sign in to {name} from Connections
+in Cortex." The link is `GET /v1/connections/{id}/sign-in/start` at `BACKEND_URL`. It
+holds no secret and never runs out: each time it is opened in the browser it begins a
+new sign-in, as `POST .../sign-in` does, and sends the browser on to the server's. So it
+can stay in the conversation and be given again later. Opened once the connection is
+signed in to, it says so and begins nothing. The app draws it as any link in a reply:
+no frame carries it.
+
+Any page in the user's browser could open that link, as it is a plain `GET` on
+localhost. All it can do is show the user the server's own sign-in page, which the user
+has to finish: the pass comes back to this backend, never to the page.
+
+**The gems whose calls were refused are told when the user signs in.** A refused call
+writes its gem down on the connection (`refused_gems`, never sent out of this backend).
+When a sign-in finishes, however it was begun, each of those gems is told
+`connection.signed_in` as an event, and the list is emptied: the gem is woken, and can
+make the call again without the user asking twice. No other gem is told: one that never
+called the connection learns of a sign-in when it needs one. A gem the connection is no
+longer open to is passed by. A new address empties the list, and a gem that is reset or
+deleted is taken off it: it knows nothing of the call that was refused. A refusal does
+not run out: a gem refused days ago is still told at the next sign-in. Events are in
+[the notes](darbar-notes.md) and [the contract](chat-contract.md#events).
 
 ## Events
 
