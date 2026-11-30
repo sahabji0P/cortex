@@ -102,7 +102,8 @@ more than input (see [Cost](#cost)).
 
 OpenAI can also be reached through a proxy that speaks its API, such as
 [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) signed in with a ChatGPT
-account, so the ChatGPT plan pays instead of the API key.
+account, instead of the API key. It is the same API, and its requests are costed the
+same (see [Cost](#cost)).
 
 - **Set it up** with `OPENAI_PROXY_URL` (for CLIProxyAPI on this Mac,
   `http://127.0.0.1:8317/v1`) and `OPENAI_PROXY_KEY` (one of the proxy's own keys).
@@ -150,7 +151,8 @@ same tool either way, and what a search returns never names the service behind i
 - **If that fails** (an error, no answer, or 20 seconds gone), Parallel's search is used,
   and the failure is written to the backend's log as a warning. Each try is written to
   the gem's log as it ends (`search.ran`, see [Observability](observability.md)): which
-  service ran it, how it went, and why it failed, so a fallback shows as two.
+  service ran it, how it went, why it failed, and what it cost ([Cost](#cost)), so a
+  fallback shows as two.
 - **On an Anthropic model** a search is always Parallel's.
 - **When it is offered:** on an OpenAI model whenever OpenAI is set up, on an Anthropic
   model only with `PARALLEL_API_KEY`. A search runs as a tool call of ours either way, so
@@ -169,14 +171,24 @@ which is kept by hand and dated.
 - **Long requests.** Where a provider charges a long request more (OpenAI above 272K
   tokens sent, Haiku 5.5 above 100,000), the whole request is costed at the higher
   prices.
-- **Through the proxy** the plan pays. The cost shown is what the request would have
-  cost with the API key, except that the proxy reports no cache writes: what was written
-  is priced as plain input.
+- **Through the proxy** a request is costed as one with the API key: it is the same API.
+  The proxy reports no cache writes, so what was written is priced as plain input.
 - **To change a price**, change it in the table and move `PRICED` on.
 
 A request's tokens and cost are written to the gem's log
-([Observability](observability.md)). Speech and search are not costed yet: neither
-Parallel's search nor the request OpenAI's own search is made by.
+([Observability](observability.md)). Speech is not costed yet.
+
+A web search is costed by each try (`search.ran`), from the same table, dated the same:
+
+- **OpenAI's own search** is $10 for a thousand searches, plus its request's tokens at
+  the prices of 6 Luna, which runs it: what it read of the pages is part of the input.
+  A search is each `web_search_call` that searched, whatever number of queries it held;
+  a page it opened is not one.
+- **Parallel's** is $1 for a thousand searches in `turbo`, the mode used ($5 in `basic`
+  and `advanced`), and $1 for a thousand results beyond 10 a search: it is asked for 5.
+  It says how many searches it charged, and is taken as one when it does not.
+- **A try that failed or was stopped** has no cost, not a cost of nothing: it may have
+  been charged or not.
 
 From the same table, a gem's context estimates what is to come
 ([`/context`](chat-contract.md#get-v1gemsgem_idcontext)): what its next request would

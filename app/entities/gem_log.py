@@ -67,8 +67,11 @@ unless it says otherwise:
                      (`openai` or `parallel`), the `model` that ran OpenAI's, its
                      `attempt` (a try after the first ran because the one before
                      failed), `outcome` (`done`, `failed` or `cancelled`), `error`,
-                     `seconds`, and how many `sources` it gave the gem. Written as the
-                     try ends, before its call's `tool.done`.
+                     `seconds`, and how many `sources` it gave the gem. What it was
+                     charged for, if it is done: OpenAI's tokens (`usage`), how many
+                     searches (`calls`), and the cost; and `via`, the way OpenAI's
+                     request went. Written as the try ends, before its call's
+                     `tool.done`.
 - `tool.done`        it ended: `done`, `failed` or `cancelled`, and how many `seconds`
                      it ran. `background` says whether it ended in the background, and
                      only then is its `result` here: nothing remembers it yet. It
@@ -140,6 +143,7 @@ import logging
 import time
 from collections.abc import Callable, Coroutine, Sequence
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any, Literal
 
 from bson import ObjectId
@@ -160,7 +164,7 @@ from app.entities.history import Added, Mode
 from app.entities.instructions import Layer
 from app.entities.loop import ToolCall
 from app.entities.model import MODELS, Item, ModelCall, ModelName, Provider, Usage
-from app.entities.prices import PRICED, cost
+from app.entities.prices import PRICED, cost, search_cost
 from app.entities.tools import SearchTry, Tool
 
 __all__ = [
@@ -575,6 +579,34 @@ def _now() -> str:
     return stamp(datetime.now(UTC))
 
 
+def _usage(usage: Usage | None) -> dict[str, int | None] | None:
+    """The tokens a request was charged for, as a `request.done` or `search.ran` has them."""
+    if usage is None:
+        return None
+    return {
+        "input": usage.input,
+        "cache_read": usage.cache_read,
+        "cache_write": usage.cache_write,
+        "output": usage.output,
+        "thinking": usage.thinking,
+    }
+
+
+def _search_cost(tried: SearchTry) -> Decimal | None:
+    """What a try of a web search cost, or None if it is not known.
+
+    Only a try that is done has one: one that failed or was stopped may have been
+    charged or not. OpenAI's is its searches and the tokens of the model that ran them,
+    Parallel's its searches at the price of the mode it ran in.
+    """
+    if tried.outcome != "done":
+        return None
+    if tried.service == "openai":
+        tokens = None if tried.model is None else cost(tried.model, tried.usage)
+        return search_cost("openai", tried.calls, tokens=tokens)
+    return search_cost(f"parallel {tried.mode}", tried.calls, results=tried.sources or 0)
+
+
 class Recording:
     """What one conversation writes down of a gem. Made with no log, it writes nothing."""
 
@@ -760,7 +792,12 @@ class TurnRecord:
                 call.running.add_done_callback(functools.partial(self._tool_done, call, began))
 
     def tried(self, call: ToolCall, tried: SearchTry) -> None:
-        """A try of a web search ended: write down which service ran it, and how it went."""
+        """A try of a web search ended: write down which service ran it, how it went, and
+        what it cost."""
+        priced = None
+        # A cost that cannot be worked out is unknown. The try is still written.
+        with contextlib.suppress(Exception):
+            priced = _search_cost(tried)
         with contextlib.suppress(Exception):
             self._recording.note(
                 "search.ran",
@@ -774,6 +811,11 @@ class TurnRecord:
                     "error": tried.error,
                     "seconds": tried.seconds,
                     "sources": tried.sources,
+                    "usage": _usage(tried.usage),
+                    "calls": tried.calls,
+                    "via": tried.via,
+                    "cost_usd": None if priced is None else float(priced),
+                    "priced": None if priced is None else PRICED,
                 },
             )
 
@@ -935,15 +977,7 @@ class RequestRecord:
                     for call in calls
                 ],
                 "first_token_at": self._first,
-                "usage": None
-                if usage is None
-                else {
-                    "input": usage.input,
-                    "cache_read": usage.cache_read,
-                    "cache_write": usage.cache_write,
-                    "output": usage.output,
-                    "thinking": usage.thinking,
-                },
+                "usage": _usage(usage),
                 "cost_usd": None if priced is None else float(priced),
                 "priced": None if priced is None else PRICED,
                 "error": error,

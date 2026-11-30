@@ -198,7 +198,7 @@ Things that came up while planning. One line each, as a reminder. Started 2026-1
 - Vichar Dhara toggle per gem: keep the thinking and pass it back, or drop it.
 - Config: how you control and customise a gem.
 - Characters: animated raja and rani types, GIF or Rive.
-- Cost of speech and search, in the log. Model requests are costed.
+- Cost of speech, in the log. Model requests and web searches are costed.
 - Which mode each message was in, in the history route's answer: on hold.
 - A reply that plays to its end is stored only when the user next speaks or the call ends.
 - A long conversation is sent whole at the start of every call. Trimming comes with Gyan Kosh.

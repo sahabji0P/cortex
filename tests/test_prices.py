@@ -6,7 +6,7 @@ import pytest
 
 from app.entities import prices
 from app.entities.model import Usage
-from app.entities.prices import cost
+from app.entities.prices import cost, search_cost
 
 
 def test_a_cost_is_each_kind_of_token_times_its_price() -> None:
@@ -106,3 +106,53 @@ def test_writing_to_a_cache_with_no_price_for_it_has_no_cost(
     assert cost("Haiku 5.5", wrote) is None
     # 10 at $0.10, 40 at $0.01 and 10 at $0.50, each for a million.
     assert cost("Haiku 5.5", read) == Decimal("0.0000064")
+
+
+# ---- a web search
+
+
+def test_openais_own_search_is_its_searches_and_the_tokens_of_its_model() -> None:
+    # What the search read of the pages is input to the model that ran it.
+    usage = Usage(input=3000, cache_read=5600, cache_write=0, output=200)
+    tokens = cost("6 Luna", usage)
+
+    # 3,000 at $0.10, 5,600 at $0.01 and 200 at $0.50, each for a million: $0.000456.
+    assert tokens == Decimal("0.000456")
+    # Two searches at $10 for a thousand.
+    assert search_cost("openai", 2, tokens=tokens) == Decimal("0.020456")
+
+
+def test_openais_own_search_charges_no_more_for_its_results() -> None:
+    assert search_cost("openai", 1, results=40) == Decimal("0.01")
+
+
+def test_a_search_whose_tokens_cannot_be_priced_has_no_cost() -> None:
+    # Unknown tokens, or a request longer than the prices cover.
+    assert search_cost("openai", 1, tokens=cost("6 Luna", None)) is None
+
+
+def test_a_long_search_is_costed_at_the_higher_prices() -> None:
+    long = Usage(input=272_001, cache_read=0, cache_write=0, output=0)
+
+    # 272,001 at $0.20 for a million, and one search at $10 for a thousand.
+    assert search_cost("openai", 1, tokens=cost("6 Luna", long)) == Decimal("0.0644002")
+
+
+@pytest.mark.parametrize(
+    ("mode", "price"),
+    [("turbo", "0.001"), ("fast", "0.001"), ("basic", "0.005"), ("advanced", "0.005")],
+)
+def test_parallels_search_has_a_price_for_each_mode(mode: str, price: str) -> None:
+    assert search_cost(f"parallel {mode}", 1, results=5) == Decimal(price)
+
+
+def test_parallel_charges_for_each_result_beyond_the_first_10_of_a_search() -> None:
+    # $1 for a thousand searches, and $1 for a thousand results beyond 10 each.
+    assert search_cost("parallel turbo", 1, results=10) == Decimal("0.001")
+    assert search_cost("parallel turbo", 1, results=13) == Decimal("0.004")
+    assert search_cost("parallel basic", 2, results=21) == Decimal("0.011")
+
+
+def test_a_search_with_no_count_or_no_price_has_no_cost() -> None:
+    assert search_cost("parallel turbo", None) is None
+    assert search_cost("parallel ultra", 1) is None

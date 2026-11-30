@@ -71,6 +71,7 @@ __all__ = [
     "found",
     "is_openai",
     "model_for",
+    "openai_usage",
     "own_instructions",
     "to_input",
     "to_messages",
@@ -407,7 +408,7 @@ class _OpenAIModel:
                         yield CallStarted(SEARCH_TOOL)
                 elif event.type == "response.completed":
                     output = event.response.output
-                    usage = _openai_usage(event.response)
+                    usage = openai_usage(event.response)
                 elif event.type == "response.refusal.delta" and structured is not None:
                     # Structured output says a refusal apart from what it writes.
                     raise RuntimeError("the model declined to answer")
@@ -431,7 +432,7 @@ class _OpenAIModel:
         yield RoundDone(calls, usage)
 
 
-def _openai_usage(response: object) -> Usage | None:
+def openai_usage(response: object) -> Usage | None:
     """What a finished response says it used. Its input count includes what a cache held."""
     used = getattr(response, "usage", None)
     sent, output = _count(used, "input_tokens"), _count(used, "output_tokens")

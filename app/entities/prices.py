@@ -1,9 +1,10 @@
 """
-Prices: what a model call cost, worked out here.
+Prices: what a model call or a web search cost, worked out here.
 
 No provider says what a request cost. Each reports the tokens it charged for, and the
 price of a token is public. So the prices are kept here, by hand, and a cost is the
-tokens times the price.
+tokens times the price. A web search is charged by the search, and OpenAI's own by the
+tokens of the model that runs it too.
 
 Every price is in US dollars for a million tokens. They were read, on the date in
 `PRICED`, from each provider's public price page: OpenAI's standard prices at
@@ -23,9 +24,16 @@ Some models charge a whole request at higher prices once it is long: OpenAI's ab
 that, a cache's included. Sonnet 5.5 and Opus 5.5 keep one price up to their whole
 window.
 
+A web search's prices are for a thousand searches, read on the same date: OpenAI's
+built-in `web_search` tool from the "Tools" section of OpenAI's page, and Parallel's
+Search API at https://docs.parallel.ai/getting-started/pricing. OpenAI's guide to the
+tool, at https://developers.openai.com/api/docs/guides/tools-web-search, says only the
+searches it makes are charged as calls, not the pages it opens; what it reads of them is
+charged as the tokens of the model that ran it, at that model's prices.
+
 What a cost leaves out: tax, discounts, and anything a provider charges for beyond
-tokens. A request made through the ChatGPT proxy is charged to that plan, not by the
-token: its cost here is what the same request would have cost with the API key.
+tokens and searches. A request made through the ChatGPT proxy is costed as one made with
+the API key: it is the same API.
 
 To change a price, change it here and move `PRICED` on. A cost already worked out keeps
 the date it was worked out with.
@@ -36,13 +44,14 @@ from decimal import Decimal
 
 from app.entities.model import ModelName, Usage
 
-__all__ = ["PRICED", "cost"]
+__all__ = ["PRICED", "cost", "search_cost"]
 
 # The day these prices were read.
-PRICED = "2026-11-20"
+PRICED = "2026-11-30"
 
 _OPENAI = "https://developers.openai.com/api/docs/pricing"
 _ANTHROPIC = "https://platform.claude.com/docs/en/about-claude/pricing"
+_PARALLEL = "https://docs.parallel.ai/getting-started/pricing"
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,3 +136,47 @@ def cost(model: ModelName, usage: Usage | None) -> Decimal | None:
         + usage.output * price.output
     )
     return total / _MILLION
+
+
+@dataclass(frozen=True, slots=True)
+class _SearchPrice:
+    """One search service's prices, each for a thousand."""
+
+    search: Decimal
+    # Each result beyond `included` in one search, if results beyond it are charged.
+    result: Decimal | None
+    included: int | None
+    source: str
+
+
+# Keyed by the service, and for Parallel its mode: "openai", or "parallel" and the mode.
+_SEARCHES: dict[str, _SearchPrice] = {
+    # The `web_search` tool, not its preview. The tokens are charged on top.
+    "openai": _SearchPrice(Decimal("10.00"), None, None, _OPENAI),
+    # 10 results a search are included; we ask for fewer.
+    "parallel turbo": _SearchPrice(Decimal("1"), Decimal("1"), 10, _PARALLEL),
+    "parallel fast": _SearchPrice(Decimal("1"), Decimal("1"), 10, _PARALLEL),
+    "parallel basic": _SearchPrice(Decimal("5"), Decimal("1"), 10, _PARALLEL),
+    "parallel advanced": _SearchPrice(Decimal("5"), Decimal("1"), 10, _PARALLEL),
+}
+
+_THOUSAND = Decimal(1000)
+
+
+def search_cost(
+    service: str, searches: int | None, *, results: int = 0, tokens: Decimal | None = Decimal(0)
+) -> Decimal | None:
+    """What a web search cost in US dollars, or None if it cannot be worked out.
+
+    `service` is a key of `_SEARCHES`, `searches` how many searches were charged, and
+    `results` how many results they gave. `tokens` is what the model that ran the search
+    cost (see `cost`), for OpenAI's. None for an unknown count of searches or cost of
+    tokens, and for a service with no price.
+    """
+    price = _SEARCHES.get(service)
+    if price is None or searches is None or tokens is None:
+        return None
+    total = searches * price.search
+    if price.result is not None and price.included is not None:
+        total += max(results - searches * price.included, 0) * price.result
+    return total / _THOUSAND + tokens

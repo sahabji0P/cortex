@@ -29,6 +29,11 @@ it. Every kind of entry and its fields are in
   (`openai`, OpenAI's own built-in search, or `parallel`), the model that ran OpenAI's,
   how it went and why it failed, how long it took, and how many sources it gave. A
   fallback is two: the failed `openai` try, then the `parallel` one.
+- **What did a web search cost?** Each `search.ran` that is done says what it was
+  charged for: how many searches (`calls`), OpenAI's tokens (`usage`), and their cost,
+  with `via`, the way OpenAI's request went. A try that failed or was stopped has no
+  cost: it may have been charged or not. A search's cost is the sum of its tries', and
+  no request's includes it.
 - **What woke the gem?** An event a watch caught is written down as it comes in
   (`event.came`), with all that is known of it, and again when the gem is told it
   (`event.received`, which names the first by its `seq`). The turn it woke opens `by`
@@ -103,7 +108,7 @@ model ends like this. The tokens here are made up; the cost is what
   "text": "It is sunny in Pune.", "calls": [],
   "first_token_at": "2026-11-22T16:47:25.804Z",
   "usage": {"input": 412, "cache_read": 3072, "cache_write": 0, "output": 58, "thinking": 0},
-  "cost_usd": 0.00010092, "priced": "2026-11-20", "error": null
+  "cost_usd": 0.00010092, "priced": "2026-11-30", "error": null
 }
 ```
 
@@ -184,9 +189,6 @@ curl -s localhost:8000/v1/gems/$GEM/log/24/sent | jq '.items | length'
   wait for the first token includes the tries before.
 - **Speech.** Speech-to-text and text-to-speech have their own times and their own cost,
   and are not written down yet.
-- **The cost of a web search.** Which service ran each try is written down
-  (`search.ran`), but not what it cost, Parallel's or OpenAI's own (whose request and
-  tokens are not written down either).
 - **The tokens of a reply cut while the model was still producing.**
 - **Thinking a provider does not hand over**, and whatever the ChatGPT proxy does on its
   own side.

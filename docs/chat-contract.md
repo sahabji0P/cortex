@@ -564,7 +564,7 @@ Every other kind is something that happened. No model is ever sent them.
 | `request.done` | `request`, `attempt`, `outcome`, `text`, `calls`, `first_token_at`, `usage`, `cost_usd`, `priced`, `error`, and `compaction` for a compaction's own | How that request ended (see below). Its `turn` and `compaction` are its `request.sent`'s |
 | `tool.started` | `request`, `call_id`, `name`, `connection` | A tool call started running. `request` is the request that made it: its arguments are in that request's `request.done`, under `calls`. `connection` is the connection's name, or null for a built-in tool |
 | `tool.backgrounded` | `call_id` | The reply that made the call was over while the call still ran. It carries on in the background, and the gem was given the placeholder as its result |
-| `search.ran` | `call_id`, `attempt`, `service`, `model`, `outcome`, `error`, `seconds`, `sources` | One try at a web search ended (see [The life of a tool call](#the-life-of-a-tool-call)). `call_id` is the `web_search` call it is a try of. `attempt` is 1, 2, … within that call: a try after the first ran because the one before it failed. `service` is `openai` (OpenAI's own built-in search) or `parallel`. `model` is the model that ran OpenAI's search, or null for Parallel's. `outcome` is `done`, `failed` or `cancelled` (the call was stopped while this try ran). `error` is why it failed, in words (a timeout says so), or null. `seconds` is how long the try took. `sources` is how many pages it gave the gem (OpenAI's: the sources it cited; Parallel's: the pages it returned), or null unless `done`. Written when the try ends, before its call's `tool.done`. Its `turn` is its call's |
+| `search.ran` | `call_id`, `attempt`, `service`, `model`, `outcome`, `error`, `seconds`, `sources`, `usage`, `calls`, `via`, `cost_usd`, `priced` | One try at a web search ended (see [The life of a tool call](#the-life-of-a-tool-call)). `call_id` is the `web_search` call it is a try of. `attempt` is 1, 2, … within that call: a try after the first ran because the one before it failed. `service` is `openai` (OpenAI's own built-in search) or `parallel`. `model` is the model that ran OpenAI's search, or null for Parallel's. `outcome` is `done`, `failed` or `cancelled` (the call was stopped while this try ran). `error` is why it failed, in words (a timeout says so), or null. `seconds` is how long the try took. `sources` is how many pages it gave the gem (OpenAI's: the sources it cited; Parallel's: the pages it returned), or null unless `done`. What it was charged for, and what that cost (see **What a web search cost**, below): `usage`, `calls`, `cost_usd` and `priced`. `via` is the way OpenAI's request went, `api` or `proxy`, whatever became of it, or null for Parallel's. An older log's `search.ran` has none of these five fields: they are absent, not null, and its cost is not known. Written when the try ends, before its call's `tool.done`. Its `turn` is its call's |
 | `tool.done` | `call_id`, `outcome`, `seconds`, `background`, and `result` when `background` is true | The tool call ended. `outcome` is `done`, `failed` or `cancelled`. `seconds` is how long it ran. `background` is whether it ended in the background. Only then is `result` here, what the gem will be told, in full: nothing remembers it yet. It is left out for a cancelled call. A call that ended within its reply has its result in its `tool.result`, and only there |
 | `turn.closed` | `outcome`, `error` | The reply was settled into what the gem remembers. `outcome` is `finished`, `cut` or `failed`. `error` is why it failed, or null. What was kept of the reply is not here: it is the turn's `gem.said` entries. A turn closed as `cut` with no `gem.said` kept nothing of its text |
 
@@ -637,8 +637,20 @@ null for a request cut while the model produced, since the count is read from a 
 for one whose provider reported no count that can be read. `cost_usd` is null whenever
 `usage` is, and also for a model with no price in the table, a request longer than the
 prices cover, and a request that wrote to a cache on a model with no price for that.
-Through the ChatGPT proxy the plan pays: `cost_usd` is then what the request would have
-cost with the API key.
+A request through the ChatGPT proxy is costed as one with the API key: it is the same
+API. The proxy reports no cache writes, so what it wrote is priced as plain input.
+
+**What a web search cost.** Each try of a search (`search.ran`) has its own cost, which
+no `request.done` includes. `usage` is the tokens of OpenAI's own search's request, in
+the shape of a `request.done`'s (what the search read of the pages is part of its
+input), or null for Parallel's. `calls` is how many searches it was charged: OpenAI's
+searches (each `web_search_call` that searched, whatever number of queries it held; a
+page it opened is not one), Parallel's count of them, or 1 when Parallel says none.
+`cost_usd` is OpenAI's searches at its price for each and its tokens at the prices of the
+model that ran it, or Parallel's searches at the price of the mode it ran in; `priced` is
+the date of those prices. All four are null for a try that failed or was cancelled,
+which may have been charged or not, and `cost_usd` and `priced` are null whenever
+`calls` is, or OpenAI's `usage` is, or a price is not known: never 0.
 
 **Which row is the gem's reply.** What the model produced is its `request.done`: `text`
 and `calls`, in full. What the gem remembers of it is the `gem.said`, `tool.called` and
@@ -855,8 +867,9 @@ it makes at a search service, when that try ends: between its `tool.started` and
 search is OpenAI's own built-in search, and Parallel's if that fails: a fallback writes
 two, the failed `openai` try (`attempt` 1) and then the `parallel` one (`attempt` 2).
 On an Anthropic model it is Parallel's alone, one try. A search that runs writes at least
-one; a call stopped before it ran (arguments that cannot be read) writes none. The
-example below leaves them out.
+one; a call stopped before it ran (arguments that cannot be read) writes none. Each says
+what it cost, so a search's cost is the sum of its tries' (see
+**What a web search cost**, above). The example below leaves them out.
 
 The one thing the log holds twice on purpose is the result of a call that ended in the
 background: in `tool.done.result`, until it is told, and again in the stub's

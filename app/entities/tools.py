@@ -26,9 +26,9 @@ from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from typing import Literal, cast
 
-from app.adapters.openai_adp import OpenAIAdapterClass, WebAnswer
+from app.adapters.openai_adp import OpenAIAdapterClass, OpenAIVia, WebAnswer
 from app.adapters.parallel_adp import ParallelAdapterClass, SearchResult
-from app.entities.model import SEARCH_TOOL, Item, ToolSpec, found
+from app.entities.model import SEARCH_TOOL, Item, ModelName, ToolSpec, Usage, found, openai_usage
 
 __all__ = [
     "GEM_TOOL_NAMES",
@@ -63,13 +63,22 @@ class SearchTry:
     # Who ran it: OpenAI's own built-in search, or Parallel's.
     service: _Service
     # The model that ran OpenAI's search; None for Parallel's.
-    model: str | None
+    model: ModelName | None
     # `cancelled`: the call was stopped while this try ran.
     outcome: _Outcome
     error: str | None  # why it failed, in words
     seconds: float
     # How many pages it gave the gem; None unless it is done.
     sources: int | None
+    # What it was charged for, None unless it is done: a try that failed or was stopped
+    # may have been charged or not. The tokens of OpenAI's request (None for
+    # Parallel's), and how many searches it was charged (None if that is not known).
+    usage: Usage | None = None
+    calls: int | None = None
+    # The way OpenAI's request went, the API key or the proxy; None for Parallel's.
+    via: OpenAIVia | None = None
+    # The mode Parallel's search ran in, which sets its price; None for OpenAI's.
+    mode: str | None = None
 
 
 # Is told each try a web search makes, as that try ends.
@@ -281,7 +290,9 @@ async def _not_available(arguments: str) -> str:
 _log = logging.getLogger(__name__)
 
 # The model that runs OpenAI's own search, whatever the gem's model is: the fastest.
-_NATIVE_MODEL = "6 Luna"
+_NATIVE_MODEL: Literal["6 Luna"] = "6 Luna"
+# The mode Parallel's search runs in: the fastest, as the user is waiting in silence.
+_PARALLEL_MODE = "turbo"
 # What the model that runs OpenAI's own search is told, then today's date, so that it
 # looks for what is current. It writes for the gem, not for the user: the gem says it in
 # its own words.
@@ -317,6 +328,9 @@ def web_search_tool(search: ParallelAdapterClass, native: OpenAIAdapterClass | N
             *,
             error: str | None = None,
             sources: int | None = None,
+            usage: Usage | None = None,
+            calls: int | None = None,
+            via: OpenAIVia | None = None,
         ) -> None:
             # Never into the search: telling of it is no part of what it does.
             with contextlib.suppress(Exception):
@@ -329,13 +343,21 @@ def web_search_tool(search: ParallelAdapterClass, native: OpenAIAdapterClass | N
                         error=error,
                         seconds=round(time.monotonic() - began, 3),
                         sources=sources,
+                        usage=usage,
+                        calls=calls,
+                        via=via,
+                        mode=_PARALLEL_MODE if service == "parallel" else None,
                     )
                 )
 
         if native is not None and native.configured:
             attempt += 1
             began = time.monotonic()
+            via: OpenAIVia | None = None
             try:
+                # Read as the request starts, which takes the way in use then: the user
+                # may switch it while the search runs.
+                via = native.via
                 answer = await native.search_web(
                     model=_NATIVE_MODEL,
                     query=query,
@@ -343,34 +365,58 @@ def web_search_tool(search: ParallelAdapterClass, native: OpenAIAdapterClass | N
                     reasoning={"effort": "none"},
                 )
             except asyncio.CancelledError:
-                told("openai", began, "cancelled")
+                told("openai", began, "cancelled", via=via)
                 raise
             except Exception as exc:
-                told("openai", began, "failed", error=_why(exc))
+                told("openai", began, "failed", error=_why(exc), via=via)
                 if not search.configured:
                     raise
                 _log.warning("OpenAI's web search failed, so Parallel's is used", exc_info=True)
             else:
-                told("openai", began, "done", sources=len(answer.sources))
+                told(
+                    "openai",
+                    began,
+                    "done",
+                    sources=len(answer.sources),
+                    usage=openai_usage(answer),
+                    calls=answer.searches,
+                    via=via,
+                )
                 return _format_answer(answer)
         attempt += 1
         began = time.monotonic()
         try:
-            # The fastest mode: the user is waiting in silence while this runs.
-            found = await search.search(objective=query, queries=[query], mode="turbo")
+            found = await search.search(objective=query, queries=[query], mode=_PARALLEL_MODE)
         except asyncio.CancelledError:
             told("parallel", began, "cancelled")
             raise
         except Exception as exc:
             told("parallel", began, "failed", error=_why(exc))
             raise
-        told("parallel", began, "done", sources=len(found.results))
+        told(
+            "parallel",
+            began,
+            "done",
+            sources=len(found.results),
+            calls=_parallel_searches(found),
+        )
         return _format_search(found)
 
     async def untold(arguments: str) -> str:
         return await run(arguments, _not_told)
 
     return Tool(_WEB_SEARCH, untold, shown=_query, run_tried=run)
+
+
+def _parallel_searches(result: SearchResult) -> int:
+    """How many searches Parallel charged for: its `sku_search` count, or 1 if it says none.
+
+    A count is only written down: one of another shape never fails the search.
+    """
+    searches = 0
+    with contextlib.suppress(Exception):
+        searches = sum(used.count for used in result.usage or [] if used.name == "sku_search")
+    return searches or 1
 
 
 def _why(error: BaseException) -> str:

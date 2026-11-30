@@ -11,7 +11,7 @@ import openai
 import pytest
 
 from app.adapters.openai_adp import WebAnswer, WebSource
-from app.entities.model import ToolSpec
+from app.entities.model import ToolSpec, Usage
 from app.entities.tools import SearchTry, Tool, Toolbox, gem_toolbox, web_search_tool
 
 if TYPE_CHECKING:
@@ -39,18 +39,23 @@ class _Search:
     """The Parallel adapter: records each search and answers with the pages given, or fails."""
 
     def __init__(
-        self, *pages: SimpleNamespace, configured: bool = True, fails: Exception | None = None
+        self,
+        *pages: SimpleNamespace,
+        configured: bool = True,
+        fails: Exception | None = None,
+        usage: list[SimpleNamespace] | None = None,
     ) -> None:
         self.configured = configured
         self.searches: list[dict[str, object]] = []
         self._pages = list(pages)
         self._fails = fails
+        self._usage = usage
 
     async def search(self, **request: object) -> SimpleNamespace:
         self.searches.append(request)
         if self._fails is not None:
             raise self._fails
-        return SimpleNamespace(results=self._pages)
+        return SimpleNamespace(results=self._pages, usage=self._usage)
 
 
 class _Native:
@@ -64,7 +69,9 @@ class _Native:
         *,
         fails: Exception | None = None,
         gate: asyncio.Event | None = None,
+        via: str = "api",
     ) -> None:
+        self.via = via
         self.searches: list[dict[str, object]] = []
         self._answer = answer
         self._fails = fails
@@ -358,6 +365,79 @@ async def test_a_search_stopped_while_a_try_runs_tells_that_try_cancelled() -> N
         await running
 
     assert [_try(tried) for tried in tries] == [(1, "openai", "6 Luna", "cancelled", None, None)]
+
+
+def _charged(tried: SearchTry) -> tuple[object, ...]:
+    """What a try says it was charged for, and how its request went."""
+    return (tried.usage, tried.calls, tried.via, tried.mode)
+
+
+async def test_openais_own_search_tells_its_tokens_its_searches_and_its_way_in() -> None:
+    used = SimpleNamespace(
+        input_tokens=8600,
+        output_tokens=120,
+        input_tokens_details=SimpleNamespace(cached_tokens=6000),
+        output_tokens_details=SimpleNamespace(reasoning_tokens=0),
+    )
+    native = _Native(WebAnswer("Sunny.", [], used, 2))
+
+    _, tries = await _tried(_Search(_page()), native)
+
+    # What it read of the pages is in its input, a cache's read apart.
+    assert [_charged(tried) for tried in tries] == [
+        (Usage(input=2600, cache_read=6000, cache_write=0, output=120, thinking=0), 2, "api", None)
+    ]
+
+
+async def test_openais_own_search_through_the_proxy_says_so() -> None:
+    native = _Native(WebAnswer("Sunny.", []), via="proxy")
+
+    _, tries = await _tried(_Search(_page()), native)
+
+    # A count that could not be read is not known, not none.
+    assert [_charged(tried) for tried in tries] == [(None, None, "proxy", None)]
+
+
+async def test_parallels_search_tells_the_searches_it_charged_and_its_mode() -> None:
+    usage = [SimpleNamespace(name="sku_search", count=2), SimpleNamespace(name="other", count=7)]
+
+    _, tries = await _tried(_Search(_page(), usage=usage))
+
+    assert [_charged(tried) for tried in tries] == [(None, 2, None, "turbo")]
+
+
+async def test_parallels_search_that_says_no_count_is_one_search() -> None:
+    _, tries = await _tried(_Search(_page()))
+
+    assert [_charged(tried) for tried in tries] == [(None, 1, None, "turbo")]
+
+
+async def test_a_try_that_did_not_end_well_tells_nothing_charged_but_its_way_in() -> None:
+    _, tries = await _tried(_Search(fails=TimeoutError()), _Native(via="proxy"))
+
+    assert [_charged(tried) for tried in tries] == [
+        (None, None, "proxy", None),
+        (None, None, None, "turbo"),
+    ]
+
+
+async def test_a_try_stopped_while_it_runs_tells_its_way_in_only() -> None:
+    tries: list[SearchTry] = []
+    native = _Native(gate=asyncio.Event(), via="proxy")
+    running = asyncio.create_task(
+        _searching(_Search(_page()), native).run(
+            "web_search", '{"query": "x"}', show=print, tried=tries.append
+        )
+    )
+    await asyncio.sleep(0)
+
+    running.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await running
+
+    assert [(tried.outcome, *_charged(tried)) for tried in tries] == [
+        ("cancelled", None, None, "proxy", None)
+    ]
 
 
 async def test_a_search_whose_tries_cannot_be_told_still_answers() -> None:

@@ -316,6 +316,7 @@ class _LLM:
     """
 
     configured = True
+    via = "api"
 
     def __init__(self, *rounds: list[Any]) -> None:
         self._rounds = list(rounds)

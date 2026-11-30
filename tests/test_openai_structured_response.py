@@ -172,9 +172,9 @@ async def test_each_way_set_up_gets_a_client_and_the_api_key_is_used_first(
 class _SearchResponses:
     """`responses` of a client that answers one request with the output given."""
 
-    def __init__(self, *output: object, status: str = "completed") -> None:
+    def __init__(self, *output: object, status: str = "completed", usage: object = None) -> None:
         self.calls: list[dict[str, object]] = []
-        self._response = SimpleNamespace(output=list(output), status=status)
+        self._response = SimpleNamespace(output=list(output), status=status, usage=usage)
 
     async def create(self, **kwargs: object) -> object:
         self.calls.append(kwargs)
@@ -219,7 +219,7 @@ async def test_a_web_search_marks_its_inline_links_by_number_with_clean_sources(
         )
     )
     responses = _SearchResponses(
-        SimpleNamespace(type="web_search_call"),
+        _searched("search"),
         SimpleNamespace(
             type="message",
             content=[SimpleNamespace(type="output_text", text=text, annotations=marks)],
@@ -239,12 +239,41 @@ async def test_a_web_search_marks_its_inline_links_by_number_with_clean_sources(
             WebSource("Race report", "https://example.com/race"),
             WebSource("Grid", "https://x.org/grid?lang=en"),
         ],
+        searches=1,
     )
     [request] = responses.calls
     assert request["tools"] == [{"type": "web_search"}]
     assert request["tool_choice"] == "required"
     assert request["store"] is False
     assert client.options == {"timeout": 20.0, "max_retries": 0}
+
+
+def _searched(action: str) -> SimpleNamespace:
+    return SimpleNamespace(
+        type="web_search_call", action=SimpleNamespace(type=action, queries=["a", "b"])
+    )
+
+
+async def test_a_web_search_says_its_tokens_and_how_many_searches_it_made() -> None:
+    usage = SimpleNamespace(input_tokens=8600, output_tokens=120)
+    responses = _SearchResponses(
+        # One search with two queries is one search; opening a page is none.
+        _searched("search"),
+        _searched("open_page"),
+        _searched("search"),
+        SimpleNamespace(type="web_search_call"),
+        SimpleNamespace(
+            type="message",
+            content=[SimpleNamespace(type="output_text", text="Sunny.", annotations=[])],
+        ),
+        usage=usage,
+    )
+    adapter = OpenAIAdapterClass()
+    adapter._client = cast("AsyncOpenAI", _SearchClient(responses))
+
+    answer = await adapter.search_web(model="6 Luna", query="weather", instructions="Report.")
+
+    assert (answer.usage, answer.searches) == (usage, 2)
 
 
 async def test_a_span_that_is_not_the_link_is_left_in_the_text() -> None:
