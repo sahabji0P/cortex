@@ -424,6 +424,14 @@ def _shown(log: list[dict[str, Any]], kind: str) -> list[dict[str, Any]]:
     return [entry for entry in log if entry["kind"] == kind]
 
 
+async def _cut_in(f: Any, words: str) -> None:
+    """The user speaks over the reply, ends with these words, and is answered."""
+    f.stt.turn_start()
+    await _read_until(f.conversation, "interrupt")
+    f.stt.turn_end(words)
+    await _read_until(f.conversation, "assistant.done")
+
+
 async def test_a_call_is_written_down_from_its_opening_to_its_close() -> None:
     world = await _world(_spoken("Hello."), _spoken("Not much."), speaks_first=True)
 
@@ -491,10 +499,7 @@ async def test_a_reply_cut_in_a_call_keeps_what_was_heard_beside_all_that_was_pr
     await _read_until(f.conversation, "assistant.word")
     await _let_audio_out()
     f.clock.advance(_DELAY + 3.5)  # three and a half words in
-    f.stt.turn_start()
-    await _read_until(f.conversation, "interrupt")
-    f.stt.turn_end("never mind")
-    await _read_until(f.conversation, "assistant.done")
+    await _cut_in(f, "never mind")
     f.clock.advance(60)
     await _hang_up(call, keeping)
     log = await _call_log(world)
@@ -672,10 +677,7 @@ async def test_a_greeting_cut_before_a_word_of_it_is_heard_keeps_nothing() -> No
     call, f, keeping = await world.call()
     await _read_until(f.conversation, "assistant.word")
     # The user speaks before the sound device has played any of it.
-    f.stt.turn_start()
-    await _read_until(f.conversation, "interrupt")
-    f.stt.turn_end("wait")
-    await _read_until(f.conversation, "assistant.done")
+    await _cut_in(f, "wait")
     f.clock.advance(60)
     await _hang_up(call, keeping)
     log = await _call_log(world)
@@ -835,10 +837,7 @@ async def test_a_sound_with_no_words_is_remembered_as_the_line_that_says_so() ->
     await _let_audio_out()
     f.clock.advance(_DELAY + 2.5)
     # The recognizer hears something while the reply plays, and makes no words of it.
-    f.stt.turn_start()
-    await _read_until(f.conversation, "interrupt")
-    f.stt.turn_end("")
-    await _read_until(f.conversation, "assistant.done")
+    await _cut_in(f, "")
     f.clock.advance(60)
     await _hang_up(call, keeping)
     log = await _call_log(world)
