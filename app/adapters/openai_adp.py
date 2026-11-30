@@ -47,15 +47,9 @@ type OpenAIVia = Literal["api", "proxy"]
 class _Types:
     """Group private OpenAI adapter model types."""
 
-    type AvailableModels = Literal[
-        "5.4", "5.4 Chat", "5.4 Mini", "Luna", "6 Luna", "6.1 Terra", "6.1 Sol"
-    ]
+    type AvailableModels = Literal["6 Luna", "6.1 Terra", "6.1 Sol"]
     model_map = MappingProxyType[AvailableModels, str](
         {
-            "5.4": "gpt-5.4",
-            "5.4 Chat": "gpt-5.4-chat-latest",
-            "5.4 Mini": "gpt-5.4-mini",
-            "Luna": "gpt-5.6-luna",
             "6 Luna": "gpt-6-luna",
             "6.1 Terra": "gpt-6.1-terra",
             "6.1 Sol": "gpt-6.1-sol",
