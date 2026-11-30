@@ -172,16 +172,11 @@ class LinkServiceV1Class:
                 if (text := message.get("text")) is None:
                     await send(LinkModels.V1.Output.Error(text="a frame must be JSON text"))
                     continue
-                try:
-                    kind = LinkModels.V1.Input.Frame.model_validate_json(text).type
-                except ValidationError as exc:
-                    await send(LinkModels.V1.Output.Error(text=_reason(exc)))
+                if (frame := await _read(LinkModels.V1.Input.Frame, text, send)) is None:
                     continue
+                kind = frame.type
                 if kind == "chat.send":
-                    try:
-                        asked = LinkModels.V1.Input.ChatSend.model_validate_json(text)
-                    except ValidationError as exc:
-                        await send(LinkModels.V1.Output.Error(text=_reason(exc)))
+                    if (asked := await _read(LinkModels.V1.Input.ChatSend, text, send)) is None:
                         continue
                     turns = [turn for turn in turns if not turn.over.is_set()]
                     turns.append(
@@ -201,10 +196,8 @@ class LinkServiceV1Class:
                     # A call that is ending sends its last frame before this one's first.
                     call = _Call(self.call, start, send, send_audio, after=call)
                 elif kind == "call.playback":
-                    try:
-                        report = LinkModels.V1.Input.CallPlayback.model_validate_json(text)
-                    except ValidationError as exc:
-                        await send(LinkModels.V1.Output.Error(text=_reason(exc)))
+                    report = await _read(LinkModels.V1.Input.CallPlayback, text, send)
+                    if report is None:
                         continue
                     if call is not None and busy():
                         call.report_delay(report.delay)
@@ -213,10 +206,7 @@ class LinkServiceV1Class:
                     if call is not None:
                         call.hang_up()
                 elif kind in ("log.watch", "log.unwatch"):
-                    try:
-                        watch = LinkModels.V1.Input.LogWatch.model_validate_json(text)
-                    except ValidationError as exc:
-                        await send(LinkModels.V1.Output.Error(text=_reason(exc)))
+                    if (watch := await _read(LinkModels.V1.Input.LogWatch, text, send)) is None:
                         continue
                     which = None if watch.gem is None else gem_key(watch.gem)
                     if watch.type == "log.watch":
@@ -503,11 +493,18 @@ def _trimmed(entry: dict[str, Any]) -> dict[str, Any]:
     return {**trimmed, "partial": True} if cut else trimmed
 
 
-def _reason(exc: ValidationError) -> str:
-    """Why a frame could not be read, in a line."""
-    first = exc.errors()[0]
-    where = ".".join(str(part) for part in first["loc"])
-    return f"the frame could not be read: {first['msg']}" + (f" ({where})" if where else "")
+async def _read[M: BaseModel](
+    model: type[M], text: str, send: Callable[[BaseModel], Awaitable[None]]
+) -> M | None:
+    """The frame read as `model`, or None once the client is told why it could not be."""
+    try:
+        return model.model_validate_json(text)
+    except ValidationError as exc:
+        first = exc.errors()[0]
+        where = ".".join(str(part) for part in first["loc"])
+        reason = f"the frame could not be read: {first['msg']}" + (f" ({where})" if where else "")
+        await send(LinkModels.V1.Output.Error(text=reason))
+        return None
 
 
 # Cached, so every socket gets the one service, and with it the one chat entity that
