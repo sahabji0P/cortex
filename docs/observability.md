@@ -35,6 +35,7 @@ it. Every kind of entry and its fields are in
   (`event.received`, which names the first by its `seq`). The turn it woke opens `by`
   `event`, and names it by that `seq` in `cause`. One written down and never told is
   still waiting.
+- **Who caused what, across a gem and its workers?** See below.
 - **When was the conversation summed up, and what did that cost?** A compaction is no
   turn: it runs from `compaction.started`, whose `seq` is its id, to `compaction.ended`
   (`done`, `failed` or `cut`), and every entry between that is its own names it
@@ -52,6 +53,27 @@ it. Every kind of entry and its fields are in
 - **What changed, and when?** A new model, an edited instruction, a connection whose
   tools changed, a switch from the API key to the ChatGPT proxy: each is written down
   before the first request it applies to.
+
+## Who caused what
+
+A gem's task for one of its workers is written down in both logs, each naming the
+other, so it can be followed from the gem's call to the reply its answer woke:
+
+1. the gem's `tool.called` `send_worker`, with its `call_id`;
+2. the gem's `worker.sent`, naming the worker, that `call_id`, and the worker's turn
+   (`worker_turn`);
+3. the worker's `turn.opened` `by` `boss`, whose `cause` names the gem, that `call_id`,
+   and the `seq` of the gem's `worker.sent` (`sent`);
+4. the worker's requests and tool calls, each costed in its own log, and its
+   `turn.closed`;
+5. the gem's `event.came` from source `worker`, naming the worker and its turn
+   (`worker`, `worker_turn`);
+6. the gem's `turn.opened` `by` `event`, naming that event in `cause.events`, and the
+   reply it woke.
+
+A task its gem stopped ends at 4, as `cut`, and a lost one is closed as `failed` after a
+restart. Every entry of a worker's log is the worker's own: a gem's figures that include
+its workers' are added up from their logs.
 
 ## An example
 

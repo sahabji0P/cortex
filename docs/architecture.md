@@ -49,13 +49,13 @@ config ← core ← adapters ← entities ← routers ← main
 | `voice_speech.py` | speaking a reply, working out how much of it was heard, and timing the words the app shows |
 | `written_ent.py` | a conversation in writing: one message in, its reply streamed out |
 | `call_ent.py` | opening a call, and storing what it adds |
-| `chat_ent.py` | written chat with the gems, made from what is stored |
+| `chat_ent.py` | written chat with the gems, made from what is stored, and a worker's task as a turn of its conversation |
 | `conversation_ent.py` | what is kept in memory of each gem's one conversation: its writer and its background calls; loading and adding to what is stored |
 | `conversation_store.py` | each gem's log in the database (`GemLog`) |
 | `history.py` | the rules for what joins a history and when: the user's words, the lines where the mode changes, what is kept beside an item |
 | `late_results.py` | tool calls that outlive their reply, held until their results are told: one copy for a call and for chat |
 | `pending_events.py` | events that came in for a gem's watches, held until they are told: one copy for a call and for chat |
-| `events_ent.py` | where every watch hands its events (the `EventSink`), and waking gems with events waiting after a restart |
+| `events_ent.py` | where every watch hands its events (the `EventSink`), and a worker its answers, and waking gems with events waiting after a restart |
 | `cold_start.py` | when a conversation starts cold, and the items as they are sent from then on, with old long tool results expired |
 | `compaction.py` | what there is to compact, the summary request's instructions, ask and schema, how the summary is written from what the model wrote, the items as they are sent with a compaction in force (its summary, then what came after it), the estimated size of a request, and what keeping and compacting would cost |
 | `compaction_ent.py` | compacting a gem's conversation when the user asks, and where its context stands |
@@ -69,7 +69,8 @@ config ← core ← adapters ← entities ← routers ← main
 | `gem_event.py` | what wakes a gem: an event, and the shapes that cross between a watch's source and the gem |
 | `watch_ent.py` | a gem's watches: kept, run (MCP events, webhooks, timers), the fuse, and the gem's tools for them ([Watches](watches.md)) |
 | `mcp_events_ent.py` | the kinds of event a gem's connections serve, and running a watch on one |
-| `gem_ent.py` | a gem's config and its versions |
+| `worker_ent.py` | a gem's workers: its tools for them, which tasks are sent and refused, stopping one, telling the gem each answer, and tasks lost to a restart ([Workers](workers.md)) |
+| `gem_ent.py` | a gem's config and its versions, a worker's among them |
 | `darbar_ent.py` | the Darbar text every gem is told first |
 | `user_ent.py` | the user account behind `/v1/users` |
 
@@ -158,7 +159,10 @@ loses nothing: a socket that closes cuts its replies, and they are stored as cut
   conversation is what the gem remembers after the latest one (see
   [the contract](chat-contract.md#post-v1gemsgem_idreset)).
 - **Deleting a gem** deletes its conversation and its log, and a background result of a
-  deleted gem is dropped.
+  deleted gem is dropped. Its workers are deleted with it.
+- **Workers.** A worker is a gem with a boss, and has one conversation as a gem does.
+  Its boss's task is a turn of it, run as a reply an event wakes is, and its answer
+  reaches the boss as an event ([Workers](workers.md)).
 
 The writer and the background calls of each gem are kept in
 [`conversation_ent.py`](../app/entities/conversation_ent.py). A call is opened in
@@ -225,13 +229,14 @@ message after it, and the next reply answers both. The rule is one, for a call a
 writing, in [`history.py`](../app/entities/history.py).
 
 **An event is told as outside data.** The gem is told it as a user message in an event
-tag, which says what the watch caught and that it is not the user's words. It is never
+tag, which says what the watch caught, or which worker answered, and that it is not the
+user's words. It is never
 a made-up tool call, and it is stored as its own kind, not as something the user said
 ([the contract](chat-contract.md#an-event)).
 
 **Stored items say what they are.** Every item says its mode (`call` or `chat`) and who
-wrote it (`source`): the user, the gem, a tool, an event, or one of our own lines and
-stubs. A
+wrote it (`source`): the user, a worker's boss, the gem, a tool, an event, or one of our
+own lines and stubs. A
 placeholder, and the answer of a `cancel_tool_call` that stopped a call, carry a `mark`
 that says so, and are found by it, never by their wording. A stub says which call it
 delivers (`delivers`). The fields are in
