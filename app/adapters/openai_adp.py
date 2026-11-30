@@ -5,7 +5,6 @@ from typing import Literal, NamedTuple
 from openai import APIStatusError, AsyncOpenAI, AsyncStream, Omit, omit
 from openai.types.responses import (
     FunctionToolParam,
-    ResponseIncludable,
     ResponseInputItemParam,
     ResponseInputParam,
     ResponseStreamEvent,
@@ -15,9 +14,7 @@ from openai.types.responses import (
     ToolSearchToolParam,
     response_create_params,
 )
-
-# Re-exported (see __all__) so the pipeline can isinstance-narrow web-search citations.
-from openai.types.responses.response_input_param import FunctionCallOutput, ToolSearchCall
+from openai.types.responses.response_input_param import ToolSearchCall
 from openai.types.responses.response_output_text import AnnotationURLCitation
 from openai.types.responses.response_tool_search_output_item_param_param import (
     ResponseToolSearchOutputItemParamParam,
@@ -28,7 +25,6 @@ from app.config import settings
 
 __all__ = [
     "AnnotationURLCitation",
-    "FunctionCallOutput",
     "FunctionToolParam",
     "OpenAIAdapterClass",
     "OpenAIThinking",
@@ -45,8 +41,6 @@ type OpenAIVia = Literal["api", "proxy"]
 
 
 class _Types:
-    """Group private OpenAI adapter model types."""
-
     type AvailableModels = Literal["6 Luna", "6.1 Terra", "6.1 Sol"]
     model_map = MappingProxyType[AvailableModels, str](
         {
@@ -187,7 +181,6 @@ class OpenAIAdapterClass:
             }
 
     def __init__(self) -> None:
-        """Create an empty OpenAI async client holder."""
         # One client for each way to OpenAI that is set up, and the one in use.
         self._clients: dict[OpenAIVia, AsyncOpenAI] = {}
         self._client: AsyncOpenAI | None = None
@@ -225,7 +218,6 @@ class OpenAIAdapterClass:
         return via in self._clients
 
     async def close(self) -> None:
-        """Close every client that was made."""
         for client in self._clients.values():
             await client.close()
 
@@ -234,16 +226,8 @@ class OpenAIAdapterClass:
         *,
         model: _Types.AvailableModels,
         input: str | ResponseInputParam,
-        include: list[ResponseIncludable] | None | Omit = omit,
         instructions: str | None | Omit = omit,
-        max_output_tokens: int | None | Omit = omit,
-        max_tool_calls: int | None | Omit = omit,
-        parallel_tool_calls: bool | None | Omit = omit,
-        previous_response_id: str | None | Omit = omit,
-        context_management: Iterable[response_create_params.ContextManagement] | Omit = omit,
         store: bool | None | Omit = omit,
-        stream_options: response_create_params.StreamOptions | None | Omit = omit,
-        temperature: float | None | Omit = omit,
         text: ResponseTextConfigParam | Omit = omit,
         tool_choice: response_create_params.ToolChoice | Omit = omit,
         tools: Iterable[ToolParam] | Omit = omit,
@@ -258,17 +242,9 @@ class OpenAIAdapterClass:
         stream = await self.client.responses.create(
             model=_Types.model_map[model],
             input=input,
-            include=include,
             instructions=instructions,
-            max_output_tokens=max_output_tokens,
-            max_tool_calls=max_tool_calls,
-            parallel_tool_calls=parallel_tool_calls,
-            previous_response_id=previous_response_id,
-            context_management=context_management,
             store=store,
             stream=True,
-            stream_options=stream_options,
-            temperature=temperature,
             text=text,
             tool_choice=tool_choice,
             tools=tools,
@@ -364,7 +340,6 @@ class OpenAIAdapterClass:
 
     @property
     def client(self) -> AsyncOpenAI:
-        """Return the initialized AsyncOpenAI client."""
         if self._client is None:
             raise RuntimeError("OpenAI client not initialized or API key not configured")
         return self._client
