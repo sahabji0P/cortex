@@ -265,8 +265,9 @@ _SEND_WORKER = ToolSpec(
 _WORKERS = ToolSpec(
     name="workers",
     description=(
-        "List your workers: whether each is working, its latest task, how much it holds "
-        "(its context, in tokens), and when it was last active."
+        "List all your workers, one line each: its name and id, whether it is working, its "
+        "latest task, how much it holds (its context, in tokens), and when it was last "
+        "active. To see what one worker is doing right now, use worker_activity instead."
     ),
     parameters={"type": "object", "properties": {}, "additionalProperties": False},
 )
@@ -274,12 +275,15 @@ _WORKERS = ToolSpec(
 _WORKER_ACTIVITY = ToolSpec(
     name="worker_activity",
     description=(
-        "Look at what one of your workers is doing now, or did last: its task, how far it "
-        "has got, its tool calls, and the end of what it wrote. Looking does not disturb it."
+        "Look at what one worker is doing right now, or did last, by its name or id: its "
+        "task, how far it has got, its tool calls, and the end of what it wrote. Use this "
+        "when you want to know what a worker is doing. Looking does not disturb it."
     ),
     parameters={
         "type": "object",
-        "properties": {"worker": {"type": "string", "description": "The worker's name."}},
+        "properties": {
+            "worker": {"type": "string", "description": "The worker's name, or its id."}
+        },
         "required": ["worker"],
         "additionalProperties": False,
     },
@@ -293,7 +297,9 @@ _STOP_WORKER = ToolSpec(
     ),
     parameters={
         "type": "object",
-        "properties": {"worker": {"type": "string", "description": "The worker's name."}},
+        "properties": {
+            "worker": {"type": "string", "description": "The worker's name, or its id."}
+        },
         "required": ["worker"],
         "additionalProperties": False,
     },
@@ -585,6 +591,12 @@ class WorkerEntityClass:
             raise ValueError("Name the worker, in `worker`")
         worker = await self._gems.worker_named(str(boss.id), name)
         if worker is None:
+            # Or its id, as `workers` lists it.
+            worker = next(
+                (w for w in await self._gems.workers_of(str(boss.id)) if str(w.id) == name.strip()),
+                None,
+            )
+        if worker is None:
             raise ValueError(f"You have no worker called {name.strip()!r}")
         return worker
 
@@ -744,7 +756,9 @@ def _listed(states: list[WorkerState]) -> str:
             if state.last_active_at is None
             else f"Last active {ago(state.last_active_at)}."
         )
-        lines.append(f"- {state.worker.name}: {state.state}. {task} {size} {active}")
+        lines.append(
+            f"- {state.worker.name} (id {state.worker.id}): {state.state}. {task} {size} {active}"
+        )
     return "\n".join(lines)
 
 

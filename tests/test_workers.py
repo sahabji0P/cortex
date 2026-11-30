@@ -534,11 +534,14 @@ async def test_the_workers_tool_says_what_each_does_its_size_and_its_age() -> No
     world.compactions.tokens = 12_400
 
     listed = await world.tools().run("workers", "{}", show=print)
+    idle = await world.gems.worker_named(str(world.boss.id), "idle one")
+    assert idle is not None
 
     assert listed.splitlines() == [
-        '- reader: working. Latest task: "Find the train times. …" Context: about 12,400 '
-        "tokens. Last active 3 minutes ago.",
-        "- idle one: idle. No task yet. Context: about 12,400 tokens. Not active yet.",
+        f'- reader (id {reader.id}): working. Latest task: "Find the train times. …" '
+        "Context: about 12,400 tokens. Last active 3 minutes ago.",
+        f"- idle one (id {idle.id}): idle. No task yet. Context: about 12,400 tokens. "
+        "Not active yet.",
     ]
     # Size and age only: never the cache or a cost.
     assert "cache" not in listed and "$" not in listed
@@ -626,6 +629,11 @@ async def test_a_look_at_an_idle_worker_or_none_says_so() -> None:
 
     assert look == "reader is idle, and has had no task yet."
     assert unknown == "worker_activity failed: You have no worker called 'writer'"
+    # A worker can be named by its id too, as `workers` lists it.
+    reader = await world.gems.worker_named(str(world.boss.id), "reader")
+    assert reader is not None
+    by_id = await world.tools().run("worker_activity", f'{{"worker": "{reader.id}"}}', show=print)
+    assert by_id == look
 
 
 async def test_the_service_lists_a_gems_workers_and_hands_out_a_workers_boss() -> None:
