@@ -12,17 +12,10 @@ is always everything the model has been sent, in the order it was sent.
 What the model says goes to a `Surface`: the place a reply is delivered, such as speech
 in a call or text in writing. The loop knows a surface only by the small protocol below.
 It never asks how the text is delivered, only how much of it got through by a given
-moment. That is what the history keeps, by the same rules everywhere:
-
-- The history holds what was delivered, not what was generated. A reply cut short keeps
-  its delivered words, ending in "…".
-- Nothing the model has been sent is changed afterwards. So text that was sent back to
-  the model, in a later round of the same reply, is kept in full however much of it was
-  delivered. (Only at a cold start, between replies, are old long tool results sent
-  expired: see `cold_start.py`.)
-- Every tool call keeps a valid result. A call still running at a cut is left running
-  with a placeholder as its result, the same in a call and in writing (see
-  `late_results.py`).
+moment. That is what the history keeps, by the rules in docs/architecture.md ("What a
+gem remembers"): text that was sent back to the model in a later round of the same
+reply is kept whole, however much of it was delivered, and a call still running at a
+cut is left running with a placeholder as its result (see `late_results.py`).
 
 The history, whether the model thinks first, and where the text and tool events go are
 the conversation's own. It hands them over at the start of each round.
