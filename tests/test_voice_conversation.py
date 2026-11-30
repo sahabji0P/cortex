@@ -1889,13 +1889,18 @@ async def test_a_turn_that_ends_without_starting_cannot_set_off_two_replies() ->
     await f.conversation.close()
 
 
-async def test_the_model_can_cancel_a_search_that_is_still_running() -> None:
-    cancel = _Item(
+def _cancel_call(call_id: str = "call_1", *, own_id: str = "call_2") -> _Item:
+    """The model calling cancel_tool_call on `call_id`."""
+    return _Item(
         type="function_call",
-        call_id="call_2",
+        call_id=own_id,
         name="cancel_tool_call",
-        arguments=json.dumps({"call_id": "call_1"}),
+        arguments=json.dumps({"call_id": call_id}),
     )
+
+
+async def test_the_model_can_cancel_a_search_that_is_still_running() -> None:
+    cancel = _cancel_call()
     llm, finish = _slow_search_then(
         [_starts(cancel), _completed(cancel)],
         [_delta("Stopped."), _completed(_message("Stopped."))],
@@ -1947,12 +1952,7 @@ async def test_a_result_that_landed_while_the_user_spoke_is_no_longer_pending() 
 
 
 async def test_the_model_can_cancel_a_result_that_is_waiting_to_be_delivered() -> None:
-    cancel = _Item(
-        type="function_call",
-        call_id="call_2",
-        name="cancel_tool_call",
-        arguments=json.dumps({"call_id": "call_1"}),
-    )
+    cancel = _cancel_call()
     held = asyncio.Event()
     llm, finish = _slow_search_then(
         [held, _starts(cancel), _completed(cancel)],
@@ -1982,12 +1982,7 @@ async def test_the_model_can_cancel_a_result_that_is_waiting_to_be_delivered() -
 
 
 async def test_cancelling_a_result_already_in_the_history_finds_nothing_running() -> None:
-    cancel = _Item(
-        type="function_call",
-        call_id="call_2",
-        name="cancel_tool_call",
-        arguments=json.dumps({"call_id": "call_1"}),
-    )
+    cancel = _cancel_call()
     llm, finish = _slow_search_then(
         [_starts(cancel), _completed(cancel)],
         [_delta("It had already come."), _completed(_message("It had already come."))],
@@ -2028,12 +2023,7 @@ class _SetsThenGoes(asyncio.Event):
 async def test_a_search_cancelled_in_the_instant_it_finishes_is_not_told() -> None:
     # The search finishes in the same step the model cancels it in, too late to be
     # stopped. The model has been told "Cancelled.", so its result is dropped all the same.
-    cancel = _Item(
-        type="function_call",
-        call_id="call_2",
-        name="cancel_tool_call",
-        arguments=json.dumps({"call_id": "call_1"}),
-    )
+    cancel = _cancel_call()
     finish = asyncio.Event()
     llm, _ = _slow_search_then(
         [_SetsThenGoes(finish), _starts(cancel), _completed(cancel)],
@@ -2058,12 +2048,7 @@ async def test_a_search_cancelled_in_the_instant_it_finishes_is_not_told() -> No
 
 
 async def test_cancelling_a_call_that_is_not_running_says_so() -> None:
-    cancel = _Item(
-        type="function_call",
-        call_id="call_9",
-        name="cancel_tool_call",
-        arguments=json.dumps({"call_id": "call_unknown"}),
-    )
+    cancel = _cancel_call("call_unknown", own_id="call_9")
     llm = _LLM([_completed(cancel)], [_delta("Okay."), _completed(_message("Okay."))])
     f = _conversation(llm)
 
@@ -2077,14 +2062,24 @@ async def test_cancelling_a_call_that_is_not_running_says_so() -> None:
     await f.conversation.close()
 
 
-async def test_closing_stops_a_search_its_reply_is_still_waiting_for() -> None:
-    llm, finish = _slow_search_then()
-    search = _Search(gate=finish)
-    f = _conversation(llm, search)
+@pytest.mark.parametrize("outlived", [False, True])
+async def test_closing_stops_a_search_whether_its_reply_waits_for_it_or_not(
+    outlived: bool,
+) -> None:
+    llm, finish = _slow_search_then(
+        [_delta("Still looking."), _completed(_message("Still looking."))]
+    )
+    f = _conversation(llm, _Search(gate=finish))
 
     f.stt.say("what's the weather")
     await _read_until(f.conversation, "tool.call")
-    search_task = f.conversation._reply.calls()[0].running
+    if outlived:
+        f.stt.say("hello?")
+        await _read_until(f.conversation, "assistant.done")
+        [call] = f.conversation._late._running.values()
+    else:
+        [call] = f.conversation._reply.calls()
+    search_task = call.running
     await f.conversation.close()
 
     assert search_task.cancelled()
@@ -2110,23 +2105,6 @@ async def test_a_search_that_finishes_as_the_conversation_closes_starts_nothing(
 
     assert len(llm.requests) == 2
     assert len(f.tts.sessions) == 2
-
-
-async def test_closing_stops_a_search_that_outlived_its_reply() -> None:
-    llm, finish = _slow_search_then(
-        [_delta("Still looking."), _completed(_message("Still looking."))]
-    )
-    f = _conversation(llm, _Search(gate=finish))
-
-    f.stt.say("what's the weather")
-    await _read_until(f.conversation, "tool.call")
-    f.stt.say("hello?")
-    await _read_until(f.conversation, "assistant.done")
-    [call] = [part for part in f.conversation._late._running.values()]
-    search_task = call.running
-    await f.conversation.close()
-
-    assert search_task.cancelled()
 
 
 # ---- how much was heard
