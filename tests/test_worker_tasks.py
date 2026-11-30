@@ -48,6 +48,9 @@ class _Routed:
         self.models = models
 
     async def stream_response(self, **request: Any) -> Any:
+        if "text" in request and "compaction" in self.models:
+            # A compaction's own request, told our instructions in place of the gem's.
+            return await self.models["compaction"].stream_response(**request)
         for name, model in self.models.items():
             if f"You are {name}." in request["instructions"]:
                 return await model.stream_response(**request)
@@ -98,9 +101,18 @@ class _World(SimpleNamespace):
 
 
 async def _world(
-    boss: list[list[Any]], worker: list[list[Any]], search: Any = None, connections: Any = None
+    boss: list[list[Any]],
+    worker: list[list[Any]],
+    search: Any = None,
+    connections: Any = None,
+    *,
+    adapter: Any = None,
+    compaction: tuple[list[Any], ...] = (),
 ) -> _World:
-    _, adapter = _docdb()
+    """A boss and its worker. With `adapter`, on a database already used, as after a
+    restart: its gem is the boss."""
+    again = adapter is not None
+    adapter = adapter if again else _docdb()[1]
     gems, store = GemEntityClass(adapter), ConversationStoreClass(adapter)
     conversations = ConversationEntityClass(gems=gems, store=store)
     events = EventsEntityClass(gems=gems, conversations=conversations, store=store)
@@ -110,7 +122,13 @@ async def _world(
         gems=gems,
         darbar=DarbarEntityClass(adapter),
         conversations=conversations,
-        openai=cast("Any", _Routed(**{"Gem One": boss_model, "reader": worker_model})),
+        openai=cast(
+            "Any",
+            _Routed(
+                **{"Gem One": boss_model, "reader": worker_model},
+                compaction=_LLM(*compaction),
+            ),
+        ),
         anthropic=cast("Any", _NoKey()),
         search=cast("Any", search or _Searches()),
         connections=connections,
@@ -118,7 +136,10 @@ async def _world(
     )
     client = _Client()
     chat.joined(client.deliver)
-    made = await gems.create(name="Gem One", model="6 Luna", tools=["web_search"])
+    if again:
+        [made] = await gems.list_all()
+    else:
+        made = await gems.create(name="Gem One", model="6 Luna", tools=["web_search"])
     return _World(
         gems=gems,
         store=store,
