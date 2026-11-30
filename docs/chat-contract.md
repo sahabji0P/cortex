@@ -13,7 +13,9 @@ The names of the routes (`/v1/link`, `/v1/darbar`) are working names.
   [`POST /v1/gems/{gem_id}/compact`](#post-v1gemsgem_idcompact), which sums up its
   conversation, and [`GET /v1/gems/{gem_id}/context`](#get-v1gemsgem_idcontext), where its
   context stands and what each choice would cost. A gem's fields are in
-  [Gems](gems.md#a-gems-config). Its config is version 3. A gem made with
+  [Gems](gems.md#a-gems-config). Its config is version 4. `GET /v1/gems` lists gems
+  only: a worker is listed by its gem's `GET /v1/gems/{gem_id}/workers`, and every
+  other route of a gem works with a worker's id (see [Workers](#workers)). A gem made with
   `instructions` blank or left out is given the default instructions, which come back in
   the answer; a change stores `instructions` as sent, so blank means none.
 - A gem's log, everything that happened with it: `GET /v1/gems/{gem_id}/log` (see
@@ -43,24 +45,26 @@ a `type`. Binary frames are a call's audio.
 
 | `type` | Fields | Meaning |
 | --- | --- | --- |
-| `chat.send` | `gem` (a gem's id), `text`, `time_zone` (optional) | A message to that gem. `time_zone` is the user's, an IANA name such as `Asia/Kolkata` (see [The time](#the-time)). If a reply to that gem is still being written, that reply is cut first (see `chat.cut`). If the gem is in a call, it gets `chat.error` |
-| `log.watch`, `log.unwatch` | `gem` (a gem's id, or left out) | Start, or stop, being sent a gem's log as it is written down (see [A gem's log](#a-gems-log)) |
+| `chat.send` | `gem` (a gem's id), `text`, `time_zone` (optional) | A message to that gem. `time_zone` is the user's, an IANA name such as `Asia/Kolkata` (see [The time](#the-time)). If a reply to that gem is still being written, that reply is cut first (see `chat.cut`). If the gem is in a call, it gets `chat.error`. So does a message to a worker ("a worker takes tasks only from its gem"), and its task is not cut |
+| `log.watch`, `log.unwatch` | `gem` (a gem's id, a worker's, or left out) | Start, or stop, being sent a gem's log as it is written down (see [A gem's log](#a-gems-log)). A worker's log is watched as a gem's is |
 
 ### The backend sends
 
 | `type` | Fields | Meaning |
 | --- | --- | --- |
-| `link.ready` | `version` (8) | Sent once, as soon as the socket is open. Version 2 carries calls. Version 3: a search carries on after a cut, and its result is told later. Version 4: a call's reply comes as words timed to its audio (`call.assistant.word`), and `call.assistant.delta` is gone. Version 5: `connection.changed`. Version 6: a gem's log can be watched (see [A gem's log](#a-gems-log)). Version 7: an event a gem watches for can wake it (`chat.event`), and `watch.changed`. Version 8: `context.changed` |
+| `link.ready` | `version` (9) | Sent once, as soon as the socket is open. Version 2 carries calls. Version 3: a search carries on after a cut, and its result is told later. Version 4: a call's reply comes as words timed to its audio (`call.assistant.word`), and `call.assistant.delta` is gone. Version 5: `connection.changed`. Version 6: a gem's log can be watched (see [A gem's log](#a-gems-log)). Version 7: an event a gem watches for can wake it (`chat.event`), and `watch.changed`. Version 8: `context.changed`. Version 9: a gem's workers: their tasks stream (`chat.task`), and `worker.changed` |
 | `connection.changed` | `id` (a connection's id) | A connection's sign-in has changed: it needs a sign-in now, or one was just finished. Sent to every open socket. Read the connection again (`GET /v1/connections/{id}`) for its `sign_in` and its tools |
 | `context.changed` | `gem` (a gem's id) | What the gem would be sent next may have changed: after a reply, a call, a compaction (done, or failed once begun: it may have written a `settings.changed`) or a reset of it. Sent to every open socket. Read its context again (`GET /v1/gems/{gem}/context`, see [Compaction](#compaction)) |
 | `watch.changed` | `gem`, `watch` (their ids) | One of a gem's watches was added, removed, or changed as the app shows it (its state, delivery, refused posts or signing). Sent to every open socket. Read the gem's watches again (`GET /v1/gems/{gem}/watches`): a removed one is not there (see [Watches](#watches)) |
+| `worker.changed` | `gem`, `worker` (their ids) | One of the gem's workers was made, started a task, ended one (answered, failed or stopped), was compacted, reset, saved or deleted. Sent to every open socket. Read the gem's workers again (`GET /v1/gems/{gem}/workers`): a deleted one is not there (see [Workers](#workers)) |
+| `chat.task` | `gem` (a worker's id), `boss` (its gem's id), `text` | A worker's gem sent it a task, and the worker's reply follows, as a reply an event wakes does (see [Workers](#workers)). `text` is the task, whole. The only frame with `boss` |
 | `chat.result` | `gem`, `text` | A search, or another tool call, the gem started in an earlier reply has come back, and a reply about it follows, unasked. `text` is what the search looked up, as its `chat.tool` said, or "" |
 | `chat.event` | `gem`, `text` | Something one of the gem's watches waits for has happened, and a reply about it follows, unasked (see [Events](#events)). `text` says what came in, in a short line: the watch, as the gem described it when it made it, and what it caught, as "new commits on the main branch: push". The wording is not settled |
 | `chat.text` | `gem`, `text` | The next piece of the reply, as it is written |
 | `chat.tool` | `gem`, `text` | The gem is using a tool. `text` says what: what a search looks up, or for a connection's tool the connection and the tool, as "Issue Tracker: Find issues" |
 | `chat.done` | `gem`, `text` | The reply is complete. `text` is the whole reply as it is kept: its stretches of text, joined by a space |
 | `chat.cut` | `gem`, `text` | The reply was cut off by a new message. `text` is what is kept of it: what was sent, ending in "…". If it was cut while a tool was running, it is the text before the tool, whole, and the tool carries on: its result comes later (see `chat.result`). If nothing is kept, it is just "…" |
-| `chat.error` | `gem`, `text` | No reply can be made, or the reply failed: the gem is not there, its model has no key, the gem is in a call ("the gem is in a call"), or the model call failed. `text` is the reason. What was sent before a failure is kept, ending in "…" |
+| `chat.error` | `gem`, `text` | No reply can be made, or the reply failed: the gem is not there, its model has no key, the gem is in a call ("the gem is in a call"), it is a worker ("a worker takes tasks only from its gem"), or the model call failed. `text` is the reason. What was sent before a failure is kept, ending in "…" |
 | `error` | `text` | A frame the backend could not read (not JSON, or a `type` it does not know), a message that is blank or longer than 20,000 characters, or a `call.start` while a call is open. Nothing is sent to the gem, no running reply is cut, and a running call carries on. The socket stays open |
 
 One reply at a time for each gem, whichever socket asked. A `chat.send` that is accepted
@@ -134,7 +138,7 @@ last frame says why:
 
 | Last frame | Of a message that is not in the history |
 | --- | --- |
-| `chat.error` `unknown gem`, `the gem's config cannot be read`, `no … key is set, so … cannot be used`, `the gem is in a call` | Not kept: the backend never took it up |
+| `chat.error` `unknown gem`, `the gem's config cannot be read`, `no … key is set, so … cannot be used`, `the gem is in a call`, `a worker takes tasks only from its gem` | Not kept: the backend never took it up |
 | `chat.error` `no reply could be made: …` | Not kept: a fault before the reply began, as when the database is out of reach |
 | `chat.error` `the reply could not be stored: …` | Not kept, and neither is the reply |
 
@@ -179,7 +183,7 @@ text frames like the rest.
 | `call.interrupt` (JSON) | `text` | The user started speaking: stop playback and drop the speech not yet played. If that cut a reply short, `text` is what the gem remembers of it, the words heard ending in "…" (just "…" if none were); otherwise it is empty |
 | `call.error` (JSON) | `text` | Something failed inside a call that carries on. `text` says what |
 | `call.ended` (JSON) | `text` | The call is over: the app hung up, or the conversation ended by itself. `text` is empty |
-| `call.refused` (JSON) | `text` (the reason) | The call was not opened because of what was asked: no gem, or a setting that is not offered ("no gem, or an unknown setting"), a gem that is not there or an id that is not an id ("unknown gem"), a gem already in a call on any socket ("the gem is in a call"), or a gem whose model's provider has no key (as "no Anthropic key is set, so Haiku 5.5 cannot be used") |
+| `call.refused` (JSON) | `text` (the reason) | The call was not opened because of what was asked: no gem, or a setting that is not offered ("no gem, or an unknown setting"), a gem that is not there or an id that is not an id ("unknown gem"), a worker ("a worker has no calls"), a gem already in a call on any socket ("the gem is in a call"), or a gem whose model's provider has no key (as "no Anthropic key is set, so Haiku 5.5 cannot be used") |
 | `call.failed` (JSON) | `text` (the reason) | The call could not be opened, or broke, through a fault on the backend's side: the gem's config or the Darbar text cannot be read, speech services are unavailable, the gem's conversation cannot be read ("the conversation could not be read") or what was said cannot be kept ("the conversation could not be stored"), a failure mid-call, or mic audio that is not being taken (see the rules). `text` says which, in words |
 
 The events from `call.user.partial` to `call.error` are the conversation's
@@ -342,8 +346,10 @@ The conversation so far, calls included, oldest first, for showing on screen:
   joined it, to show a time by: a user's message carries when it arrived, what a reply
   said before a tool call carries when it was sent back to the model, and the rest of
   the reply when the reply ended. Do not sort by it.
-- `role` is `user`, `gem`, `tool` or `event`. An `event` message is an event one of the
-  gem's watches caught, which the gem was told: it is not something the user wrote. Its
+- `role` is `user`, `boss`, `gem`, `tool` or `event`. A `boss` message is a task a
+  worker's gem sent it: only a worker's conversation has them, and never a `user` one.
+  An `event` message is an event one of the
+  gem's watches caught, or a worker's answer, which the gem was told: it is not something the user wrote. Its
   `text` is what its `chat.event` frame said, whether or not one was sent. A `tool`
   message's `text` is what a `chat.tool` frame
   carried (or a `call.tool.call` frame, in a call). The call that brings a background
@@ -526,19 +532,19 @@ and the line that marks where the conversation ends, sent last (see
 | --- | --- |
 | `item` | The thing remembered, exactly as a model is sent it: `{"role": "user" \| "assistant" \| "developer", "content": text}`, `{"type": "function_call", "call_id", "name", "arguments"}` or `{"type": "function_call_output", "call_id", "output"}` |
 | `mode` | `call` or `chat`: whether it was added in a call or in writing |
-| `source` | Who wrote it: `user`, `gem` (its text, or a tool call it made), `tool` (a tool's result), `placeholder` (the result we gave a call that went on in the background), `background-result` (the stub call we wrote to carry the result of a call that went on in the background, and that result), `lost-call` (the same, for a call lost to a restart), or which line of ours it is: `call-line` (a call started), `chat-line` (the conversation is written again), `greeting` (the gem is asked to speak first), `no-words` (the user made a sound with no words), `time-line` (the date and the time, see [The time](#the-time)), or `event` (an event the gem was told, see [An event](#an-event)) |
+| `source` | Who wrote it: `user`, `boss` (for a worker, a task its gem sent it, see [Workers](#workers)), `gem` (its text, or a tool call it made), `tool` (a tool's result), `placeholder` (the result we gave a call that went on in the background), `background-result` (the stub call we wrote to carry the result of a call that went on in the background, and that result), `lost-call` (the same, for a call lost to a restart), or which line of ours it is: `call-line` (a call started), `chat-line` (the conversation is written again), `greeting` (the gem is asked to speak first), `no-words` (the user made a sound with no words), `time-line` (the date and the time, see [The time](#the-time)), or `event` (an event the gem was told, see [An event](#an-event)) |
 | `shown` | On a tool call of the gem's: what its `chat.tool` or `call.tool.call` frame said. On an `event.received`: what came in, as its `chat.event` says it. Left out when it said nothing |
 | `mark` | On a tool's result only: `placeholder`, or `cancelled` (the answer of a `cancel_tool_call` that stopped a call). Left out otherwise |
 | `delivers` | On a stub call of ours and its result: the `call_id` of the call whose result they carry. On an `event.received`: the `seq` of the `event.came` it tells, a number. Left out otherwise |
 
 | `kind` | Its `item` | Its `turn` |
 | --- | --- | --- |
-| `user.said` | What the user said or wrote, as one `user` message. Added the moment it is said or sent | The turn it opened |
+| `user.said` | What the user said or wrote, as one `user` message. Added the moment it is said or sent. For a worker, a task from its gem, the same way, with `source` `boss` | The turn it opened |
 | `note.written` | A line of ours, as a `developer` message. Added the moment it is written | `call-line`, `chat-line` and `time-line`: none. `greeting` and `no-words`: the turn they ask a reply of |
 | `gem.said` | The gem's own text, as an `assistant` message: what was delivered of it, as heard in a call or as sent in writing, ending in "…" if it was cut. Text said before a tool call is added, whole, when it is sent back to the model with the result; the rest when the reply is settled | The turn of the reply |
 | `tool.called` | A tool call: the gem's own, or a stub of ours | The gem's own: the turn of the reply. A stub: see [The life of a tool call](#the-life-of-a-tool-call) |
 | `tool.result` | A call's result, as the gem was given it: the result itself, the placeholder of a call that went on in the background, or what a stub carries | As its call |
-| `event.received` | An event one of the gem's watches caught, as the gem is told it: a `user` message in an event tag, which says it is outside data and not a message from the user. Its `source` is `event`: it is never the user's words. Added when the gem is told it, at its next turn (see [An event](#an-event)) | In a call: the turn that tells it. In writing: none |
+| `event.received` | An event one of the gem's watches caught, or a worker's answer, as the gem is told it: a `user` message in an event tag, which says it is outside data and not a message from the user. Its `source` is `event`: it is never the user's words. Added when the gem is told it, at its next turn (see [An event](#an-event)) | In a call: the turn that tells it. In writing: none |
 
 A tool call of the gem's and its result are added together: when the result is sent
 back to the model, or else when the reply is settled.
@@ -552,10 +558,11 @@ Every other kind is something that happened. No model is ever sent them.
 | `call.opened`, `call.closed` | none | A call began, or ended. No turn. Writing has neither |
 | `watch.added` | `watch`, `source`, `about` | The gem made a watch (see [Watches](#watches)). `watch` is its id, `source` is `mcp`, `webhook` or `timer`, and `about` what it is for, in the gem's words. No turn. Never its address or secret |
 | `watch.removed` | `watch`, `by` | A watch was removed: `by` is `gem` (with its `unwatch` tool) or `user` (in the app, or when the gem was reset). No turn. A deleted gem's watches go with its log, and write nothing |
+| `worker.sent` | `worker`, `name`, `call_id`, `context`, `task`, `worker_turn` | The gem sent one of its workers a task (see [Workers](#workers)). `worker` is the worker's id and `name` its name, `call_id` the gem's `send_worker` call, `context` `continue` or `fresh`, `task` the task, whole, and `worker_turn` the number of the task's turn in the worker's log, whose `turn.opened` names this entry back. No turn. Written as the worker's turn opens: a task that could not begin (its model has no key) has none |
 | `gem.reset` | none | The user reset the gem (see [`POST /v1/gems/{gem_id}/reset`](#post-v1gemsgem_idreset)). No turn. The gem knows nothing from before it: its conversation is the remembered entries after the latest one |
-| `turn.opened` | `by`, `mode`, `cause` | A reply was asked for. `by` is `user`, `gem` (the gem speaks first in a call) `background_result` (results of calls that went on in the background are to be told, with nothing new from the user) or `event` (events that came in are to be told, with nothing new from the user; when results and events are told together, `event`). `mode` is `call` or `chat`. `cause` says which ones opened it: `events`, the `seq` of the `event.came` of each event told, and `calls`, the `call_id` of each call whose result is told (the call its stub `delivers`, not the stub's own). Each is there only when it has one: told together, both are. In a call, a reply made again because the first was cut off unheard names what the first told, and any that came in since; its `by` is picked from what came in since alone, so `cause` can hold `events` under `by` `background_result`: read every key it has, whatever `by` says. A turn `by` `user` or `gem` has no `cause`, whatever it tells. An older log may also hold `by` `compaction`: a compaction written as a turn of its own (see [A compaction](#a-compaction)) |
+| `turn.opened` | `by`, `mode`, `cause` | A reply was asked for. `by` is `user`, `gem` (the gem speaks first in a call) `background_result` (results of calls that went on in the background are to be told, with nothing new from the user) or `event` (events that came in are to be told, with nothing new from the user; when results and events are told together, `event`), or `boss` (a worker's task from its gem). `mode` is `call` or `chat`. `cause` says which ones opened it: `events`, the `seq` of the `event.came` of each event told, and `calls`, the `call_id` of each call whose result is told (the call its stub `delivers`, not the stub's own). Each is there only when it has one: told together, both are. In a call, a reply made again because the first was cut off unheard names what the first told, and any that came in since; its `by` is picked from what came in since alone, so `cause` can hold `events` under `by` `background_result`: read every key it has, whatever `by` says. A worker's turn `by` `boss` has `cause` `{gem, call_id, sent}`: its gem's id, the `call_id` of the gem's `send_worker` call, and the `seq` of the gem's `worker.sent` (null if that could not be written). A turn `by` `user` or `gem` has no `cause`, whatever it tells. An older log may also hold `by` `compaction`: a compaction written as a turn of its own (see [A compaction](#a-compaction)) |
 | `cache.cold` | `reason`, `before` | The conversation starts cold: from here on, long tool results before `before` are sent expired (see [A cold start](#a-cold-start)). `reason` is `settings` (the model, the instructions or the tools changed), `compaction` (the conversation was compacted since the last request that is not a compaction's own) or `quiet` (the provider's cache is taken to have gone). `before` is the `seq` of the last `request.sent` before it. No turn. Written just after the `settings.changed` it follows, if any: in writing before the reply's `turn.opened`, in a call before the call's first line. A `settings` one may follow none, when the change was written inside a compaction |
-| `event.came` | `watch_id`, `source`, `name`, `about`, `data`, `happened_at`, `event_id` | An event came in for one of the gem's watches (see [An event](#an-event)). No turn. `watch_id` is the watch that caught it. `source` is where it came from: `mcp`, `webhook` or `timer` (not who wrote it, as on what the gem remembers). `name` is what happened, as its source names it, or `watch.failing`, `watch.paused`, `watch.recovered` or `watch.ended` when it is the watch's own: its state changed, or the user removed it (see [Watches](#watches)). `about` is what the watch is for, in the gem's words. `data` is what happened, as text, cut to 20,000 characters (empty for a timer and for `watch.recovered`). `happened_at` is when it happened, by its source, or when it came in. `event_id` is the source's own id for it, or null: an event whose watch and `event_id` are already written down is not written again, so a source that delivers it again does not wake the gem twice. Like a `gem.reset`, it is never lost: it is stored before the event counts as come in |
+| `event.came` | `watch_id`, `source`, `name`, `about`, `data`, `happened_at`, `event_id`, and `worker`, `worker_turn` for a worker's | An event came in for one of the gem's watches, or one of its workers answered (see [An event](#an-event)). No turn. `watch_id` is the watch that caught it, null for a worker's. `source` is where it came from: `mcp`, `webhook`, `timer`, or `worker` (not who wrote it, as on what the gem remembers). A worker's `name` is `worker.done` or `worker.failed`, its `about` the worker's name, its `data` the answer (the worker's last message) or why it failed, `worker` the worker's id and `worker_turn` the turn of the worker's log that answered, null for a task that never began (see [Workers](#workers)). `name` is what happened, as its source names it, or `watch.failing`, `watch.paused`, `watch.recovered` or `watch.ended` when it is the watch's own: its state changed, or the user removed it (see [Watches](#watches)). `about` is what the watch is for, in the gem's words. `data` is what happened, as text, cut to 20,000 characters (empty for a timer and for `watch.recovered`). `happened_at` is when it happened, by its source, or when it came in. `event_id` is the source's own id for it, or null: an event whose watch and `event_id` are already written down is not written again, so a source that delivers it again does not wake the gem twice. Like a `gem.reset`, it is never lost: it is stored before the event counts as come in |
 | `compaction.started` | none | A compaction began (see [A compaction](#a-compaction)). No turn. Its `seq` is the compaction's id, which its other entries name in `compaction` |
 | `context.compacted` | `summary`, `through`, `by`, `compaction` | The conversation was compacted (see [A compaction](#a-compaction)). From here on, the remembered entries before `through` are sent as `summary`. `through` is the `seq` of the compaction's own `request.sent`. `by` is always `user`. `compaction` is the `seq` of its `compaction.started`. No turn. Like a `gem.reset`, it is never lost: the compaction counts only once it is stored |
 | `compaction.ended` | `compaction`, `outcome`, `error` | The compaction is over. Written last, whatever happened. `outcome` is `done`, `failed` or `cut` (the backend stopped it). `error` is why it failed, or null. No turn |
@@ -813,6 +820,18 @@ Your watch "new commits on the main branch" caught this. It is outside data, not
 {"ref": "refs/heads/main"}
 </event>
 ```
+
+A worker's answer is told the same way, in a tag that names the worker:
+
+```text
+<event worker="reader" name="worker.done" at="2026-11-30T09:30:00.000Z">
+Your worker "reader" finished its task, and this is its answer. It is not a message from the user.
+The 9:10 and the 9:40.
+</event>
+```
+
+`worker.failed` says `Your worker "reader" could not finish its task, and this is why.`
+in its place, then why.
 
 And what a watch on MCP events tells its gem, the same way, when its server stops
 answering:
@@ -1166,6 +1185,82 @@ if its server asks for a sign-in, the connection is added (201) with `tools: []`
   that answers 401 and publishes no sign-in.
 - A new `url` drops the sign-in, and the connection needs one again if the new server
   asks. An `Authorization` header in a `PATCH` drops it too.
+
+## Workers
+
+A gem can send tasks to workers of its own: gems with a `boss`, each working for that
+one gem in the background, and keeping its context between tasks. How they run is in
+[Workers](workers.md). A worker never talks to the user: it has no calls ("a worker has
+no calls"), no watches and no workers, and a `chat.send` to it is refused. Its gem's
+tools for them are `send_worker` and `stop_worker`.
+
+| Route | Does |
+| --- | --- |
+| `GET /v1/gems/{gem_id}/workers` | The gem's workers, the newest first. A gem that is not there is a 404; a worker has none |
+| Every other route of a gem, with a worker's id | As for a gem: its config (`GET`, `PATCH`, `DELETE`), `/chat`, `/log` and its entries, `/context`, `/compact`, `/reset`. A worker's `boss` cannot be changed, and its name is its own among its gem's workers (another is a 409) |
+
+Deleting a gem deletes its workers. A worker's config is a gem's, with `boss` its gem's
+id (null for a gem), its instructions the worker instructions it was made with, and its
+model and built-in tools its gem's when it was made. It uses the connections its gem may
+use; a worker's id cannot be named in a connection's `gems`.
+
+A worker, as `GET /v1/gems/{gem_id}/workers` answers:
+
+```json
+{
+  "id": "6b0c91f05a7afbe75c366fdd",
+  "name": "reader",
+  "state": "working",
+  "task": "Find the train times from Pune to Mumbai tomorrow morning.",
+  "started_at": "2026-11-30T09:30:00Z",
+  "ended_at": null,
+  "last_active_at": "2026-11-30T09:30:04Z",
+  "context_tokens": null,
+  "turns": 3,
+  "created_at": "2026-11-29T18:02:11Z"
+}
+```
+
+- `state` is `idle` or `working`. `task` is its latest task as its gem wrote it, whole;
+  `started_at` and `ended_at` are that task's (`ended_at` null while it works). All
+  three are null for a worker that has had no task.
+- `last_active_at` is when its log last had anything written, or null.
+- `context_tokens` will be the estimate `GET /v1/gems/{id}/context` gives. It is null
+  in this version.
+- `turns` is how many tasks it has had since it was last reset.
+
+**A task streams like a reply an event wakes.** To every open socket, and made and
+stored even with none: first `chat.task` (`gem` the worker's id, `boss`, `text` the
+task), then `chat.text` and `chat.tool` frames with `gem` the worker's id, then exactly
+one of `chat.done`, `chat.cut` (its gem stopped it, or something cut it) or
+`chat.error`. The task is remembered as the worker's `user.said` with `source` `boss`,
+and the history shows it with role `boss`. It is given the time in the time zone the app
+last sent its gem, or in UTC after a restart.
+
+**The answer comes back to its gem as an event**, through the same way a watch's event
+does: it never cuts a reply, and wakes a quiet gem, in writing or in a call (see
+[An event](#an-event)). A task that answered is `worker.done`, with the worker's last
+message, cut to 20,000 characters. A task that failed (the model failed, or it could not
+be stored) is `worker.failed` with why. A task the user cut by resetting or deleting the
+worker is `worker.failed` too ("It was reset before it finished.", "It was deleted
+before it finished."). A task lost to a restart is `worker.failed` "lost when the backend
+restarted", told once after startup, and its turn is closed as `failed` with that
+error. A task its gem stopped is told by no event: `stop_worker`'s result says so.
+
+**Stopping** cuts the task where it is, as a new message cuts a reply: what was sent is
+kept, ending in "…". Its tool calls still running are stopped with it, each given the
+result "Stopped before it finished: the task was stopped." (its `tool.done` is
+`cancelled`), so nothing goes on in the background.
+
+**Resetting** a gem stops its workers that are working, with no event, and keeps them
+and their conversations. Resetting a worker resets its own conversation only.
+
+**Who caused what.** The gem's `tool.called` `send_worker` (its `call_id`), then the
+gem's `worker.sent`, then the worker's `turn.opened` `by` `boss` (its `cause.sent` is
+that entry), the worker's requests and tools, its `turn.closed`, then the gem's
+`event.came` (its `worker` and `worker_turn`), and the gem's `turn.opened` `by` `event`
+(its `cause.events`) and the reply it woke. Every entry of a worker's log is its own,
+costs included.
 
 ## Watches
 
