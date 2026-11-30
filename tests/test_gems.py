@@ -115,6 +115,13 @@ def _stored(**fields: Any) -> dict[str, Any]:
     }
 
 
+def _put(docdb: _DocDBFake, **fields: Any) -> dict[str, Any]:
+    """A config `_stored` makes, put in the database as if saved before."""
+    document = _stored(**fields)
+    docdb.documents[document["_id"]] = document
+    return document
+
+
 async def test_a_gem_is_stored_and_read_back_as_it_was_made() -> None:
     gems, docdb = _gems()
 
@@ -187,10 +194,9 @@ def test_every_tool_a_gem_can_be_given_is_a_tool_there_is() -> None:
 async def test_a_time_the_database_hands_back_without_a_zone_is_read_as_utc() -> None:
     # The database keeps no zone. A client sent a time without one cannot read it.
     gems, docdb = _gems()
-    document = _stored(
-        created_at=datetime(2026, 11, 17, 8, 0), updated_at=datetime(2026, 11, 17, 9, 30)
+    document = _put(
+        docdb, created_at=datetime(2026, 11, 17, 8, 0), updated_at=datetime(2026, 11, 17, 9, 30)
     )
-    docdb.documents[document["_id"]] = document
 
     read = await gems.get(str(document["_id"]))
     (listed,) = await gems.list_all()
@@ -203,8 +209,7 @@ async def test_a_time_the_database_hands_back_without_a_zone_is_read_as_utc() ->
 async def test_a_stored_gem_with_a_tool_that_has_gone_still_loads_and_can_be_changed() -> None:
     # The tool is only left out when a call opens. The config keeps what it was given.
     gems, docdb = _gems()
-    document = _stored(tools=["web_search", "weather"])
-    docdb.documents[document["_id"]] = document
+    document = _put(docdb, tools=["web_search", "weather"])
 
     read = await gems.get(str(document["_id"]))
     changed = await gems.update(str(document["_id"]), {"name": "Gem Three"})
@@ -230,8 +235,7 @@ async def test_a_gem_cannot_be_given_a_model_that_does_not_exist() -> None:
 async def test_a_stored_gem_whose_model_has_gone_is_answered_by_the_default() -> None:
     # One gem saved before a model was dropped must not stop every gem being listed.
     gems, docdb = _gems()
-    document = _stored(model="GPT-2")
-    docdb.documents[document["_id"]] = document
+    document = _put(docdb, model="GPT-2")
 
     read = await gems.get(str(document["_id"]))
     listed = await gems.list_all()
@@ -272,12 +276,12 @@ async def test_an_update_is_checked_like_a_new_gem() -> None:
 async def test_gems_are_listed_in_the_order_they_were_made_whatever_was_changed_since() -> None:
     gems, docdb = _gems()
     for name, made, changed in (("Second", 2, 9), ("Third", 3, 3), ("First", 1, 5)):
-        document = _stored(
+        _put(
+            docdb,
             name=name,
             created_at=datetime(2026, 11, made, tzinfo=UTC),
             updated_at=datetime(2026, 11, changed, tzinfo=UTC),
         )
-        docdb.documents[document["_id"]] = document
 
     assert [gem.name for gem in await gems.list_all()] == ["First", "Second", "Third"]
 
@@ -354,8 +358,7 @@ def test_a_version_1_config_gains_what_version_2_added_with_nothing_chosen() -> 
 
 async def test_a_version_1_config_is_stored_in_the_new_shape_once_it_is_changed() -> None:
     gems, docdb = _gems()
-    document = _stored(version=1)
-    docdb.documents[document["_id"]] = document
+    document = _put(docdb, version=1)
 
     await gems.update(str(document["_id"]), {"description": "Keeps the accounts."})
 
@@ -405,8 +408,7 @@ async def test_an_older_gem_with_long_instructions_still_loads_and_can_be_change
     # or the whole list of gems fails with it.
     gems, docdb = _gems()
     own = "x" * 19_900
-    document = _stored(version=2, instructions=own)
-    docdb.documents[document["_id"]] = document
+    document = _put(docdb, version=2, instructions=own)
 
     (listed,) = await gems.list_all()
     renamed = await gems.update(str(document["_id"]), {"name": "Gem Three"})
