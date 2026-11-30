@@ -6,8 +6,8 @@ Everything a gem has works for it: its stored conversation, its log, its cache a
 start, its compaction, its cost. It belongs to one boss, never talks to the user, has
 no calls, no watches and no workers of its own, and keeps its context between tasks.
 
-A gem that is not a worker has two tools for its workers (`tools_for`), in a call and in
-writing:
+A gem that is not a worker has these tools for its workers (`tools_for`), in a call and
+in writing:
 
 - `send_worker` sends one a task. A name the gem has not used yet makes a new worker,
   with the worker instructions and the gem's model and built-in tools as they are then.
@@ -19,6 +19,9 @@ writing:
 - `stop_worker` stops one: its task is cut where it is, as a new message cuts a reply,
   and its tool calls still running are stopped with it. Its boss is told by the tool's
   result, and by no event.
+- `workers` lists them: each one's name, whether it works, its latest task (the first
+  line), the estimated size of its context, and when it was last active. Never its
+  cache or its cost.
 
 Before a task that is not `fresh`, a worker past `WORKER_COMPACT_OVER` estimated tokens
 is compacted by itself (`auto`), as `compact` compacts it (`boss`), with the compaction
@@ -57,6 +60,7 @@ from bson import ObjectId
 from pydantic import ValidationError
 
 from app.core.errors import ConflictError, NotFoundError
+from app.core.times import ago
 from app.entities.compaction import WORKER_COMPACT_OVER, Compacted
 from app.entities.conversation_ent import ConversationEntityClass, Settled
 from app.entities.conversation_store import ConversationStoreClass
@@ -199,6 +203,8 @@ class WorkerState:
     last_active_at: datetime | None
     # How many tasks it has had since it was last reset.
     turns: int
+    # The estimated size of its context, as `GET /context` gives it. None if not known.
+    context_tokens: int | None
 
 
 _SEND_WORKER = ToolSpec(
@@ -236,6 +242,15 @@ _SEND_WORKER = ToolSpec(
         "required": ["worker", "task", "context"],
         "additionalProperties": False,
     },
+)
+
+_WORKERS = ToolSpec(
+    name="workers",
+    description=(
+        "List your workers: whether each is working, its latest task, how much it holds "
+        "(its context, in tokens), and when it was last active."
+    ),
+    parameters={"type": "object", "properties": {}, "additionalProperties": False},
 )
 
 _STOP_WORKER = ToolSpec(
@@ -301,7 +316,7 @@ class WorkerEntityClass:
         self._listeners.discard(listener)
 
     def tools_for(self, gem: GemConfig) -> list[Tool]:
-        """The gem's tools for its workers: `send_worker` and `stop_worker`. A worker has none.
+        """The gem's tools for its workers: to send, stop and list them. A worker has none.
 
         Bad arguments raise, with words the gem can act on. A refusal is the result.
         """
@@ -317,6 +332,9 @@ class WorkerEntityClass:
         async def stop_worker(arguments: str) -> str:
             return await self._stop(gem, _arguments(arguments))
 
+        async def workers(arguments: str) -> str:
+            return _listed(await self.list_for(str(gem.id)))
+
         return [
             Tool(
                 _SEND_WORKER,
@@ -327,6 +345,7 @@ class WorkerEntityClass:
             Tool(
                 _STOP_WORKER, stop_worker, shown=lambda arguments: f"Stopping {_named(arguments)}"
             ),
+            Tool(_WORKERS, workers, shown=lambda arguments: "Looking at its workers"),
         ]
 
     async def list_for(self, boss_id: str) -> list[WorkerState]:
@@ -459,12 +478,8 @@ class WorkerEntityClass:
             return
         by: CompactedBy = "boss"
         if context != "compact":
-            try:
-                tokens = (await self._compactions.context(key)).tokens
-            except Exception:
-                _log.warning("worker %s: its context could not be measured", key, exc_info=True)
-                return
-            if tokens <= WORKER_COMPACT_OVER:
+            tokens = await self._tokens(key)
+            if tokens is None or tokens <= WORKER_COMPACT_OVER:
                 return
             by = "auto"
         try:
@@ -554,7 +569,18 @@ class WorkerEntityClass:
             ended_at=ended_at,
             last_active_at=None if last is None else last.at,
             turns=turns,
+            context_tokens=await self._tokens(str(worker.id)),
         )
+
+    async def _tokens(self, key: str) -> int | None:
+        """The estimated size of the worker's context, or None if it cannot be worked out."""
+        if self._compactions is None:
+            return None
+        try:
+            return (await self._compactions.context(key)).tokens
+        except Exception:
+            _log.warning("worker %s: its context could not be measured", key, exc_info=True)
+            return None
 
     async def _lost(self, worker: GemConfig) -> None:
         """Tell the boss of the worker's task lost to a restart, if it has one, and close it.
@@ -620,6 +646,33 @@ def _cut_off(running: _Running, why: str | None = None) -> None:
         running.why = why
     if running.turn is not None:
         running.turn.stop()
+
+
+def _listed(states: list[WorkerState]) -> str:
+    """A gem's workers, as the gem reads them."""
+    if not states:
+        return "You have no workers yet."
+    lines: list[str] = []
+    for state in states:
+        task = "No task yet." if state.task is None else f'Latest task: "{_first_line(state.task)}"'
+        size = (
+            "Context: not known."
+            if state.context_tokens is None
+            else f"Context: about {state.context_tokens:,} tokens."
+        )
+        active = (
+            "Not active yet."
+            if state.last_active_at is None
+            else f"Last active {ago(state.last_active_at)}."
+        )
+        lines.append(f"- {state.worker.name}: {state.state}. {task} {size} {active}")
+    return "\n".join(lines)
+
+
+def _first_line(text: str) -> str:
+    """The first line of a task, marked when there is more."""
+    lines = text.strip().splitlines() or [""]
+    return lines[0].strip() + (" …" if len(lines) > 1 else "")
 
 
 def _arguments(text: str) -> dict[str, Any]:

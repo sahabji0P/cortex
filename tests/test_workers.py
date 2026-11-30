@@ -10,6 +10,7 @@ import asyncio
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
@@ -19,7 +20,7 @@ from bson import ObjectId
 from app.core.errors import ConflictError, NotFoundError, UpstreamError
 from app.entities.compaction import WORKER_COMPACT_OVER, Compacted
 from app.entities.conversation_ent import ConversationEntityClass
-from app.entities.conversation_store import ConversationStoreClass
+from app.entities.conversation_store import ConversationStoreClass, LogEntry
 from app.entities.gem_ent import GemConfig, GemEntityClass
 from app.entities.gem_event import GemEvent
 from app.entities.gem_log import Cause
@@ -459,6 +460,7 @@ async def test_a_worker_is_offered_no_tools_for_workers() -> None:
     assert [tool.name for tool in world.workers.tools_for(world.boss)] == [
         "send_worker",
         "stop_worker",
+        "workers",
     ]
     assert world.workers.tools_for(worker) == []
 
@@ -495,6 +497,45 @@ async def test_a_gems_workers_are_listed_with_what_each_does() -> None:
     ]
     assert listed[0].started_at is not None and listed[0].ended_at is None
     assert idle.boss == str(world.boss.id)
+
+
+async def test_the_workers_tool_says_what_each_does_its_size_and_its_age() -> None:
+    world = await _world()
+    assert await world.tools().run("workers", "{}", show=print) == "You have no workers yet."
+    await world.gems.create_worker(world.boss, "idle one")
+    await world.send("reader", "Find the train times.\nThen the buses.")
+    await _until(lambda: len(world.turns) == 1)
+    reader = world.turns[0].task.worker
+    # Its log was last written to three minutes ago.
+    at = datetime.now(UTC) - timedelta(minutes=3, seconds=5)
+    await world.store.write([LogEntry(gem_id=reader.id, kind="gem.reset", seq=0, at=at)])
+    world.compactions.tokens = 12_400
+
+    listed = await world.tools().run("workers", "{}", show=print)
+
+    assert listed.splitlines() == [
+        '- reader: working. Latest task: "Find the train times. …" Context: about 12,400 '
+        "tokens. Last active 3 minutes ago.",
+        "- idle one: idle. No task yet. Context: about 12,400 tokens. Not active yet.",
+    ]
+    # Size and age only: never the cache or a cost.
+    assert "cache" not in listed and "$" not in listed
+    states = await world.workers.list_for(str(world.boss.id))
+    assert [state.context_tokens for state in states] == [12_400, 12_400]
+
+
+async def test_a_workers_size_that_cannot_be_worked_out_is_not_known() -> None:
+    world = await _world()
+    await world.gems.create_worker(world.boss, "reader")
+
+    async def fails(gem_id: str) -> Any:
+        raise RuntimeError("the store is out of reach")
+
+    world.compactions.context = fails
+
+    [state] = await world.workers.list_for(str(world.boss.id))
+    assert state.context_tokens is None
+    assert "Context: not known." in await world.tools().run("workers", "{}", show=print)
 
 
 async def test_the_service_lists_a_gems_workers_and_hands_out_a_workers_boss() -> None:
