@@ -48,11 +48,13 @@ from app.config import settings
 from app.core.errors import InvalidError, NotFoundError, UpstreamError
 from app.core.times import UtcDatetime
 from app.entities.gem_ent import GemEntityClass
+from app.entities.gem_event import EventSink, GemEvent
 from app.entities.model import ToolSpec
 from app.entities.tools import Tool
 
 __all__ = [
     "SIGN_IN_CALLBACK_PATH",
+    "SIGN_IN_START_PATH",
     "Connection",
     "ConnectionEntityClass",
     "ConnectionEvent",
@@ -96,6 +98,9 @@ _OFFERED_MAX = 100
 # Where the user's browser comes back to this backend after a sign-in, under
 # `settings.backend_url`. The route is defined in `app/routers/connections`.
 SIGN_IN_CALLBACK_PATH = "/v1/connections/sign-in/callback"
+# Where the user's browser begins a sign-in to a connection, for the link a gem is given:
+# it never runs out, and each visit begins a new sign-in.
+SIGN_IN_START_PATH = "/v1/connections/{connection_id}/sign-in/start"
 # How long a sign-in that was begun may take to come back.
 _SIGN_IN_SECONDS = 600.0
 # How long before a pass runs out it is renewed, when it can be.
@@ -263,6 +268,9 @@ class Connection(BaseModel):
     oauth_client: McpRegistration | None = None
     # The pass. None: a sign-in is needed.
     oauth_tokens: McpTokens | None = None
+    # The gems a call of whose was refused for a sign-in, since the last one: they are
+    # told when the user signs in, and no other gem is. Never sent out of this backend.
+    refused_gems: list[str] = Field(default_factory=list[str])
 
     @property
     def server(self) -> McpServer:
@@ -364,6 +372,12 @@ def _usable(registration: McpRegistration, auth: McpAuthServer, redirect_uri: st
         and registration.issuer == auth.issuer
         and (not expires or expires > time.time())
     )
+
+
+def sign_in_link(connection_id: ObjectId) -> str:
+    """The address the user's browser begins a sign-in to a connection at. It never runs out."""
+    path = SIGN_IN_START_PATH.format(connection_id=connection_id)
+    return f"{settings.backend_url.rstrip('/')}{path}"
 
 
 def offered_name(key: str, tool: str) -> str:
@@ -552,11 +566,18 @@ class ConnectionEntityClass:
     """Add, read, change and remove connections, and say which tools a gem is offered."""
 
     def __init__(
-        self, *, docdb: DocDBAdapterClass, mcp: McpAdapterClass, gems: GemEntityClass
+        self,
+        *,
+        docdb: DocDBAdapterClass,
+        mcp: McpAdapterClass,
+        gems: GemEntityClass,
+        events: EventSink | None = None,
     ) -> None:
         self._docdb = docdb
         self._mcp = mcp
         self._gems = gems
+        # Where a sign-in is told to the gems whose calls it refused. None: no gem is.
+        self._events = events
         # Sign-ins begun and not yet come back, by their `state`. Kept in memory only:
         # one lost to a restart is begun again.
         self._pending: dict[str, _Pending] = {}
@@ -648,8 +669,9 @@ class ConnectionEntityClass:
         moved = Connection.model_validate({**before.model_dump(by_alias=True), **fields})
         new_address = moved.url != before.url
         if new_address or (moved.own_authorization and before.oauth is not None):
-            fields |= dict.fromkeys(_SIGN_IN)
-            moved = moved.model_copy(update=dict.fromkeys(_SIGN_IN))
+            dropped: dict[str, Any] = {**dict.fromkeys(_SIGN_IN), "refused_gems": []}
+            fields |= dropped
+            moved = moved.model_copy(update=dropped)
         asked = None
         if new_address or moved.headers != before.headers:
             asked = await self._ask(moved)
@@ -828,19 +850,22 @@ class ConnectionEntityClass:
             current = await self._docdb.get(Connection, filters={"id": pending.connection_id})
             if current is None or current.url != pending.url or current.own_authorization:
                 return moved
+            refused = current.refused_gems
             signed = current.model_copy(
                 update={
                     "oauth": pending.auth,
                     "oauth_client": pending.registration,
                     "oauth_tokens": tokens,
+                    "refused_gems": [],
                 }
             )
-            await self._store(signed, _SIGN_IN)
+            await self._store(signed, {*_SIGN_IN, "refused_gems"})
         await self._mcp.forget(current.server)
         try:
             listed = await self.on_server(signed, self._mcp.list_tools)
         except McpFailure as exc:
             self._tell(signed.id)
+            await self._wake(signed, refused)
             return SignInOutcome(
                 True,
                 f"Signed in to {signed.name}, but its tools could not be listed: {exc.reason}. "
@@ -851,6 +876,7 @@ class ConnectionEntityClass:
             if current is not None and current.url == signed.url:
                 await self._store(_with_tools(current, listed), _LISTED)
         self._tell(signed.id)
+        await self._wake(signed, refused)
         return SignInOutcome(True, f"Signed in to {signed.name}. You can go back to Cortex.")
 
     async def forget_gem(self, gem_id: str) -> None:
@@ -930,9 +956,16 @@ class ConnectionEntityClass:
                 # one is called: its sign-in is found now.
                 if not now.signs_in and not await self._learn_sign_in(now, exc.challenge):
                     raise
-                # Said plainly, so the gem can tell the user why, and what to do.
+                await self._refused(now, gem)
+                # Said plainly, so the gem can tell the user why, and what to do. The gem
+                # is told when the user has signed in.
                 again = " again" if now.oauth_client is not None else ""
-                return f"This tool needs the user to sign in to {now.name}{again}."
+                return (
+                    f"This tool needs the user to sign in to {now.name}{again}. Give them "
+                    f"this link to sign in: {sign_in_link(now.id)} In a call, do not read "
+                    f"the link out: tell them to sign in to {now.name} from Connections "
+                    "in Cortex."
+                )
             text = _cut(result.text)
             if result.is_error:
                 return f"The tool failed: {text}" if text else "The tool failed."
@@ -1007,6 +1040,42 @@ class ConnectionEntityClass:
             if exc.sign_in_needed:
                 await self._mark(renewed, tokens)
             raise
+
+    async def _refused(self, connection: Connection, gem: str) -> None:
+        """A call of this gem's was refused for a sign-in: it is told when the user signs in."""
+        async with self._lock(connection.id):
+            current = await self._docdb.get(Connection, filters={"id": connection.id})
+            if current is None or current.url != connection.url or gem in current.refused_gems:
+                return
+            refused = current.model_copy(update={"refused_gems": [*current.refused_gems, gem]})
+            await self._store(refused, {"refused_gems"})
+
+    async def _wake(self, connection: Connection, gems: Sequence[str]) -> None:
+        """Tell these gems the user has signed in to the connection, as an event.
+
+        Each is woken by it, and can make the call that was refused. A gem the connection
+        is no longer open to, or that is not there any more, is passed by.
+        """
+        if self._events is None:
+            return
+        at = datetime.now(UTC)
+        for gem in gems:
+            if not connection.enabled or (connection.gems != "all" and gem not in connection.gems):
+                continue
+            event = GemEvent(
+                gem_id=ObjectId(gem),
+                watch_id=None,
+                source="connection",
+                name="connection.signed_in",
+                about=connection.name,
+                data=f"The user signed in to {connection.name}.",
+                at=at,
+                event_id=f"connection.signed_in:{connection.id}:{at.isoformat()}",
+            )
+            try:
+                await self._events.arrived(event)
+            except Exception:
+                _log.warning("gem %s could not be told of a sign-in", gem, exc_info=True)
 
     async def _learn_sign_in(self, connection: Connection, challenge: McpChallenge | None) -> bool:
         """A call was refused with 401 by a server not known to sign in: keep its sign-in.

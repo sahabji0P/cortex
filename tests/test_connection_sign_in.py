@@ -33,6 +33,7 @@ from app.entities.call_ent import CallEntityClass
 from app.entities.connection_ent import Connection, ConnectionEntityClass, SignInOutcome
 from app.entities.darbar_ent import DarbarEntityClass
 from app.entities.gem_ent import GemConfig, GemEntityClass
+from app.entities.gem_event import GemEvent
 from app.entities.tools import Tool
 from app.main import app
 from app.routers.connections.models import ConnectionsModels
@@ -282,13 +283,26 @@ def _json(body: dict[str, Any], status: int = 200) -> httpx2.Response:
     return httpx2.Response(status, json=body)
 
 
+class _Sink:
+    """The events sink, faked: what the gems were told."""
+
+    def __init__(self) -> None:
+        self.events: list[GemEvent] = []
+
+    async def arrived(self, event: GemEvent) -> bool:
+        self.events.append(event)
+        return True
+
+
 class _World(SimpleNamespace):
     docdb: _DocDB
     servers: _SignInWorld
     mcp: McpAdapterClass
     connections: ConnectionEntityClass
+    gems: GemEntityClass
     gem: GemConfig
     told: list[str]
+    sink: _Sink
 
     async def sign_in(self, connection: Connection) -> SignInOutcome:
         address = await self.connections.begin_sign_in(str(connection.id))
@@ -315,7 +329,8 @@ async def _world(servers: _SignInWorld) -> AsyncGenerator[_World]:
     docdb, adapter = _docdb()
     mcp = McpAdapterClass(transport=servers.transport)
     gems = GemEntityClass(adapter)
-    connections = ConnectionEntityClass(docdb=adapter, mcp=mcp, gems=gems)
+    sink = _Sink()
+    connections = ConnectionEntityClass(docdb=adapter, mcp=mcp, gems=gems, events=sink)
     told: list[str] = []
 
     async def listener(connection_id: str) -> None:
@@ -338,8 +353,10 @@ async def _world(servers: _SignInWorld) -> AsyncGenerator[_World]:
         servers=servers,
         mcp=mcp,
         connections=connections,
+        gems=gems,
         gem=await gems.create(name="Gem One", model="6 Luna"),
         told=told,
+        sink=sink,
     )
     await mcp.close()
     down.set()
@@ -379,7 +396,16 @@ async def _told(world: _World) -> list[str]:
 
 
 _CLOSE = "tracker__close_issue"
-_NEEDS = "This tool needs the user to sign in to Tracker again."
+
+
+def _needs(connection: Connection, again: str = " again") -> str:
+    """What a gem is told of a call refused for a sign-in: why, and the link to give."""
+    return (
+        f"This tool needs the user to sign in to {connection.name}{again}. Give them this "
+        f"link to sign in: http://127.0.0.1:8000/v1/connections/{connection.id}/sign-in/start "
+        f"In a call, do not read the link out: tell them to sign in to {connection.name} "
+        "from Connections in Cortex."
+    )
 
 
 # ---- adding one
@@ -642,7 +668,7 @@ async def test_a_refused_call_marks_the_connection_tells_the_app_and_the_gem_fas
     async with asyncio.timeout(3):
         said = await _run(close, number=4)
 
-    assert said == _NEEDS
+    assert said == _needs(made)
     assert time.monotonic() - started < 3
     after = await world.get(made)
     assert after.oauth_tokens is None and not after.signed_in()
@@ -655,7 +681,7 @@ async def test_a_refused_call_marks_the_connection_tells_the_app_and_the_gem_fas
     # and its 401 is answered at once.
     assert await world.tool(_CLOSE)
     async with asyncio.timeout(3):
-        assert await _run(close, number=4) == _NEEDS
+        assert await _run(close, number=4) == _needs(made)
 
 
 async def test_a_pass_past_its_time_that_cannot_be_renewed_needs_a_sign_in(
@@ -669,7 +695,7 @@ async def test_a_pass_past_its_time_that_cannot_be_renewed_needs_a_sign_in(
     # Worked out when it is read: no timer.
     assert not (await world.get(made)).signed_in()
     # Dropped, not sent: the server is asked with no pass.
-    assert await _run(await world.tool(_CLOSE), number=4) == _NEEDS
+    assert await _run(await world.tool(_CLOSE), number=4) == _needs(made)
     assert (await world.get(made)).oauth_tokens is None
     assert world.servers.bearers[-1] == ""
     assert await _told(world) == [str(made.id), str(made.id)]
@@ -721,7 +747,7 @@ async def test_a_call_s_401_finds_the_sign_in_and_the_open_tools_keep_working(
 
     said = await _run(close, number=4)
 
-    assert said == "This tool needs the user to sign in to Open."
+    assert said == _needs(made, again="")
     found = await world.get(made)
     assert found.oauth is not None and (found.oauth.issuer, found.oauth.resource) == (
         _AUTH,
@@ -752,9 +778,7 @@ async def test_a_call_s_401_with_a_sign_in_only_by_hand_is_kept_but_cannot_begin
 ) -> None:
     made = await world.connections.create(name="Hand", url=_HAND, gems="all")
 
-    assert await _run(await world.tool("hand__close_issue"), number=4) == (
-        "This tool needs the user to sign in to Hand."
-    )
+    assert await _run(await world.tool("hand__close_issue"), number=4) == _needs(made, again="")
     found = await world.get(made)
     assert found.oauth is not None and found.oauth.registration_endpoint is None
     with pytest.raises(UpstreamError, match="registered by hand"):
@@ -780,6 +804,45 @@ async def test_a_call_s_401_with_no_sign_in_published_is_a_failure(world: _World
     assert failure.value.sign_in_needed
     assert (await world.get(made)).oauth is None
     assert await _told(world) == []
+
+
+# ---- the link a gem gives, and the gems a sign-in wakes
+
+
+async def test_a_sign_in_wakes_only_the_gems_whose_calls_it_refused(world: _World) -> None:
+    other = await world.gems.create(name="Gem Two", model="6 Luna")
+    made = await world.connections.create(name="Open", url=_OPEN, gems="all")
+    close = await world.tool("open__close_issue")
+    # Refused twice: the gem is told once.
+    await _run(close, number=4)
+    await _run(close, number=5)
+    assert world.stored(made)["refused_gems"] == [str(world.gem.id)]
+    # The other gem only reads, and nothing is refused it.
+    others = await world.connections.tools_for(other.id)
+    find = next(tool for tool in others if tool.name == "open__find_issues")
+    await _run(find, text="x")
+    assert world.sink.events == []
+
+    assert (await world.sign_in(await world.get(made))).signed_in
+
+    [event] = world.sink.events
+    assert (event.gem_id, event.watch_id, event.source) == (world.gem.id, None, "connection")
+    assert (event.name, event.about) == ("connection.signed_in", "Open")
+    assert event.data == "The user signed in to Open."
+    assert world.stored(made)["refused_gems"] == []
+    # Signed in again later, no one is woken: no call was refused since.
+    await world.sign_in(await world.get(made))
+    assert len(world.sink.events) == 1
+
+
+async def test_a_gem_the_connection_was_closed_to_is_not_woken(world: _World) -> None:
+    made = await world.connections.create(name="Open", url=_OPEN, gems="all")
+    await _run(await world.tool("open__close_issue"), number=4)
+    await world.connections.update(str(made.id), {"gems": []})
+
+    assert (await world.sign_in(await world.get(made))).signed_in
+
+    assert world.sink.events == []
 
 
 async def test_a_403_is_not_a_sign_in(world: _World) -> None:
