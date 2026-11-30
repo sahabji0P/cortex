@@ -3,15 +3,8 @@ from typing import cast
 
 import pytest
 from anthropic import AsyncAnthropic, Omit
-from pydantic import BaseModel
 
 from app.adapters.anthropic_adp import AnthropicAdapterClass
-
-
-class _LookupArgs(BaseModel):
-    """Look up the weather in a city."""
-
-    city: str
 
 
 def test_stream_message_passes_the_request_to_the_sdk() -> None:
@@ -64,28 +57,6 @@ def test_tool_builders() -> None:
         name="lookup", description="Look up.", parameters=schema, eager_input_streaming=True
     )
     assert eager.get("eager_input_streaming") is True
-
-    from_model = tools.pydantic_function(_LookupArgs, name="lookup")
-    assert from_model.get("strict") is True
-    assert from_model.get("description") == "Look up the weather in a city."
-    input_schema = cast("dict[str, object]", from_model["input_schema"])
-    assert input_schema["additionalProperties"] is False
-    assert input_schema["required"] == ["city"]
-
-    assert tools.web_search() == {"type": "web_search_20260209", "name": "web_search"}
-    assert tools.web_search(max_uses=2, allowed_domains=["example.com"]) == {
-        "type": "web_search_20260209",
-        "name": "web_search",
-        "max_uses": 2,
-        "allowed_domains": ["example.com"],
-    }
-    assert tools.web_fetch(citations=True, max_content_tokens=5000) == {
-        "type": "web_fetch_20260209",
-        "name": "web_fetch",
-        "max_content_tokens": 5000,
-        "citations": {"enabled": True},
-    }
-    assert tools.code_execution() == {"type": "code_execution_20260521", "name": "code_execution"}
 
 
 async def test_the_client_needs_an_api_key(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -2,11 +2,10 @@ from collections.abc import Iterable
 from types import MappingProxyType
 from typing import Literal
 
-from anthropic import AsyncAnthropic, Omit, omit, transform_schema
+from anthropic import AsyncAnthropic, Omit, omit
 from anthropic.lib.streaming import AsyncMessageStreamManager
 from anthropic.types import (
     CacheControlEphemeralParam,
-    CodeExecutionTool20260521Param,
     MessageParam,
     OutputConfigParam,
     TextBlockParam,
@@ -16,11 +15,7 @@ from anthropic.types import (
     ToolReferenceBlockParam,
     ToolResultBlockParam,
     ToolUnionParam,
-    WebFetchTool20260209Param,
-    WebSearchTool20260209Param,
 )
-from anthropic.types.user_location_param import UserLocationParam
-from pydantic import BaseModel
 
 from app.config import settings
 
@@ -117,77 +112,6 @@ class AnthropicAdapterClass:
             The tool must be in the request's `tools`, or the request is refused.
             """
             return {"type": "tool_reference", "tool_name": name}
-
-        @staticmethod
-        def pydantic_function(
-            arguments_model: type[BaseModel],
-            *,
-            name: str,
-            description: str | None = None,
-        ) -> ToolParam:
-            """Build a strict function tool whose input schema comes from a Pydantic model.
-
-            Pass the same model to `structured_response(argument_models=...)` to have the
-            handler receive a validated instance instead of a dict.
-            """
-            return {
-                "name": name,
-                "description": description or arguments_model.__doc__ or "",
-                "input_schema": transform_schema(arguments_model),
-                "strict": True,
-            }
-
-        @staticmethod
-        def web_search(
-            *,
-            max_uses: int | Omit = omit,
-            allowed_domains: list[str] | Omit = omit,
-            blocked_domains: list[str] | Omit = omit,
-            user_location: UserLocationParam | Omit = omit,
-        ) -> WebSearchTool20260209Param:
-            """Web search, run on Anthropic's servers. Give allowed or blocked domains, not both.
-
-            This version filters results with code execution of its own, so do not also
-            offer `code_execution` in the same request.
-            """
-            tool: WebSearchTool20260209Param = {"type": "web_search_20260209", "name": "web_search"}
-            if not isinstance(max_uses, Omit):
-                tool["max_uses"] = max_uses
-            if not isinstance(allowed_domains, Omit):
-                tool["allowed_domains"] = allowed_domains
-            if not isinstance(blocked_domains, Omit):
-                tool["blocked_domains"] = blocked_domains
-            if not isinstance(user_location, Omit):
-                tool["user_location"] = user_location
-            return tool
-
-        @staticmethod
-        def web_fetch(
-            *,
-            max_uses: int | Omit = omit,
-            allowed_domains: list[str] | Omit = omit,
-            blocked_domains: list[str] | Omit = omit,
-            max_content_tokens: int | Omit = omit,
-            citations: bool | Omit = omit,
-        ) -> WebFetchTool20260209Param:
-            """Web fetch, run on Anthropic's servers. It only fetches URLs already in the conversation."""  # noqa: E501
-            tool: WebFetchTool20260209Param = {"type": "web_fetch_20260209", "name": "web_fetch"}
-            if not isinstance(max_uses, Omit):
-                tool["max_uses"] = max_uses
-            if not isinstance(allowed_domains, Omit):
-                tool["allowed_domains"] = allowed_domains
-            if not isinstance(blocked_domains, Omit):
-                tool["blocked_domains"] = blocked_domains
-            if not isinstance(max_content_tokens, Omit):
-                tool["max_content_tokens"] = max_content_tokens
-            if not isinstance(citations, Omit):
-                tool["citations"] = {"enabled": citations}
-            return tool
-
-        @staticmethod
-        def code_execution() -> CodeExecutionTool20260521Param:
-            """Code execution in a sandbox on Anthropic's servers."""
-            return {"type": "code_execution_20260521", "name": "code_execution"}
 
     def __init__(self) -> None:
         """Create an empty Anthropic async client holder."""
