@@ -14,8 +14,7 @@ config ← core ← adapters ← entities ← routers ← main
 ```
 
 - **`config`** reads the settings from the environment.
-- **`core`** holds what every layer may use: errors, how times are kept and sent, and
-  the check of a Standard Webhooks signature.
+- **`core`** holds what every layer may use.
 - **`adapters`** are one file per outside service, and the only place an SDK is called.
   Every call to the outside is async.
 - **`entities`** hold the logic. They reach the outside only through adapters.
@@ -24,6 +23,14 @@ config ← core ← adapters ← entities ← routers ← main
 - **`main`** builds the app and includes every router.
 
 ## Where the code is
+
+### Core
+
+| File | What it holds |
+| --- | --- |
+| `errors.py` | the errors a route answers with: not found, conflict, invalid, and an outside service that failed |
+| `times.py` | how a time is kept and sent: in UTC, and given its zone back when read from the database |
+| `webhooks.py` | Standard Webhooks: a `whsec_` secret written and read, and a post's signature checked |
 
 ### Adapters
 
