@@ -13,7 +13,6 @@ from app.adapters.openai_adp import (
 )
 
 
-@pytest.mark.asyncio
 async def test_each_way_set_up_gets_a_client_and_the_api_key_is_used_first(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
