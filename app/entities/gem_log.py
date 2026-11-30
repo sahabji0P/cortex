@@ -1,16 +1,12 @@
 """
 Gem log entity: everything of a gem, written down as it happens, in one list.
 
-A gem's log is one list of entries, in one order (see `conversation_store.py`). Each
-thing is written once, as the kind of entry it is, at the moment it is final. This is
-where every entry gets its number, and the one place entries are written from.
-
-Some kinds are what the gem remembers: what the user said, a line of ours, what the gem
-said, a tool call and its result, and an event it was told
-(`conversation_store.REMEMBERED`). Each holds one item as a model is sent it, and the
-gem's conversation is those entries in order, since its last reset. A conversation
-hands each one over the moment it joins its history (`Recording.remember`),
-so the log's order is the order the model was sent things in.
+This is where every entry gets its number, and the one place entries are written from.
+Each thing is written once, as the kind of entry it is, at the moment it is final. Every
+kind and its fields are in docs/chat-contract.md ("A gem's log"). The kinds a gem
+remembers (`conversation_store.REMEMBERED`) are handed over the moment they join the
+history (`Recording.remember`), so the log's order is the order the model was sent
+things in.
 
 The other kinds are what happened. No model is ever sent them. Each belongs to a turn
 unless it says otherwise:
@@ -100,21 +96,9 @@ fall between its start and its end, each where it ended.
 - `compaction.ended` the compaction is over, written last whatever happened: `outcome`
                      `done`, `failed` or `cut`, and the `error` if it failed. No turn.
 
-What the model produced and what the gem remembers of it are two things, and both are
-written: `request.done` holds all of a reply's text, which is what was charged for, and
-a `gem.said` holds what was delivered of it, which may be less.
-
-Times: an entry's `at` is when it was written down, which is when it happened, with one
-exception. A reply is settled when the next thing happens (in a call: when the user next
-speaks, a background result is told, or the call ends), so `turn.closed` says when the reply
-was settled, not when it stopped. When the model stopped is `request.done`. A reply
-the user cuts into is settled at that instant, and its request is stopped after: so a
-`turn.closed` can come before the `request.done` of the request it cut. Entries of one
-turn are told apart by `turn`, not by where they fall.
-
-Tokens: the count is read from a reply that finished. A request cut while the model was
-still producing has none read.
-Its usage and cost are None, which means unknown, not nothing.
+What a `request.done` holds against the `gem.said` that keeps what was delivered, why a
+`turn.closed` can come before the `request.done` it cut, and why a cut request has no
+usage (None, unknown) are in the contract.
 
 Each gem's entries are numbered here, in one place: a reply being written is not the
 only thing that adds to a log. A tool call that outlives its reply adds to it when
