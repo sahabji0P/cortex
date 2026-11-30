@@ -17,7 +17,7 @@ from app.routers.link.service import LinkServiceV1Class
 from tests.test_chat import _close, _open, _said
 from tests.test_compactions import _summary
 from tests.test_voice_conversation import _delta
-from tests.test_worker_tasks import _quiet, _send_worker, _until, _World, _world
+from tests.test_worker_tasks import _quiet, _send_worker, _two_tasks, _until, _World, _world
 
 
 def _changes(world: _World) -> list[tuple[str, str]]:
@@ -160,4 +160,37 @@ async def test_a_workers_log_can_be_watched_on_the_link_by_its_id() -> None:
     assert {f["gem"] for f in entries} == {str(worker.id)}
     opened = next(f["entry"] for f in entries if f["entry"]["kind"] == "turn.opened")
     assert (opened["by"], opened["cause"]["gem"]) == ("boss", str(world.boss.id))
+    await _close(socket, linked)
+
+
+async def test_a_worker_compacted_before_its_task_is_told_on_the_link() -> None:
+    world = await _world(
+        boss=[
+            _send_worker("Find the train times."),
+            _said("Asked."),
+            _said("The 9:10."),
+            _send_worker("Now the buses.", "call_2", context="compact"),
+            _said("Asked again."),
+            _said("The 9:30 bus."),
+        ],
+        worker=[_said("The 9:10."), _said("The 9:30 bus.")],
+        compaction=(_summary(),),
+    )
+    calls = CallEntityClass(
+        gems=world.gems,
+        darbar=DarbarEntityClass(world.adapter),
+        voice=cast("Any", None),
+        conversations=world.conversations,
+    )
+    link = LinkServiceV1Class(world.chat, calls, workers=world.workers)
+    socket, linked = await _open(link)
+
+    worker = await _two_tasks(world)
+
+    # Made, started and ended, then started, compacted and ended.
+    changed = {"type": "worker.changed", "gem": str(world.boss.id), "worker": str(worker.id)}
+    await socket.until("worker.changed", 6)
+    assert [f for f in socket.frames if f["type"] == "worker.changed"] == [changed] * 6
+    compacted = [e for e in await world.log(worker.id) if e["kind"] == "compaction.started"]
+    assert [e["by"] for e in compacted] == ["boss"]
     await _close(socket, linked)
