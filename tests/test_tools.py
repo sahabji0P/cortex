@@ -169,10 +169,9 @@ async def test_a_search_shows_its_query_and_returns_the_pages_as_text() -> None:
         _page(publish_date="2026-11-08", excerpts=["Norris won.", "Piastri was second."]),
         _page(title=None, url="https://example.com/other"),
     )
-    toolbox = Toolbox([web_search_tool(cast("ParallelAdapterClass", search))])
     shown: list[str] = []
 
-    output = await toolbox.run(
+    output = await _searching(search).run(
         "web_search", json.dumps({"query": "who won the race"}), show=shown.append
     )
 
@@ -192,17 +191,16 @@ async def test_a_search_shows_its_query_and_returns_the_pages_as_text() -> None:
 
 
 async def test_a_search_that_finds_nothing_says_so() -> None:
-    toolbox = Toolbox([web_search_tool(cast("ParallelAdapterClass", _Search()))])
+    output = await _searching(_Search()).run("web_search", '{"query": "x"}', show=print)
 
-    assert await toolbox.run("web_search", '{"query": "x"}', show=print) == "No results."
+    assert output == "No results."
 
 
 async def test_a_search_without_a_query_fails_without_being_shown_or_run() -> None:
     search = _Search()
-    toolbox = Toolbox([web_search_tool(cast("ParallelAdapterClass", search))])
     shown: list[str] = []
 
-    output = await toolbox.run("web_search", '{"q": "x"}', show=shown.append)
+    output = await _searching(search).run("web_search", '{"q": "x"}', show=shown.append)
 
     assert output == "web_search failed: 'query'"
     assert shown == []
