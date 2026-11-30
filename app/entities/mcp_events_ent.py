@@ -225,7 +225,7 @@ class McpEventsEntityClass:
                 cause = again.__cause__
                 raise (cause if isinstance(cause, Exception) else again) from None
         elif isinstance(item, McpMark):
-            _log.warning("watch %s: the server says events were skipped", watch.watch_id)
+            _skipped(watch)
             await seen.moved(item.cursor)
         elif isinstance(item, McpEnded):
             seen.reason = item.reason
@@ -252,7 +252,7 @@ class McpEventsEntityClass:
                 )
                 await seen.using("poll")
                 if polled.truncated:
-                    _log.warning("watch %s: the server says events were skipped", watch.watch_id)
+                    _skipped(watch)
                 last = len(polled.events) - 1
                 for number, occurrence in enumerate(polled.events):
                     # A poll gives one cursor for its batch: it goes with its last event.
@@ -263,8 +263,7 @@ class McpEventsEntityClass:
                 await seen.moved(polled.cursor)
             except _Again as again:
                 failures += 1
-                self._still_failing(failures, again)
-                await asyncio.sleep(self._pause_for(failures))
+                await self._back_off(failures, again)
                 continue
             failures = 0
             if polled.has_more:
@@ -287,7 +286,7 @@ class McpEventsEntityClass:
                 )
                 await seen.using("push")
                 if stream.start.truncated:
-                    _log.warning("watch %s: the server says events were skipped", watch.watch_id)
+                    _skipped(watch)
                 await seen.moved(stream.start.cursor)
                 async for item in _dropping(stream):
                     # Only a stream that sends something counts as working: one the
@@ -298,15 +297,12 @@ class McpEventsEntityClass:
                     else:
                         await self._check(watch, seen.url)
                         if item.truncated:
-                            _log.warning(
-                                "watch %s: the server says events were skipped", watch.watch_id
-                            )
+                            _skipped(watch)
                         await seen.moved(item.cursor)
                 raise WatchFailed(f"The server ended the watch: {stream.ended}")
             except _Again as again:
                 failures += 1
-                self._still_failing(failures, again)
-                await asyncio.sleep(self._pause_for(failures))
+                await self._back_off(failures, again)
             finally:
                 if stream is not None:
                     await stream.aclose()
@@ -335,8 +331,7 @@ class McpEventsEntityClass:
                     )
                 except _Again as again:
                     failures += 1
-                    self._still_failing(failures, again)
-                    await asyncio.sleep(self._pause_for(failures))
+                    await self._back_off(failures, again)
                     continue
                 except WatchFailed:
                     if subscribed or not poll:
@@ -351,7 +346,7 @@ class McpEventsEntityClass:
                 await seen.using("webhook")
                 failures = 0
                 if granted.truncated:
-                    _log.warning("watch %s: the server says events were skipped", watch.watch_id)
+                    _skipped(watch)
                 await seen.moved(granted.cursor)
                 # Asked for again before it lapses, and now and then when it never does: a
                 # renewal is where the cursor moves on while nothing is posted.
@@ -454,21 +449,19 @@ class McpEventsEntityClass:
             _log.info("a watch on %s will try again: %s", connection.name, exc.reason)
             raise _Again from exc
 
-    def _still_failing(self, failures: int, again: _Again) -> None:
-        """Raise `WatchFailed` once a server has not answered too many times in a row.
+    async def _back_off(self, failures: int, again: _Again) -> None:
+        """Wait after this many failures in a row, or raise `WatchFailed` once there have
+        been too many: the watch is then shown as failing, and tried again from its cursor.
 
-        The watch is then shown as failing, with why, and is tried again from its cursor.
+        The wait doubles, with a little chance in it, so watches that failed together do
+        not all come back together.
         """
         if failures >= _FAILING_AFTER:
             cause = again.__cause__
             reason = cause.reason if isinstance(cause, McpFailure) else str(cause or again)
             raise WatchFailed(f"Its server does not answer: {reason}") from again
-
-    def _pause_for(self, failures: int) -> float:
-        """How long to wait after this many failures in a row: it doubles, with a little
-        chance in it, so watches that failed together do not all come back together."""
         first, most = self._pause
-        return min(most, first * 2 ** (failures - 1)) * random.uniform(0.5, 1.0)
+        await asyncio.sleep(min(most, first * 2 ** (failures - 1)) * random.uniform(0.5, 1.0))
 
     def _secret(self, watch: McpWatch, url: str | None) -> str:
         """The secret a watch's webhook posts are signed with: made from the backend's own
@@ -488,6 +481,10 @@ async def _dropping(stream: McpEventStream) -> AsyncGenerator[McpOccurrence | Mc
     except McpFailure as exc:
         _log.info("an event stream dropped: %s", exc.reason)
         raise _Again from exc
+
+
+def _skipped(watch: McpWatch) -> None:
+    _log.warning("watch %s: the server says events were skipped", watch.watch_id)
 
 
 def _open(connection: Connection, gem: str) -> bool:
