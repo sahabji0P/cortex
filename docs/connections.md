@@ -176,7 +176,7 @@ provider, and a loaded tool stays loaded for the rest of the conversation.
 
 - **The cache holds.** The request's tools and instructions are identical from first to
   last. On both providers each request after a search read the whole of the request
-  before it from the cache (`scripts/deferred_tools_check.py`).
+  before it from the cache.
 - **The cost** is one extra model round before a tool's first use. In a call that is a
   wait before the first word.
 - **Turning `deferred` on or off** applies from the next reply or call, like any change
