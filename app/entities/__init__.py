@@ -11,7 +11,6 @@ from app.entities.gem_ent import GemConfig, GemEntityClass
 from app.entities.gem_log import LogEntityClass
 from app.entities.mcp_events_ent import McpEventsEntityClass
 from app.entities.providers_ent import ProviderEntityClass
-from app.entities.user_ent import User, UserEntityClass
 from app.entities.voice_ent import VoiceEntityClass
 from app.entities.watch_ent import Watch, WatchEntityClass
 
@@ -20,7 +19,6 @@ class EntitiesRegistry:
     @classmethod
     async def initialize(cls, adapter: AdapterRegistry) -> None:
         """Initialize application entities."""
-        await adapter.DocDB.create_index(User, [("email", 1)], unique=True)
         # The gem list is shown in the order the gems were made.
         await adapter.DocDB.create_index(GemConfig, [("created_at", 1)], name="gems_created")
         # A gem's log is read in order, whole or in pages, and no two entries share a
@@ -54,10 +52,6 @@ class EntitiesRegistry:
         # A gem's watches are listed, the newest first.
         await adapter.DocDB.create_index(
             Watch, [("gem_id", 1), ("created_at", -1)], name="watches_of_gem"
-        )
-        cls.Users = UserEntityClass(
-            docdb=adapter.DocDB,
-            cache=adapter.Cache,
         )
         cls.Gems = GemEntityClass(docdb=adapter.DocDB)
         cls.Darbar = DarbarEntityClass(docdb=adapter.DocDB)
