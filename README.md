@@ -183,12 +183,10 @@ FastAPI also serves its own schema at `/docs` while the backend runs.
 
 ## Project layout
 
-Imports go one way only: `config ← core ← adapters ← entities ← routers ← main`.
-
 ```text
 app/
   config.py     settings, read from the environment
-  core/         errors, times, webhook signatures
+  core/         errors, times, webhook secrets and signatures
   adapters/     one file per outside service, and the only place an SDK is called
   entities/     the logic: the loop, calls, chat, gems, connections, the log
   routers/      HTTP and WebSocket endpoints, one folder each
@@ -198,7 +196,8 @@ scripts/        checks run by hand against real models
 docs/           the documents above
 ```
 
-[Architecture](docs/architecture.md#where-the-code-is) says what each file holds.
+[Architecture](docs/architecture.md#layers) says how the layers import each other, and
+[what each file holds](docs/architecture.md#where-the-code-is).
 
 ## Development
 
