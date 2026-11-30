@@ -187,10 +187,10 @@ async def test_a_worker_compacted_before_its_task_is_told_on_the_link() -> None:
 
     worker = await _two_tasks(world)
 
-    # Made, started and ended, then started, compacted and ended.
+    # Made, started and ended, then started, compacting, compacted and ended.
     changed = {"type": "worker.changed", "gem": str(world.boss.id), "worker": str(worker.id)}
-    await socket.until("worker.changed", 6)
-    assert [f for f in socket.frames if f["type"] == "worker.changed"] == [changed] * 6
+    await socket.until("worker.changed", 7)
+    assert [f for f in socket.frames if f["type"] == "worker.changed"] == [changed] * 7
     compacted = [e for e in await world.log(worker.id) if e["kind"] == "compaction.started"]
     assert [e["by"] for e in compacted] == ["boss"]
     await _close(socket, linked)

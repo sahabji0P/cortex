@@ -90,7 +90,7 @@ class GemsModels:
 
                 id: str
                 name: str
-                state: Literal["idle", "working"]
+                state: Literal["idle", "compacting", "working"]
                 task: str | None
                 started_at: datetime | None
                 ended_at: datetime | None
