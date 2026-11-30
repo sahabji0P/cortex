@@ -445,21 +445,23 @@ async def test_an_older_gem_changed_twice_has_the_default_instructions_once(
     assert docdb.documents[document["_id"]]["instructions"] == upgraded
 
 
-@pytest.mark.parametrize("instructions", ["", "   ", "\n\n"])
-async def test_a_gem_made_with_blank_instructions_is_given_the_defaults(instructions: str) -> None:
+@pytest.mark.parametrize(
+    ("sent", "kept"),
+    [
+        pytest.param("", DEFAULT_GEM_INSTRUCTIONS, id="empty"),
+        pytest.param("   ", DEFAULT_GEM_INSTRUCTIONS, id="spaces"),
+        pytest.param("\n\n", DEFAULT_GEM_INSTRUCTIONS, id="newlines"),
+        pytest.param("A patient tutor.", "A patient tutor.", id="its own"),
+    ],
+)
+async def test_a_new_gem_keeps_its_instructions_or_is_given_the_defaults_for_blank(
+    sent: str, kept: str
+) -> None:
     gems, _ = _gems()
 
-    gem = await gems.create(name="Gem Two", instructions=instructions)
+    gem = await gems.create(name="Gem Two", instructions=sent)
 
-    assert gem.instructions == DEFAULT_GEM_INSTRUCTIONS
-
-
-async def test_a_gem_made_with_instructions_keeps_them_as_they_were_sent() -> None:
-    gems, _ = _gems()
-
-    gem = await gems.create(name="Gem Two", instructions="A patient tutor.")
-
-    assert gem.instructions == "A patient tutor."
+    assert gem.instructions == kept
 
 
 async def test_instructions_changed_to_blank_are_stored_blank() -> None:
