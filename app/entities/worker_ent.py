@@ -22,6 +22,11 @@ in writing:
 - `workers` lists them: each one's name, whether it works, its latest task (the first
   line), the estimated size of its context, and when it was last active. Never its
   cache or its cost.
+- `worker_activity` looks at one, and never steers or wakes it. While it works: its
+  task, since when, how many requests it has sent the model, what it does now (thinks,
+  writes, or runs which tool for how long), its latest tool calls this task, and the
+  end of its text so far, all from what its turn holds in memory (see `written_ent.py`).
+  Idle: its latest task and the end of its last answer, from its log.
 
 Before a task that is not `fresh`, a worker past `WORKER_COMPACT_OVER` estimated tokens
 is compacted by itself (`auto`), as `compact` compacts it (`boss`), with the compaction
@@ -60,15 +65,16 @@ from bson import ObjectId
 from pydantic import ValidationError
 
 from app.core.errors import ConflictError, NotFoundError
-from app.core.times import ago
+from app.core.times import ago, lasted
 from app.entities.compaction import WORKER_COMPACT_OVER, Compacted
 from app.entities.conversation_ent import ConversationEntityClass, Settled
-from app.entities.conversation_store import ConversationStoreClass
+from app.entities.conversation_store import ConversationStoreClass, LogEntry
 from app.entities.gem_ent import GemConfig, GemEntityClass
 from app.entities.gem_event import EVENT_TEXT_LIMIT, EventSink, GemEvent
 from app.entities.gem_log import CompactedBy
 from app.entities.model import ToolSpec
 from app.entities.tools import Tool
+from app.entities.written_ent import Progress
 
 __all__ = [
     "LOST",
@@ -93,6 +99,12 @@ LOST = "lost when the backend restarted"
 # deleted it. THE OWNER HAS NOT RULED ON THIS WORDING.
 _RESET = "It was reset before it finished."
 _DELETED = "It was deleted before it finished."
+
+# What a look at a worker shows at most: the end of its text, in characters, its latest
+# tool calls, and the characters of each one's arguments.
+_TAIL = 1_500
+_CALLS = 10
+_ARGUMENTS = 120
 
 # Whether a worker carries on from what it did before, starts again, or carries on from a
 # summary of it.
@@ -150,6 +162,10 @@ class Working(Protocol):
 
     def stop(self) -> None:
         """Cut the task where it is, and stop its tool calls still running."""
+        ...
+
+    def progress(self) -> Progress | None:
+        """How far the task has got, once its reply has begun. Looking changes nothing."""
         ...
 
 
@@ -253,6 +269,20 @@ _WORKERS = ToolSpec(
     parameters={"type": "object", "properties": {}, "additionalProperties": False},
 )
 
+_WORKER_ACTIVITY = ToolSpec(
+    name="worker_activity",
+    description=(
+        "Look at what one of your workers is doing now, or did last: its task, how far it "
+        "has got, its tool calls, and the end of what it wrote. Looking does not disturb it."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {"worker": {"type": "string", "description": "The worker's name."}},
+        "required": ["worker"],
+        "additionalProperties": False,
+    },
+)
+
 _STOP_WORKER = ToolSpec(
     name="stop_worker",
     description=(
@@ -335,6 +365,9 @@ class WorkerEntityClass:
         async def workers(arguments: str) -> str:
             return _listed(await self.list_for(str(gem.id)))
 
+        async def worker_activity(arguments: str) -> str:
+            return await self._activity(gem, _arguments(arguments))
+
         return [
             Tool(
                 _SEND_WORKER,
@@ -346,6 +379,11 @@ class WorkerEntityClass:
                 _STOP_WORKER, stop_worker, shown=lambda arguments: f"Stopping {_named(arguments)}"
             ),
             Tool(_WORKERS, workers, shown=lambda arguments: "Looking at its workers"),
+            Tool(
+                _WORKER_ACTIVITY,
+                worker_activity,
+                shown=lambda arguments: f"Looking at {_named(arguments)}",
+            ),
         ]
 
     async def list_for(self, boss_id: str) -> list[WorkerState]:
@@ -526,12 +564,7 @@ class WorkerEntityClass:
 
     async def _stop(self, boss: GemConfig, given: dict[str, Any]) -> str:
         """Stop the worker a `stop_worker` call names, and say so once it has stopped."""
-        name = given.get("worker")
-        if not isinstance(name, str) or not name.strip():
-            raise ValueError("Name the worker, in `worker`")
-        worker = await self._gems.worker_named(str(boss.id), name)
-        if worker is None:
-            raise ValueError(f"You have no worker called {name.strip()!r}")
+        worker = await self._named(boss, given)
         running = self._working.get(str(worker.id))
         if running is None:
             return f"{worker.name} is not working on anything."
@@ -539,22 +572,62 @@ class WorkerEntityClass:
         await running.over.wait()
         return f"Stopped {worker.name}. What it did so far stays with it."
 
+    async def _named(self, boss: GemConfig, given: dict[str, Any]) -> GemConfig:
+        """The worker a call names, among the boss's. Raises, with words the gem can act on."""
+        name = given.get("worker")
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("Name the worker, in `worker`")
+        worker = await self._gems.worker_named(str(boss.id), name)
+        if worker is None:
+            raise ValueError(f"You have no worker called {name.strip()!r}")
+        return worker
+
+    async def _activity(self, boss: GemConfig, given: dict[str, Any]) -> str:
+        """What the worker a `worker_activity` call names is doing, or did last.
+
+        Read from memory while it works, and from its log when it is idle: nothing is
+        written, and the worker is neither woken nor held.
+        """
+        worker = await self._named(boss, given)
+        running = self._working.get(str(worker.id))
+        if running is not None:
+            progress = None if running.turn is None else running.turn.progress()
+            return _at_work(worker.name, running, progress)
+        await self._conversations.log.written(worker.id)
+        tasks = await self._tasks(worker.id)
+        if not tasks or tasks[-1].turn is None:
+            return f"{worker.name} is idle, and has had no task yet."
+        turn = tasks[-1].turn
+        said = await self._store.of_turn(worker.id, turn, "user.said")
+        answer = await self._store.of_turn(worker.id, turn, "gem.said", last=True)
+        lines = [f"{worker.name} is idle.", "Its latest task:", _content(said) or "(not kept)"]
+        text = _content(answer)
+        if text:
+            lines += [f"The end of its last answer ({_TAIL:,} characters at most):", _tail(text)]
+        else:
+            lines.append("It gave no answer.")
+        return "\n".join(lines)
+
+    async def _tasks(self, worker_id: ObjectId) -> list[LogEntry]:
+        """The `turn.opened` of each of the worker's tasks, oldest first."""
+        return [
+            entry
+            for entry in await self._store.of_kind(worker_id, "turn.opened")
+            if entry.data.get("by") == "boss"
+        ]
+
     async def _state(self, worker: GemConfig) -> WorkerState:
         """A worker as it stands now: in memory while it works, and from its log."""
         running = self._working.get(str(worker.id))
         await self._conversations.log.written(worker.id)
-        opened = [
-            entry
-            for entry in await self._store.of_kind(worker.id, "turn.opened")
-            if entry.data.get("by") == "boss"
-        ]
+        opened = await self._tasks(worker.id)
         reset = await self._store.last(worker.id, "gem.reset")
         turns = sum(reset is None or entry.seq > reset.seq for entry in opened)
         last = await self._store.last(worker.id)
         task = started_at = ended_at = None
         if opened and (latest := opened[-1]).turn is not None:
             said = await self._store.of_turn(worker.id, latest.turn, "user.said")
-            task = None if said is None else str(said.data["item"].get("content", ""))
+            task = None if said is None else _content(said)
             started_at = latest.at
             closed = await self._store.of_turn(worker.id, latest.turn, "turn.closed")
             ended_at = None if closed is None else closed.at
@@ -667,6 +740,62 @@ def _listed(states: list[WorkerState]) -> str:
         )
         lines.append(f"- {state.worker.name}: {state.state}. {task} {size} {active}")
     return "\n".join(lines)
+
+
+def _at_work(name: str, running: _Running, progress: Progress | None) -> str:
+    """What a worker at work is doing, as its boss reads it."""
+    lines = [
+        f"{name} is working on this task:",
+        running.task,
+        f"It started {ago(running.started_at)}.",
+    ]
+    if progress is None or progress.rounds == 0:
+        lines.append("It has not begun yet.")
+        return "\n".join(lines)
+    lines.append(f"Model rounds so far: {progress.rounds}.")
+    running_calls = [call for call in progress.calls if call.running is not None]
+    if running_calls:
+        now = ", and ".join(
+            f"running {call.name} for {lasted(call.running or 0)}" for call in running_calls
+        )
+    else:
+        now = "writing" if progress.writing else "thinking"
+    lines.append(f"Now: {now}.")
+    if progress.calls:
+        shown = progress.calls[-_CALLS:]
+        more = len(progress.calls) > len(shown)
+        lines.append(
+            f"Its tool calls this task (the latest {len(shown)} of {len(progress.calls)}):"
+            if more
+            else "Its tool calls this task:"
+        )
+        lines += [f"- {call.name} {_short(call.arguments)}" for call in shown]
+    else:
+        lines.append("No tool calls yet.")
+    if progress.text:
+        lines += [
+            f"The end of its text so far ({_TAIL:,} characters at most):",
+            _tail(progress.text),
+        ]
+    else:
+        lines.append("It has written nothing yet.")
+    return "\n".join(lines)
+
+
+def _content(entry: LogEntry | None) -> str:
+    """The text of a message the worker remembers, or "" if there is none."""
+    return "" if entry is None else str(entry.data["item"].get("content", ""))
+
+
+def _tail(text: str) -> str:
+    """The end of a text, `_TAIL` characters at most, marked where it was cut."""
+    return text if len(text) <= _TAIL else f"…{text[-_TAIL:]}"
+
+
+def _short(arguments: str) -> str:
+    """A tool call's arguments, on one line, cut short."""
+    flat = " ".join(arguments.split())
+    return flat if len(flat) <= _ARGUMENTS else f"{flat[:_ARGUMENTS]}…"
 
 
 def _first_line(text: str) -> str:

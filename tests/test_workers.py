@@ -26,6 +26,7 @@ from app.entities.gem_event import GemEvent
 from app.entities.gem_log import Cause
 from app.entities.tools import Toolbox
 from app.entities.worker_ent import LOST, MOST_WORKING, Task, Worked, WorkerEntityClass
+from app.entities.written_ent import CallSeen, Progress
 from app.routers.gems.service import GemsServiceV1Class
 from tests.test_chat import _docdb
 
@@ -38,8 +39,13 @@ class _Turn:
         self.over = asyncio.Event()
         self.worked: Worked | None = None
         self.stopped = False
+        # How far it has got, as the test says.
+        self.seen: Progress | None = None
         # The boss's `worker.sent`, written as the turn opens, as chat writes it.
         self.sent = task.sent(7)
+
+    def progress(self) -> Progress | None:
+        return self.seen
 
     def stop(self) -> None:
         self.stopped = True
@@ -461,6 +467,7 @@ async def test_a_worker_is_offered_no_tools_for_workers() -> None:
         "send_worker",
         "stop_worker",
         "workers",
+        "worker_activity",
     ]
     assert world.workers.tools_for(worker) == []
 
@@ -536,6 +543,74 @@ async def test_a_workers_size_that_cannot_be_worked_out_is_not_known() -> None:
     [state] = await world.workers.list_for(str(world.boss.id))
     assert state.context_tokens is None
     assert "Context: not known." in await world.tools().run("workers", "{}", show=print)
+
+
+async def test_a_look_at_a_working_worker_says_how_far_it_has_got() -> None:
+    world = await _world()
+    await world.send("reader", "Find the train times.")
+    await _until(lambda: len(world.turns) == 1)
+
+    async def look() -> str:
+        return await world.tools().run("worker_activity", '{"worker": "Reader"}', show=print)
+
+    assert (await look()).splitlines() == [
+        "reader is working on this task:",
+        "Find the train times.",
+        "It started just now.",
+        "It has not begun yet.",
+    ]
+    calls = tuple(
+        CallSeen("web_search", json.dumps({"query": f"train {n}"}), None) for n in range(11)
+    )
+    long = json.dumps({"query": "x" * 200})
+    world.turns[0].seen = Progress(
+        rounds=3,
+        text="a" * 1_000 + "b" * 1_000,
+        writing=True,
+        calls=(*calls, CallSeen("web_search", long, 75.2)),
+    )
+    seen = (await look()).splitlines()
+
+    assert seen[3:6] == [
+        "Model rounds so far: 3.",
+        "Now: running web_search for 1 minute.",
+        "Its tool calls this task (the latest 10 of 12):",
+    ]
+    assert seen[6] == '- web_search {"query": "train 2"}'
+    assert seen[15] == f"- web_search {long[:120]}…"
+    assert seen[16:] == [
+        "The end of its text so far (1,500 characters at most):",
+        "…" + "a" * 500 + "b" * 1_000,
+    ]
+
+    world.turns[0].seen = Progress(rounds=1, text="", writing=False, calls=())
+    assert (await look()).splitlines()[3:] == [
+        "Model rounds so far: 1.",
+        "Now: thinking.",
+        "No tool calls yet.",
+        "It has written nothing yet.",
+    ]
+    world.turns[0].seen = Progress(rounds=1, text="On it.", writing=True, calls=calls[:1])
+    assert (await look()).splitlines()[4:] == [
+        "Now: writing.",
+        "Its tool calls this task:",
+        '- web_search {"query": "train 0"}',
+        "The end of its text so far (1,500 characters at most):",
+        "On it.",
+    ]
+    # Looking steers nothing.
+    assert not world.turns[0].stopped and world.sink.events == []
+
+
+async def test_a_look_at_an_idle_worker_or_none_says_so() -> None:
+    world = await _world()
+    await world.gems.create_worker(world.boss, "reader")
+
+    look = await world.tools().run("worker_activity", '{"worker": "reader"}', show=print)
+    unknown = await world.tools().run("worker_activity", '{"worker": "writer"}', show=print)
+
+    assert look == "reader is idle, and has had no task yet."
+    assert unknown == "worker_activity failed: You have no worker called 'writer'"
 
 
 async def test_the_service_lists_a_gems_workers_and_hands_out_a_workers_boss() -> None:
