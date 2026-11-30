@@ -78,14 +78,12 @@ class _DocDBFake:
         upsert: bool = False,
     ) -> int:
         assert collection is self.collection
+        # Every setting is written whole, so the first write makes the document.
+        assert upsert
         # The id comes from the filter, as Mongo's upsert takes it, never from the data.
         assert "_id" not in update_data
         key = self._id(filters)
-        if key not in self.documents:
-            if not upsert:
-                return 0
-            self.documents[key] = {"_id": key}
-        self.documents[key].update(update_data)
+        self.documents.setdefault(key, {"_id": key}).update(update_data)
         return 1
 
     async def delete(self, collection: type[BaseModel], filters: MutableMapping[str, Any]) -> int:
