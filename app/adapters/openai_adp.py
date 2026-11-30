@@ -2,8 +2,7 @@ from collections.abc import AsyncGenerator, Iterable
 from types import MappingProxyType
 from typing import Literal, NamedTuple
 
-from openai import APIStatusError, AsyncOpenAI, AsyncStream, Omit, omit, pydantic_function_tool
-from openai.types.chat import ChatCompletionFunctionToolParam
+from openai import APIStatusError, AsyncOpenAI, AsyncStream, Omit, omit
 from openai.types.responses import (
     FunctionToolParam,
     ResponseIncludable,
@@ -14,10 +13,7 @@ from openai.types.responses import (
     ResponseUsage,
     ToolParam,
     ToolSearchToolParam,
-    WebSearchToolParam,
     response_create_params,
-    tool_param,
-    web_search_tool_param,
 )
 
 # Re-exported (see __all__) so the pipeline can isinstance-narrow web-search citations.
@@ -27,7 +23,6 @@ from openai.types.responses.response_tool_search_output_item_param_param import 
     ResponseToolSearchOutputItemParamParam,
 )
 from openai.types.shared_params import Reasoning as OpenAIThinking
-from pydantic import BaseModel
 
 from app.config import settings
 
@@ -197,63 +192,6 @@ class OpenAIAdapterClass:
                 "tools": tools,
             }
 
-        @staticmethod
-        def pydantic_function(
-            arguments_model: type[BaseModel],
-            *,
-            name: str | None = None,
-            description: str | None = None,
-        ) -> ChatCompletionFunctionToolParam:
-            """Build a strict function tool whose arguments parse into a Pydantic model."""
-            return pydantic_function_tool(
-                arguments_model,
-                name=name,
-                description=description,
-            )
-
-        @staticmethod
-        def web_search(
-            *,
-            filters: web_search_tool_param.Filters | None | Omit = omit,
-            search_context_size: Literal["low", "medium", "high"] | Omit = omit,
-            user_location: web_search_tool_param.UserLocation | None | Omit = omit,
-        ) -> WebSearchToolParam:
-            """Web search built-in tool."""
-            tool: WebSearchToolParam = {"type": "web_search"}
-
-            if not isinstance(filters, Omit):
-                tool["filters"] = filters
-            if not isinstance(search_context_size, Omit):
-                tool["search_context_size"] = search_context_size
-            if not isinstance(user_location, Omit):
-                tool["user_location"] = user_location
-
-            return tool
-
-        @staticmethod
-        def code_interpreter(
-            *,
-            container: tool_param.CodeInterpreterContainer | Omit = omit,
-            file_ids: list[str] | Omit = omit,
-            memory_limit: Literal["1g", "4g", "16g", "64g"] | None | Omit = omit,
-            network_policy: tool_param.CodeInterpreterContainerCodeInterpreterToolAutoNetworkPolicy
-            | Omit = omit,
-        ) -> tool_param.CodeInterpreter:
-            """Code interpreter built-in tool (auto-creates a container by default)."""
-            if isinstance(container, Omit):
-                auto_container: tool_param.CodeInterpreterContainerCodeInterpreterToolAuto = {
-                    "type": "auto"
-                }
-                if not isinstance(file_ids, Omit):
-                    auto_container["file_ids"] = file_ids
-                if not isinstance(memory_limit, Omit):
-                    auto_container["memory_limit"] = memory_limit
-                if not isinstance(network_policy, Omit):
-                    auto_container["network_policy"] = network_policy
-                container = auto_container
-
-            return {"type": "code_interpreter", "container": container}
-
     def __init__(self) -> None:
         """Create an empty OpenAI async client holder."""
         # One client for each way to OpenAI that is set up, and the one in use.
@@ -380,7 +318,7 @@ class OpenAIAdapterClass:
                 model=_Types.model_map[model],
                 input=query,
                 instructions=instructions,
-                tools=[self.Tools.web_search()],
+                tools=[{"type": "web_search"}],
                 tool_choice="required",
                 reasoning=reasoning,
                 store=False,
