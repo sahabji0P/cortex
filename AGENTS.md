@@ -53,7 +53,10 @@ What that means in practice:
 - **A connection can sign in through the browser.** Added with only an address, to a
   server that asks for a sign-in, it is kept with no tools and `sign_in.state`
   `"sign_in_needed"`. A server that asks only when a tool is called (Gmail's) is kept
-  with its tools and becomes so at the first call it refuses. The app asks `POST /v1/connections/{id}/sign-in` for an address,
+  with its tools and becomes so at the first call it refuses. The gem whose call was
+  refused is given a link that never runs out (`GET /v1/connections/{id}/sign-in/start`),
+  writes it in the chat, and is woken by an event when the user has signed in.
+  The app asks `POST /v1/connections/{id}/sign-in` for an address,
   opens it in the browser, and the browser comes back to this backend, not to the app
   (on localhost: the backend runs on the user's Mac). The link then says
   `connection.changed` with the connection's `id`, and the app reads it again. The same
@@ -76,7 +79,9 @@ What that means in practice:
   app is sent `chat.event` before such a reply, and shows an event in the history as
   role `event`. A watch that starts failing, is paused or works again is told to its gem
   the same way, once, as an event named `watch.failing`, `watch.paused` or
-  `watch.recovered`, and one the user removes in the app as `watch.ended`.
+  `watch.recovered`, and one the user removes in the app as `watch.ended`. A sign-in is
+  told the same way, as `connection.signed_in`, though no watch caught it: only to the
+  gems whose calls the connection refused for it.
 - **A gem has one conversation, called or written to.** A call starts from what is
   stored and stores what it adds as it goes; the history route shows them as `user`
   and `gem` messages. One writer at a time: while a call holds a gem, a `chat.send` to it
