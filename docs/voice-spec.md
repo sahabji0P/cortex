@@ -267,7 +267,7 @@ reply about a late result is. The app gets no frame for an event in a call: the 
 what came.
 
 A worker's answer is an event of its gem's (see [Workers](workers.md)), told in a call
-the same way. A gem in a call is offered `send_worker` and `stop_worker` as in writing,
+the same way. A gem in a call is offered its tools for its workers as in writing,
 and a worker's task runs in the background whatever the call does. A worker has no
 calls: `call.start` to one is refused.
 
