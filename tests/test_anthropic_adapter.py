@@ -53,10 +53,6 @@ def test_tool_builders() -> None:
         "input_schema": schema,
         "strict": True,
     }
-    eager = tools.function(
-        name="lookup", description="Look up.", parameters=schema, eager_input_streaming=True
-    )
-    assert eager.get("eager_input_streaming") is True
 
 
 async def test_the_client_needs_an_api_key(monkeypatch: pytest.MonkeyPatch) -> None:

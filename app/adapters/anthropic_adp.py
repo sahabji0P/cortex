@@ -8,12 +8,10 @@ from anthropic.types import (
     CacheControlEphemeralParam,
     MessageParam,
     OutputConfigParam,
-    TextBlockParam,
     ThinkingConfigParam,
     ToolChoiceParam,
     ToolParam,
     ToolReferenceBlockParam,
-    ToolResultBlockParam,
     ToolUnionParam,
 )
 
@@ -26,7 +24,6 @@ __all__ = [
     "Omit",
     "OutputConfigParam",
     "ThinkingConfigParam",
-    "ToolResultBlockParam",
     "ToolUnionParam",
     "omit",
 ]
@@ -35,8 +32,6 @@ _MAX_TOKENS_STREAMED = 64_000
 
 
 class _Types:
-    """Group private Anthropic adapter model types."""
-
     type AvailableModels = Literal["Opus 5.5", "Sonnet 5.5", "Haiku 5.5"]
     model_map = MappingProxyType[AvailableModels, str](
         {
@@ -69,7 +64,6 @@ class AnthropicAdapterClass:
             name: str,
             description: str,
             parameters: dict[str, object],
-            eager_input_streaming: bool = False,
             strict: bool = True,
             defer_loading: bool = False,
         ) -> ToolParam:
@@ -81,10 +75,6 @@ class AnthropicAdapterClass:
             `additionalProperties: false` and keep to the subset the API allows. A schema
             written elsewhere, such as a tool server's, may not: sent with `strict` off,
             the input is the model's best effort.
-
-            With `eager_input_streaming` the call's input streams as it is written
-            instead of arriving whole. The API then no longer checks it against the
-            schema, so the caller has to.
 
             A tool with `defer_loading` is not shown to the model until a search loads
             it: a `tool_result` holding a `reference` to it. It stays in `tools` on
@@ -98,8 +88,6 @@ class AnthropicAdapterClass:
             }
             if strict:
                 tool["strict"] = True
-            if eager_input_streaming:
-                tool["eager_input_streaming"] = True
             if defer_loading:
                 tool["defer_loading"] = True
             return tool
@@ -113,18 +101,14 @@ class AnthropicAdapterClass:
             return {"type": "tool_reference", "tool_name": name}
 
     def __init__(self) -> None:
-        """Create an empty Anthropic async client holder."""
         self._client: AsyncAnthropic | None = None
 
     async def initialize(self) -> None:
-        """Initialize the AsyncAnthropic client when an API key is configured."""
         if not settings.anthropic_api_key:
             return
-
         self._client = AsyncAnthropic(api_key=settings.anthropic_api_key)
 
     async def close(self) -> None:
-        """Close the AsyncAnthropic client if it was initialized."""
         if self._client is not None:
             await self._client.close()
 
@@ -133,15 +117,13 @@ class AnthropicAdapterClass:
         *,
         model: _Types.AvailableModels,
         messages: Iterable[MessageParam],
-        system: str | Iterable[TextBlockParam] | Omit = omit,
+        system: str | Omit = omit,
         max_tokens: int = _MAX_TOKENS_STREAMED,
         thinking: ThinkingConfigParam | Omit = omit,
         output_config: OutputConfigParam | Omit = omit,
         tools: Iterable[ToolUnionParam] | Omit = omit,
         tool_choice: ToolChoiceParam | Omit = omit,
         cache_control: CacheControlEphemeralParam | None | Omit = omit,
-        stop_sequences: list[str] | Omit = omit,
-        speed: Literal["standard", "fast"] | None | Omit = omit,
     ) -> AsyncMessageStreamManager[None]:
         """Open a streamed Messages API request. Nothing is sent until it is entered.
 
@@ -170,8 +152,6 @@ class AnthropicAdapterClass:
             tools=offered,
             tool_choice=tool_choice,
             cache_control=cache_control,
-            stop_sequences=stop_sequences,
-            speed=speed,
         )
 
     @property
@@ -181,7 +161,6 @@ class AnthropicAdapterClass:
 
     @property
     def client(self) -> AsyncAnthropic:
-        """Return the initialized AsyncAnthropic client."""
         if self._client is None:
             raise RuntimeError("Anthropic client not initialized or API key not configured")
         return self._client
