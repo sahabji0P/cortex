@@ -151,7 +151,7 @@ Things that came up while planning. One line each, as a reminder. Started 2026-1
 - The boss sees only the answer, as an event. The user sees everything.
 - At most 4 of a gem's workers work at once.
 - Built: send_worker, stop_worker, the answer as an event, the workers route, worker.changed.
-- Next: compact for a task, compacting a worker by itself past 150,000 tokens, workers(), worker_activity(), context_tokens.
+- Built: compact for a task, a worker compacted by itself past 150,000 tokens (`by` auto), workers(), worker_activity(), context_tokens.
 
 ### Watches: not ruled yet (the owner's to decide)
 
