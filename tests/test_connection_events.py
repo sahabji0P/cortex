@@ -18,15 +18,19 @@ from bson import ObjectId
 
 from app.adapters.mcp_adp import McpAdapterClass, McpAuthServer, McpFailure
 from app.entities.connection_ent import Connection, ConnectionEntityClass, ConnectionEvent
+from app.entities.conversation_store import ConversationStoreClass
 from app.entities.gem_ent import GemConfig, GemEntityClass
 from app.entities.gem_event import (
     EVENT_TEXT_LIMIT,
+    GemEvent,
     McpEventKind,
     McpEvents,
     McpWatch,
     WatchDelivery,
 )
+from app.entities.gem_log import LogEntityClass
 from app.entities.mcp_events_ent import McpEventsEntityClass, WatchFailed
+from app.entities.watch_ent import WatchEntityClass
 from app.routers.connections.models import ConnectionsModels
 from app.routers.connections.service import ConnectionsServiceV1Class
 from tests.mcp_events_server import KINDS, EventsServer, Running, running
@@ -252,10 +256,55 @@ async def test_a_watch_by_poll_tells_each_event_once(setup: _Setup) -> None:
     assert (name, text, event_id, cursor) == ("build.finished", '{"ok":true}', "b1", "0")
     assert at is not None
     assert len(told.events) == 2  # the second b1 is the same event
-    assert told.texts[1].startswith('{"ok":false,"log":"xxx')
-    assert told.texts[1].endswith(f"Only the first {EVENT_TEXT_LIMIT} are shown.]")
+    # Told whole: its watch cuts it for the model.
+    assert told.texts[1] == '{"ok":false,"log":"' + "x" * 30_000 + '"}'
     assert told.events[1][4] == "3"
     assert set(setup.served.server.asked) == {"events/list", "events/poll"}
+
+
+class _Sink:
+    """The event sink: it keeps each event it is handed."""
+
+    def __init__(self) -> None:
+        self.events: list[GemEvent] = []
+        self.came = asyncio.Event()
+
+    async def arrived(self, event: GemEvent) -> bool:
+        self.events.append(event)
+        self.came.set()
+        return True
+
+
+async def test_a_long_event_reaches_the_gem_cut_once_with_its_true_length(setup: _Setup) -> None:
+    setup.served.server.next_poll_ms = 10
+    adapter = cast("DocDBAdapterClass", setup.docdb)
+    sink = _Sink()
+    watches = WatchEntityClass(
+        docdb=adapter,
+        gems=GemEntityClass(adapter),
+        log=LogEntityClass(ConversationStoreClass(adapter)),
+        sink=sink,
+        mcp_events=_events(setup),
+    )
+    await _open_to(setup, setup.one)
+    [kind] = [k for k in await _events(setup).kinds_for(setup.one.id) if k.delivery == ["poll"]]
+    await watches.add_mcp(setup.one.id, "Say when a build fails.", kind, {})
+    try:
+        await _asked(setup.served.server, "events/poll")
+        await setup.served.server.emit("build.finished", {"ok": False, "log": "x" * 50_000})
+        async with asyncio.timeout(5):
+            await sink.came.wait()
+    finally:
+        await watches.close()
+
+    [event] = sink.events
+    whole = len(json.dumps({"ok": False, "log": "x" * 50_000}, separators=(",", ":")))
+    assert len(event.data) == EVENT_TEXT_LIMIT
+    assert event.data.startswith('{"ok":false,"log":"xxx')
+    assert event.data.count("[The event was") == 1
+    assert event.data.endswith(
+        f"\n[The event was {whole} characters long. Only the first part is shown.]"
+    )
 
 
 async def test_a_watch_by_stream_comes_back_from_its_cursor_after_a_drop(setup: _Setup) -> None:
