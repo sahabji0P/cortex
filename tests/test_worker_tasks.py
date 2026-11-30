@@ -387,6 +387,7 @@ async def test_a_worker_uses_its_bosss_connections_and_has_no_tools_for_workers(
         "cancel_tool_call",
         "send_worker",
         "stop_worker",
+        "workers",
     ]
     assert [tool.name for tool in worker_tools.tools] == ["web_search", "cancel_tool_call"]
     assert connections.asked == [world.boss.id, world.boss.id]
@@ -418,6 +419,7 @@ async def test_a_worker_has_no_calls_and_a_gem_in_a_call_is_offered_its_tools_fo
         "cancel_tool_call",
         "send_worker",
         "stop_worker",
+        "workers",
     ]
 
 
