@@ -21,7 +21,7 @@ def test_stream_message_passes_the_request_to_the_sdk() -> None:
     tool = adapter.Tools.function(name="lookup", description="Look up.", parameters={})
 
     manager = adapter.stream_message(
-        model="Fable 5.2",
+        model="Opus 5.5",
         messages=[{"role": "user", "content": "hi"}],
         tools=[tool],
         tool_choice={"type": "none"},
@@ -30,7 +30,7 @@ def test_stream_message_passes_the_request_to_the_sdk() -> None:
 
     assert cast("object", manager) == "manager"
     (request,) = opened
-    assert request["model"] == "claude-fable-5-2"
+    assert request["model"] == "claude-opus-5-5"
     assert request["max_tokens"] == 64_000
     assert request["tools"] == [tool]
     assert request["tool_choice"] == {"type": "none"}

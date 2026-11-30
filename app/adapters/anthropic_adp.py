@@ -37,10 +37,9 @@ _MAX_TOKENS_STREAMED = 64_000
 class _Types:
     """Group private Anthropic adapter model types."""
 
-    type AvailableModels = Literal["Fable 5.2", "Opus 5.5", "Sonnet 5.5", "Haiku 5.5"]
+    type AvailableModels = Literal["Opus 5.5", "Sonnet 5.5", "Haiku 5.5"]
     model_map = MappingProxyType[AvailableModels, str](
         {
-            "Fable 5.2": "claude-fable-5-2",
             "Opus 5.5": "claude-opus-5-5",
             "Sonnet 5.5": "claude-sonnet-5-5",
             "Haiku 5.5": "claude-haiku-5-5",
@@ -55,7 +54,7 @@ class AnthropicAdapterClass:
 
     - `max_tokens` is required by the API, so every method has a default for it.
     - Thinking is on by default on every model here and cannot always be turned off:
-      `{"type": "disabled"}` is rejected by Fable 5.2, Opus 5.5 and Sonnet 5.5. Lower
+      `{"type": "disabled"}` is rejected by Opus 5.5 and Sonnet 5.5. Lower
       `output_config={"effort": ...}` instead; on Sonnet 5.5 `{"type": "between_tools"}`
       is the nearest thing to off. Haiku 5.5 accepts `disabled`.
     - Nothing is cached unless the request asks for it with `cache_control`.
