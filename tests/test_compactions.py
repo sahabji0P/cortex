@@ -128,6 +128,18 @@ def _listening(entity: CompactionEntityClass) -> tuple[list[str], ContextListene
     return told, listener
 
 
+def _measuring(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, list[Item], Any]]:
+    """What the context is measured from, each time: its instructions, items and tools."""
+    measured: list[tuple[str, list[Item], Any]] = []
+
+    def measuring(instructions: str, items: Any, tools: Any = ()) -> int:
+        measured.append((instructions, list(items), tools))
+        return size(instructions, items, tools)
+
+    monkeypatch.setattr(compaction_ent, "size", measuring)
+    return measured
+
+
 async def _a_new_sitting(monkeypatch: pytest.MonkeyPatch, **gem: Any) -> Any:
     """A gem that answered two messages, then, after its cache expired, a third."""
     move = set_clock(monkeypatch, _START)
@@ -1265,19 +1277,13 @@ async def test_a_change_of_settings_written_in_a_failed_compaction_is_counted_in
     with pytest.raises(UpstreamError):
         await compactions.compact(gem_id)
 
-    measured: list[list[Item]] = []
-
-    def measuring(instructions: str, items: Any, tools: Any = ()) -> int:
-        measured.append(list(items))
-        return size(instructions, items, tools)
-
-    monkeypatch.setattr(compaction_ent, "size", measuring)
+    measured = _measuring(monkeypatch)
 
     await compactions.context(gem_id)
 
     # Well within the cache's lifetime, the next request still starts cold for the change,
     # so the long page found before it is counted as it would be sent: expired.
-    [items] = measured
+    [(_, items, _)] = measured
     assert _results({"input": items}) == [EXPIRED]
     await _close(socket, linked)
 
@@ -1327,13 +1333,7 @@ async def test_the_size_counts_what_is_sent_summed_up_and_expired(
     await socket.until("chat.done", 2)
     # Quiet: the next request would start cold, and the page would be sent expired.
     move(_START + timedelta(minutes=31))
-    measured: list[tuple[str, list[Item], Any]] = []
-
-    def measuring(instructions: str, items: Any, tools: Any = ()) -> int:
-        measured.append((instructions, list(items), tools))
-        return size(instructions, items, tools)
-
-    monkeypatch.setattr(compaction_ent, "size", measuring)
+    measured = _measuring(monkeypatch)
 
     context = await compactions.context(gem_id)
 
