@@ -41,6 +41,7 @@ from app.routers.connections.service import (
     ConnectionsServiceV1Class,
     get_connections_service_v1,
 )
+from app.routers.gems.service import GemsServiceV1Class
 from app.routers.link.service import LinkServiceV1Class
 from tests.test_chat import _chat, _close, _DocDB, _docdb, _open
 from tests.test_connections import _PNG_DATA, _server
@@ -863,6 +864,30 @@ async def test_a_sign_in_wakes_only_the_gems_whose_calls_it_refused(world: _Worl
     # Signed in again later, no one is woken: no call was refused since.
     await world.sign_in(await world.get(made))
     assert len(world.sink.events) == 1
+
+
+async def test_a_gem_reset_or_deleted_is_not_woken_by_an_old_refusal(world: _World) -> None:
+    other = await world.gems.create(name="Gem Two", model="6 Luna")
+    made = await world.connections.create(name="Open", url=_OPEN, gems="all")
+    await _run(await world.tool("open__close_issue"), number=4)
+    theirs = await world.connections.tools_for(other.id)
+    await _run(next(tool for tool in theirs if tool.name == "open__close_issue"), number=5)
+    assert world.stored(made)["refused_gems"] == [str(world.gem.id), str(other.id)]
+
+    # Resetting a gem, through its route's service, and deleting the other.
+    class _Conversations:
+        async def reset(self, gem_id: str) -> None:
+            pass
+
+    service = GemsServiceV1Class(
+        world.gems, cast("Any", _Conversations()), connections=world.connections
+    )
+    await service.reset_gem(str(world.gem.id))
+    await service.delete_gem(str(other.id))
+
+    assert world.stored(made)["refused_gems"] == []
+    assert (await world.sign_in(await world.get(made))).signed_in
+    assert world.sink.events == []
 
 
 async def test_a_gem_the_connection_was_closed_to_is_not_woken(world: _World) -> None:

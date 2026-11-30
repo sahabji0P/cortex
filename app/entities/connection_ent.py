@@ -879,8 +879,27 @@ class ConnectionEntityClass:
         await self._wake(signed, refused)
         return SignInOutcome(True, f"Signed in to {signed.name}. You can go back to Cortex.")
 
+    async def forget_refusals(self, gem_id: str) -> None:
+        """A gem was reset or deleted: no sign-in its old calls asked for is told to it.
+
+        A reset gem knows nothing of the call that was refused, so being told of the
+        sign-in would only wake it with nothing to do.
+        """
+        for connection in await self.list_all():
+            if gem_id not in connection.refused_gems:
+                continue
+            async with self._lock(connection.id):
+                current = await self._docdb.get(Connection, filters={"id": connection.id})
+                if current is None or gem_id not in current.refused_gems:
+                    continue
+                kept = [gem for gem in current.refused_gems if gem != gem_id]
+                await self._store(
+                    current.model_copy(update={"refused_gems": kept}), {"refused_gems"}
+                )
+
     async def forget_gem(self, gem_id: str) -> None:
         """A gem has been deleted: it is taken out of every connection that names it."""
+        await self.forget_refusals(gem_id)
         for connection in await self.list_all():
             gems = connection.gems
             limits = [
