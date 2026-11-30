@@ -585,3 +585,32 @@ async def test_an_event_delivered_again_by_its_own_id_is_kept_and_told_once() ->
         ("w1", None),
         ("w1", None),
     ]
+
+
+async def test_an_event_that_is_no_watch_s_is_kept_once_told_and_answered() -> None:
+    world = await _world(_said("Notes is signed in: adding it now."))
+    sink = _sink(world)
+    signed = replace(
+        _gem_event(world, "connection.signed_in", "The user signed in to Notes."),
+        watch_id=None,
+        source="connection",
+        about="Notes",
+        event_id="connection.signed_in:c1:2026-11-26T09:30:00",
+    )
+
+    assert sorted(await asyncio.gather(sink.arrived(signed), sink.arrived(signed))) == [
+        False,
+        True,
+    ]
+    assert await sink.arrived(signed) is False
+    await _until(lambda: len(_requests(world)) == 1)
+    await _quiet(world)
+
+    came = [e for e in await _log(world) if e["kind"] == "event.came"]
+    assert [(e["watch_id"], e["source"], e["name"]) for e in came] == [
+        (None, "connection", "connection.signed_in")
+    ]
+    told = (await world.stored())[0]
+    assert told["content"].startswith('<event source="connection" name="connection.signed_in"')
+    assert 'your connection "Notes"' in told["content"]
+    assert (await world.stored())[-1] == _gem_said("Notes is signed in: adding it now.")

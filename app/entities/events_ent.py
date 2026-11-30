@@ -4,9 +4,9 @@ conversation.
 
 A gem can watch things (see `gem_event.py`). Whatever the source, an event that comes in
 is handed here (`arrived`), and this is the `EventSink` every source hands its events
-to. It is written down in the gem's log at once (`event.came`), and only once it is
-stored is the source told it is kept. Then it waits for the gem (see
-`pending_events.py`):
+to. So does a connection, for a sign-in told to the gems whose calls it refused. It is
+written down in the gem's log at once (`event.came`), and only once it is stored is the
+source told it is kept. Then it waits for the gem (see `pending_events.py`):
 
 - It never cuts a reply and is never an interruption. It waits for the gem's next turn,
   and goes in ahead of what the user says.
@@ -54,7 +54,7 @@ class EventsEntityClass(EventSink):
         self._store = store
         # The events being kept now, by gem, watch and their own id: one delivered again
         # while the first is still being kept is not kept twice.
-        self._keeping: set[tuple[str, str, str]] = set()
+        self._keeping: set[tuple[str, str | None, str]] = set()
 
     async def arrived(self, event: GemEvent) -> bool:
         """An event has come in. Returns once it is stored, before the gem answers it.

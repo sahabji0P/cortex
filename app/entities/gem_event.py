@@ -10,9 +10,11 @@ its instructions say. Three sources make events:
 - a timer.
 
 Each watch belongs to one gem. Whatever its source, an event that comes in is handed to
-an `EventSink` as a `GemEvent`. The sink makes it part of the gem's one conversation: it
-never cuts a reply, it waits for the gem's next turn and goes in ahead of what the user
-says, and a gem that is quiet is woken by it.
+an `EventSink` as a `GemEvent`. So is one event that is no watch's: a connection the
+user signed in to, told to the gems whose calls it refused for that sign-in. The sink
+makes it part of the gem's one conversation: it never cuts a reply, it waits for the
+gem's next turn and goes in ahead of what the user says, and a gem that is quiet is
+woken by it.
 
 This file holds only the shapes that cross between those parts, so each can be built
 and tested on its own:
@@ -32,6 +34,7 @@ from bson import ObjectId
 __all__ = [
     "EVENT_TEXT_LIMIT",
     "EventSink",
+    "EventSource",
     "GemEvent",
     "McpEventKind",
     "McpEvents",
@@ -43,8 +46,11 @@ __all__ = [
     "WatchSource",
 ]
 
-# Where an event comes from.
+# Where a watch's events come from.
 type WatchSource = Literal["mcp", "webhook", "timer"]
+# Where an event comes from: a watch's source, or a connection, for one that is no
+# watch's (a sign-in).
+type EventSource = WatchSource | Literal["connection"]
 # How a watch's events reach us, in the words of MCP events: pushed down a stream held
 # open, posted to an address of ours, or polled for again and again.
 type WatchDelivery = Literal["push", "webhook", "poll"]
@@ -56,18 +62,20 @@ EVENT_TEXT_LIMIT = 20_000
 
 @dataclass(frozen=True, slots=True)
 class GemEvent:
-    """One thing that happened, that a gem watches for."""
+    """One thing that happened, that a gem watches for or is told of."""
 
-    # The gem whose watch it is.
+    # The gem whose watch it is, or that is told of it.
     gem_id: ObjectId
-    # The watch that caught it.
-    watch_id: str
-    source: WatchSource
+    # The watch that caught it. None for an event that is no watch's.
+    watch_id: str | None
+    source: EventSource
     # What happened, as its source names it: an MCP event's name, a webhook's own name
     # for it (GitHub's `X-GitHub-Event`, else "webhook"), or "timer". Or a change of the
-    # watch's own state: "watch.failing", "watch.paused" or "watch.recovered".
+    # watch's own state: "watch.failing", "watch.paused" or "watch.recovered". Or
+    # "connection.signed_in", for a connection the user signed in to.
     name: str
     # What the watch is for, in the gem's own words, as it said when it made the watch.
+    # The connection's name, for a connection's event.
     about: str
     # What happened, as text for the model: an MCP event's data or a webhook's body,
     # cut to `EVENT_TEXT_LIMIT`. Why, for a watch failing or paused. Empty for a timer
