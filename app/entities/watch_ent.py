@@ -69,8 +69,6 @@ paused runs from `start` until `close`.
 """
 
 import asyncio
-import base64
-import binascii
 import contextlib
 import hashlib
 import hmac
@@ -92,7 +90,7 @@ from app.adapters.docdb_adp import DocDBAdapterClass
 from app.config import settings
 from app.core.errors import AppError, InvalidError, NotFoundError
 from app.core.times import UtcDatetime
-from app.core.webhooks import standard_webhook_id
+from app.core.webhooks import WHSEC_PREFIX, standard_webhook_id, whsec, whsec_key
 from app.entities.gem_ent import GemEntityClass
 from app.entities.gem_event import (
     EVENT_TEXT_LIMIT,
@@ -130,10 +128,6 @@ HOOKS_PATH = "/v1/hooks"
 HOOK_CONTENT_TYPE = "application/json"
 # How many random bytes a webhook's token, and a plain webhook's secret, are made of.
 _TOKEN_BYTES = 32
-# How a plain webhook's secret is written, as Standard Webhooks writes one: this, then
-# its random bytes in base64. A sender's Standard Webhooks library signs with those
-# bytes; GitHub, and a sender signing by hand, with the whole text as it is.
-_SECRET_PREFIX = "whsec_"
 
 # A timer goes off at most this often. THE OWNER HAS NOT RULED ON THIS NUMBER.
 TIMER_MIN_MINUTES = 5
@@ -432,7 +426,7 @@ class WatchEntityClass:
                 about=about,
                 source="webhook",
                 token=secrets.token_urlsafe(_TOKEN_BYTES),
-                secret=_new_secret(),
+                secret=whsec(secrets.token_bytes(_TOKEN_BYTES)),
                 delivery="webhook",
                 created_at=self._now(),
             )
@@ -1075,22 +1069,12 @@ def _signature(secret: str, headers: Mapping[str, str], body: bytes, now: dateti
     return "signed"
 
 
-def _new_secret() -> str:
-    """A new plain webhook's secret, written as Standard Webhooks writes one."""
-    return _SECRET_PREFIX + base64.b64encode(secrets.token_bytes(_TOKEN_BYTES)).decode()
-
-
 def _standard_key(secret: str) -> bytes:
-    """The key a Standard Webhooks signature of this secret is made with.
-
-    A `whsec_` secret is keyed with the bytes after the prefix, as the scheme's libraries
-    key it. Any other (a watch stored before secrets were written so, whose secret is its
-    token) is keyed with its text as it is.
-    """
-    if secret.startswith(_SECRET_PREFIX):
-        with contextlib.suppress(binascii.Error, ValueError):
-            return base64.b64decode(secret.removeprefix(_SECRET_PREFIX), validate=True)
-    return secret.encode()
+    """The key a Standard Webhooks signature of this secret is made with: a `whsec_`
+    secret's bytes, as the scheme's libraries key it. Any other (a watch stored before
+    secrets were written so, whose secret is its token) is keyed with its text."""
+    key = whsec_key(secret) if secret.startswith(WHSEC_PREFIX) else None
+    return secret.encode() if key is None else key
 
 
 def _github_signed(secret: str, body: bytes, signature: str) -> bool:

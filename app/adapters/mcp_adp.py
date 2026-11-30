@@ -39,7 +39,6 @@ pieces are used: the metadata models, the discovery addresses, PKCE and its chec
 
 import asyncio
 import base64
-import binascii
 import contextlib
 import ipaddress
 import json
@@ -80,7 +79,7 @@ from pydantic import AnyUrl, BaseModel, ConfigDict, Field, ValidationError
 from pydantic.alias_generators import to_camel
 
 from app.core.times import UtcDatetime
-from app.core.webhooks import standard_webhook_id
+from app.core.webhooks import standard_webhook_id, whsec, whsec_key
 
 __all__ = [
     "EVENTS_EXTENSION",
@@ -962,9 +961,9 @@ class McpAdapterClass:
 
         As Standard Webhooks writes one: `whsec_` and the bytes in base64.
         """
-        if not _SECRET_BYTES[0] <= len(key) <= _SECRET_BYTES[1]:
+        if not 24 <= len(key) <= 64:
             raise ValueError("a webhook's secret is made of 24 to 64 bytes")
-        return f"whsec_{base64.b64encode(key).decode()}"
+        return whsec(key)
 
     def check_post(
         self,
@@ -980,9 +979,8 @@ class McpAdapterClass:
         `whsec_` secret as the key. None if it does not hold, or cannot be read: then
         nothing of it is to be believed.
         """
-        try:
-            key = base64.b64decode(secret.removeprefix("whsec_"), validate=True)
-        except binascii.Error:
+        key = whsec_key(secret)
+        if key is None:
             return None
         message_id = standard_webhook_id(key, headers, body, now or datetime.now(UTC))
         if message_id is None:
@@ -1395,10 +1393,6 @@ def _when(timestamp: str | None) -> datetime | None:
     except ValueError:
         return None
     return at if at.tzinfo is not None else None
-
-
-# How many random bytes a webhook's secret is made of, at least and at most.
-_SECRET_BYTES = (24, 64)
 
 
 def _posted(body: bytes) -> McpOccurrence | McpMark | McpEnded | McpVerification | None:
