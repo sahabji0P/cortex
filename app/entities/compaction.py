@@ -8,42 +8,23 @@ model writes. The log is never changed: a compaction is an entry of its own
 request (its `request.sent`). Everything the gem remembered before that request was sent
 in it, and is summed up. The latest compaction since the gem was last reset is in force.
 
-What is sent, with a compaction in force (`view`): the summary, as one line of ours,
-then every remembered entry numbered `through` or after, with the latest cold start's
-expiry still applied (see `cold_start.py`). That is what came after the compaction (the
-next line that gives the time, the user's next message, and on), and anything stored
-while the summary was written (a late result, an event), which the summary does not
-hold. Like the expiry, it is worked out from what is stored and the lines in force
-alone, so every request after a compaction starts with the same bytes as the one before
-it. Nothing from before `through` is kept whole, not even a search: the tools stay
-declared as they were, and a deferred tool is loaded again by the next search.
+What is sent with a compaction in force (`view`): the summary, as one line of ours, then
+every remembered entry from `through` on, with the latest cold start's expiry still
+applied (see `cold_start.py`). It is worked out from what is stored alone, so every
+request after a compaction starts with the same bytes as the one before it. Nothing
+from before `through` is kept whole, not even a search: the tools stay declared as they
+were, and a deferred tool is loaded again by the next search.
 
-If nothing is remembered since the compaction in force, or since the gem was last reset,
-there is nothing to compact (`anything_new`).
+The size (`size`) is the characters of the next request divided by four: no tokenizer
+is used. What keeping and compacting would cost (`costs`) is estimated from it and the
+prices. Both are said in full in docs/chat-contract.md ("GET /v1/gems/{gem_id}/context").
 
-The size of a conversation is an estimate (`size`): the characters of what its next
-request would be sent (the instructions, the items' text and the tools it is told of in
-full, as JSON), divided by four. No tokenizer is used. Where the gem's latest request
-says more, the estimate starts from what it was billed (see `compaction_ent.py`).
-
-What keeping a conversation and compacting it would cost is estimated from its size and
-the prices (`costs`, see `prices.py`). Keeping it: its next request writes all of it to
-the cache, as it does once the cache is gone. Compacting it: the summary request is
-read in full, at the plain input price, and writes a summary of about
-`SUMMARY_ESTIMATE` tokens; then the next request writes the much smaller conversation to
-the cache, about `AFTER_ESTIMATE` tokens.
-
-The summary request is one plain call of the gem's own model, not a reply. It is told
-our instructions (`INSTRUCTIONS`), not the gem's, which say the whole job, and sent the
-items the gem's next request would be, then one fixed line of ours that marks where the
-conversation ends (`END`). That line asks nothing, and is never the user's: the job is
-in the instructions and the schema alone. It may not call a tool, is not cached, and
-writes JSON held to `SCHEMA`: a list of points for each heading, with room to write it
-(`SUMMARY_TOKENS`). What does not fit the schema fails the compaction (`read`). The code
-writes the summary from the fields (`written`): a line of ours, the points under their
-headings, then two sections of its own, taken from the part it replaces: identifiers
-copied exactly, and the user's own words, quoted exactly. Writing it reads the whole of
-that part, so it runs off the event loop (see `compaction_ent.py`).
+The summary request is one plain call of the gem's own model, told `INSTRUCTIONS` and
+sent the items its next request would be, then `END`, which asks nothing: the job is in
+the instructions and `SCHEMA` alone. The code writes the summary from the fields
+(`written`), with identifiers and the user's words copied exactly from the part it
+replaces. That reads the whole of it, so it runs off the event loop (see
+`compaction_ent.py`). Rule 4 of docs/architecture.md says the rest.
 """
 
 import json
