@@ -1,36 +1,8 @@
 """
 Cold start: what a gem's conversation is sent once its provider's cache is gone.
 
-A gem has one conversation, and it only grows. Inside a sitting every request starts
-with the whole of the one before it, so the provider's prompt cache holds and the start
-of each request is read from it. When the cache is certainly gone, everything is sent
-at full price anyway. That moment is a cold start, and from it on, old tool results are
-sent expired instead of whole.
-
-It is a cold start (`cold`) when a gem has had a request since it was last reset, and
-one of these holds, the first that does giving the reason:
-
-- `settings`: the model (or the way to its provider), the instructions or the tools
-  differ from those the last request was made with. Any of them changes the start of
-  the request, so nothing after it is read from the cache. A compaction's own request
-  is not counted: it caches nothing, so a change it was made with (and wrote down) still
-  holds against the request before it, whether the compaction was stored or failed.
-- `compaction`: the conversation was compacted since the last request that is not a
-  compaction's own (a `context.compacted` after its `request.sent`), or since the gem
-  was last reset if there was none. A compaction's own request caches nothing, and the
-  cache the gem had starts with what is now summed up, so no request reads it (see
-  `compaction.py`). A compaction that failed after it changes nothing of that.
-- `quiet`: the last one was sent longer ago than its provider keeps a cache
-  (`CACHE_LIFETIME`). A compaction's own request is not counted for this: it reads no
-  cache and writes none, so a compaction that failed leaves the cache as old as it was.
-
-It is checked once for each reply in writing, and once when a call starts, never during
-a call, and never for a compaction's own request, which reads no cache: the first
-request after a compaction starts cold for it. A cold start is written down in the
-gem's log (`cache.cold`), with `before`: the number of the last request sent. Tool
-results numbered before it are expired from then on, until the next cold start draws
-the line further on (`as_sent`). Anything stored after that request is sent whole: the
-model has never been sent it, so no cache could have held it.
+When it is one, and which results are sent expired from then on, is the contract's
+("A cold start" in `docs/chat-contract.md`).
 
 The last request is read from the log's `request.sent` entries, which are written like
 everything else that happened: one lost to a failed write makes the next reply see an
