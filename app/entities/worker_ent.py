@@ -12,12 +12,19 @@ writing:
 - `send_worker` sends one a task. A name the gem has not used yet makes a new worker,
   with the worker instructions and the gem's model and built-in tools as they are then.
   The task runs in the background, and the tool's result says so at once. `context`
-  says whether the worker carries on from what it did before (`continue`) or starts
-  again, reset first (`fresh`). Refused, as the tool's result, while that worker is
-  still working, or while `MOST_WORKING` of the gem's workers are.
+  says whether the worker carries on from what it did before (`continue`), starts
+  again, reset first (`fresh`), or carries on from a summary of it, compacted first
+  (`compact`). Refused, as the tool's result, while that worker is still working, or
+  while `MOST_WORKING` of the gem's workers are.
 - `stop_worker` stops one: its task is cut where it is, as a new message cuts a reply,
   and its tool calls still running are stopped with it. Its boss is told by the tool's
   result, and by no event.
+
+Before a task that is not `fresh`, a worker past `WORKER_COMPACT_OVER` estimated tokens
+is compacted by itself (`auto`), as `compact` compacts it (`boss`), with the compaction
+the user asks for (see `compaction_ent.py`). Nothing to compact, or a compaction that
+fails, does not stop the task: it runs on the conversation as it is, and the failure is
+in the worker's log (`compaction.ended`). A gem is never compacted by itself.
 
 A task runs as a turn of the worker's own conversation, the way a reply an event wakes
 runs: chat runs it (`run_tasks_with`, see `chat_ent.py`), streamed to every socket that
@@ -50,16 +57,19 @@ from bson import ObjectId
 from pydantic import ValidationError
 
 from app.core.errors import ConflictError, NotFoundError
+from app.entities.compaction import WORKER_COMPACT_OVER, Compacted
 from app.entities.conversation_ent import ConversationEntityClass, Settled
 from app.entities.conversation_store import ConversationStoreClass
 from app.entities.gem_ent import GemConfig, GemEntityClass
 from app.entities.gem_event import EVENT_TEXT_LIMIT, EventSink, GemEvent
+from app.entities.gem_log import CompactedBy
 from app.entities.model import ToolSpec
 from app.entities.tools import Tool
 
 __all__ = [
     "LOST",
     "MOST_WORKING",
+    "Compactions",
     "Context",
     "Listener",
     "RunTask",
@@ -80,10 +90,10 @@ LOST = "lost when the backend restarted"
 _RESET = "It was reset before it finished."
 _DELETED = "It was deleted before it finished."
 
-# Whether a worker carries on from what it did before, or starts again. A task sent with
-# `compact` (compacted first) is the next step: it would be done in `_work`.
-type Context = Literal["continue", "fresh"]
-_CONTEXTS: tuple[Context, ...] = ("continue", "fresh")
+# Whether a worker carries on from what it did before, starts again, or carries on from a
+# summary of it.
+type Context = Literal["continue", "fresh", "compact"]
+_CONTEXTS: tuple[Context, ...] = ("continue", "fresh", "compact")
 
 # Told the boss's id and the worker's of each worker made, started, ended, compacted,
 # reset, saved or deleted. It may raise: that is not passed on.
@@ -141,6 +151,21 @@ class Working(Protocol):
 
 # Runs a task as a turn of the worker's conversation. Returns at once.
 type RunTask = Callable[[Task], Working]
+
+
+class Measured(Protocol):
+    """Where a gem's context stands. Only its estimated size is read here."""
+
+    @property
+    def tokens(self) -> int: ...
+
+
+class Compactions(Protocol):
+    """What compacts a worker and measures its context (see `compaction_ent.py`)."""
+
+    async def compact(self, gem_id: str, *, by: CompactedBy = "user") -> Compacted: ...
+
+    async def context(self, gem_id: str) -> Measured: ...
 
 
 @dataclass(slots=True)
@@ -203,7 +228,8 @@ _SEND_WORKER = ToolSpec(
                 "enum": list(_CONTEXTS),
                 "description": (
                     "continue: the worker keeps what it did before. fresh: it starts again, "
-                    "knowing nothing from before."
+                    "knowing nothing from before. compact: it keeps a summary of what it did "
+                    "before, in place of all of it."
                 ),
             },
         },
@@ -245,6 +271,8 @@ class WorkerEntityClass:
         self._sink = sink
         # What runs a task: chat, once it is made (`run_tasks_with`).
         self._run: RunTask | None = None
+        # What compacts a worker before a task, once it is made (`compact_with`).
+        self._compactions: Compactions | None = None
         # Each worker that works now, by its id.
         self._working: dict[str, _Running] = {}
         # One for each boss: what its workers are, and which work, is decided under it.
@@ -260,6 +288,10 @@ class WorkerEntityClass:
     def run_tasks_with(self, run: RunTask) -> None:
         """What runs a worker's task: chat, which writes a turn of its conversation."""
         self._run = run
+
+    def compact_with(self, compactions: Compactions) -> None:
+        """What compacts a worker before a task, and measures it: the compactions."""
+        self._compactions = compactions
 
     def listen(self, listener: Listener) -> None:
         """Tell `listener` of each change to a gem's workers, until `ignore`."""
@@ -399,6 +431,8 @@ class WorkerEntityClass:
             await self._conversations.log.open(task.boss.id)
             if task.context == "fresh":
                 await self._conversations.reset(key)
+            elif not running.stopped and running.why is None:
+                await self._compact_first(key, task.context)
             if running.stopped or running.why is not None or self._run is None:
                 worked = Worked("cut", "", None)
             else:
@@ -413,6 +447,32 @@ class WorkerEntityClass:
             running.over.set()
             self._tell(running.boss, key)
         await self._answer(running, task, worked)
+
+    async def _compact_first(self, key: str, context: Context) -> None:
+        """Compact the worker before its task: its boss asked, or it is past the line.
+
+        The task runs all the same when it is not: with nothing to compact, or when
+        compacting failed, which its log says (`compaction.ended`). A context that cannot
+        be measured is not compacted.
+        """
+        if self._compactions is None:
+            return
+        by: CompactedBy = "boss"
+        if context != "compact":
+            try:
+                tokens = (await self._compactions.context(key)).tokens
+            except Exception:
+                _log.warning("worker %s: its context could not be measured", key, exc_info=True)
+                return
+            if tokens <= WORKER_COMPACT_OVER:
+                return
+            by = "auto"
+        try:
+            await self._compactions.compact(key, by=by)
+        except ConflictError:
+            pass  # nothing new to compact
+        except Exception:
+            _log.warning("worker %s: not compacted, its task runs all the same", key, exc_info=True)
 
     async def _answer(self, running: _Running, task: Task, worked: Worked) -> None:
         """Tell the boss its worker's answer, or why it has none. A task stopped by its

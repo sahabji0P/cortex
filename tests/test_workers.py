@@ -9,13 +9,15 @@ and what a restart leaves.
 import asyncio
 import json
 from collections.abc import Callable
+from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from bson import ObjectId
 
-from app.core.errors import NotFoundError
+from app.core.errors import ConflictError, NotFoundError, UpstreamError
+from app.entities.compaction import WORKER_COMPACT_OVER, Compacted
 from app.entities.conversation_ent import ConversationEntityClass
 from app.entities.conversation_store import ConversationStoreClass
 from app.entities.gem_ent import GemConfig, GemEntityClass
@@ -48,6 +50,36 @@ class _Turn:
             self.over.set()
 
 
+@dataclass(frozen=True, slots=True)
+class _Size:
+    tokens: int
+
+
+class _Compactions:
+    """The compactions: who asked for each, and how many tasks had begun by then."""
+
+    def __init__(self, turns: list[_Turn]) -> None:
+        self.turns = turns
+        self.tokens = 1_000
+        self.fails: Exception | None = None
+        # Holds a compaction until it is set, if it is given.
+        self.gate: asyncio.Event | None = None
+        self.asked: list[tuple[str, str, int]] = []
+        self.measured: list[str] = []
+
+    async def compact(self, gem_id: str, *, by: str = "user") -> Compacted:
+        self.asked.append((gem_id, by, len(self.turns)))
+        if self.gate is not None:
+            await self.gate.wait()
+        if self.fails is not None:
+            raise self.fails
+        return Compacted("Summed up.", 1)
+
+    async def context(self, gem_id: str) -> _Size:
+        self.measured.append(gem_id)
+        return _Size(self.tokens)
+
+
 class _Sink:
     """The event sink: what each boss is told."""
 
@@ -71,6 +103,7 @@ class _World(SimpleNamespace):
     workers: WorkerEntityClass
     sink: _Sink
     turns: list[_Turn]
+    compactions: _Compactions
     told: list[tuple[str, str]]
     boss: GemConfig
     docdb: Any
@@ -105,6 +138,8 @@ async def _world() -> _World:
         return turns[-1]
 
     workers.run_tasks_with(run)
+    compactions = _Compactions(turns)
+    workers.compact_with(compactions)
     told: list[tuple[str, str]] = []
 
     async def listener(boss: str, worker: str) -> None:
@@ -120,6 +155,7 @@ async def _world() -> _World:
         workers=workers,
         sink=sink,
         turns=turns,
+        compactions=compactions,
         told=told,
         boss=boss,
         docdb=docdb,
@@ -302,6 +338,84 @@ async def test_a_fresh_task_resets_the_worker_before_it_runs() -> None:
     assert [e["kind"] for e in await world.log(worker.id)] == ["gem.reset"]
 
 
+async def test_a_task_sent_with_compact_compacts_its_worker_first_then_runs() -> None:
+    world = await _world()
+
+    await world.send("reader", "Carry on.", "compact")
+    await _until(lambda: len(world.turns) == 1)
+
+    worker = world.turns[0].task.worker
+    # Compacted as its boss asked, before its task began, and never measured for it.
+    assert world.compactions.asked == [(str(worker.id), "boss", 0)]
+    assert world.compactions.measured == []
+    assert world.turns[0].task.context == "compact"
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [ConflictError("nothing to compact"), UpstreamError("the summary could not be written")],
+)
+async def test_a_task_runs_all_the_same_when_its_worker_cannot_be_compacted(
+    failure: Exception,
+) -> None:
+    world = await _world()
+    world.compactions.fails = failure
+
+    await world.send("reader", "Carry on.", "compact")
+    await _until(lambda: len(world.turns) == 1)
+
+    assert [by for _, by, _ in world.compactions.asked] == ["boss"]
+    world.turns[0].end(Worked("done", "Done.", 7))
+    await _until(lambda: len(world.sink.events) == 1)
+    assert world.sink.events[0].name == "worker.done"
+
+
+@pytest.mark.parametrize(
+    ("tokens", "compacted"), [(WORKER_COMPACT_OVER + 1, ["auto"]), (WORKER_COMPACT_OVER, [])]
+)
+async def test_a_worker_past_the_line_is_compacted_by_itself_before_its_task(
+    tokens: int, compacted: list[str]
+) -> None:
+    world = await _world()
+    world.compactions.tokens = tokens
+
+    await world.send("reader")
+    await _until(lambda: len(world.turns) == 1)
+
+    worker = world.turns[0].task.worker
+    assert world.compactions.measured == [str(worker.id)]
+    assert [(gem, by, began) for gem, by, began in world.compactions.asked] == [
+        (str(worker.id), by, 0) for by in compacted
+    ]
+
+
+async def test_a_fresh_task_is_neither_measured_nor_compacted() -> None:
+    world = await _world()
+    world.compactions.tokens = WORKER_COMPACT_OVER * 2
+
+    await world.send("reader", "Start again.", "fresh")
+    await _until(lambda: len(world.turns) == 1)
+
+    assert (world.compactions.measured, world.compactions.asked) == ([], [])
+
+
+async def test_a_worker_stopped_while_it_is_compacted_does_not_begin_its_task() -> None:
+    world = await _world()
+    world.compactions.gate = gate = asyncio.Event()
+    await world.send("reader", "Carry on.", "compact")
+    await _until(lambda: len(world.compactions.asked) == 1)
+
+    # Nothing cuts a compaction: the stop is answered once it is over.
+    stopping = asyncio.create_task(world.stop("reader"))
+    await asyncio.sleep(0)
+    assert not stopping.done()
+    gate.set()
+
+    assert await stopping == "Stopped reader. What it did so far stays with it."
+    assert world.turns == []
+    assert world.sink.events == []
+
+
 async def test_a_workers_task_lost_to_a_restart_is_told_once_and_its_turn_closed() -> None:
     world = await _world()
     worker = await world.gems.create_worker(world.boss, "reader")
@@ -354,7 +468,7 @@ async def test_a_worker_is_offered_no_tools_for_workers() -> None:
     [
         ({"task": "x"}, "Name the worker"),
         ({"worker": "reader", "task": " "}, "Say what the task is"),
-        ({"worker": "reader", "task": "x", "context": "compact"}, "`context` is one of"),
+        ({"worker": "reader", "task": "x", "context": "squash"}, "`context` is one of"),
         ({"worker": "x" * 101, "task": "x"}, "No worker can be called"),
     ],
 )
