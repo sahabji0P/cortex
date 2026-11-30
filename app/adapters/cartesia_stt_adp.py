@@ -15,13 +15,15 @@ from app.config import settings
 # Cartesia SDK types re-exported (see __all__) so entities can narrow received events
 # without importing `cartesia.*` themselves: the adapter stays the SDK boundary.
 __all__ = [
+    "CartesiaAdapterBase",
     "CartesiaSTTAdapterClass",
     "CartesiaSTTSession",
     "STTAutoFinalizeWebsocketResponse",
 ]
 
 # The turns API is documented against a newer API version than the one the SDK
-# (cartesia==3.3.0) pins by default, so it is overridden here. Re-verify on SDK upgrade.
+# (cartesia==3.3.0) pins by default, so it is overridden here, for speech synthesis too.
+# Re-verify on SDK upgrade.
 _CARTESIA_VERSION = "2026-03-01"
 
 # Turn detection at Cartesia's documented server defaults, sent when connecting.
@@ -33,28 +35,8 @@ _TURN_QUERY: dict[str, object] = {
 }
 
 
-class CartesiaSTTSession:
-    """Small lifecycle wrapper around Cartesia's typed STT WebSocket connection."""
-
-    def __init__(self, connection: AsyncAutoFinalizeResourceConnection) -> None:
-        self._connection = connection
-
-    async def send_audio(self, audio: bytes) -> None:
-        """Send one raw audio chunk: 16-bit mono PCM at 16 kHz."""
-        await self._connection.send_raw(audio)
-
-    async def events(self) -> AsyncIterator[STTAutoFinalizeWebsocketResponse]:
-        """Iterate typed Cartesia STT events until the server closes the socket."""
-        async for event in self._connection:
-            yield event
-
-    async def close(self) -> None:
-        """Close the underlying WebSocket immediately."""
-        await self._connection.close()
-
-
-class CartesiaSTTAdapterClass:
-    """Wrap the async Cartesia client for realtime STT sessions with turn detection."""
+class CartesiaAdapterBase:
+    """The async Cartesia client, for speech-to-text and text-to-speech alike."""
 
     def __init__(self) -> None:
         self._client: AsyncCartesia | None = None
@@ -79,6 +61,30 @@ class CartesiaSTTAdapterClass:
         if self._client is None:
             raise RuntimeError("Cartesia client not initialized or API key not configured")
         return self._client
+
+
+class CartesiaSTTSession:
+    """Small lifecycle wrapper around Cartesia's typed STT WebSocket connection."""
+
+    def __init__(self, connection: AsyncAutoFinalizeResourceConnection) -> None:
+        self._connection = connection
+
+    async def send_audio(self, audio: bytes) -> None:
+        """Send one raw audio chunk: 16-bit mono PCM at 16 kHz."""
+        await self._connection.send_raw(audio)
+
+    async def events(self) -> AsyncIterator[STTAutoFinalizeWebsocketResponse]:
+        """Iterate typed Cartesia STT events until the server closes the socket."""
+        async for event in self._connection:
+            yield event
+
+    async def close(self) -> None:
+        """Close the underlying WebSocket immediately."""
+        await self._connection.close()
+
+
+class CartesiaSTTAdapterClass(CartesiaAdapterBase):
+    """Realtime STT sessions with turn detection."""
 
     async def connect_auto_turns(self) -> CartesiaSTTSession:
         """Open an auto-turn STT session. The caller owns it and must `close()` it."""

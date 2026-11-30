@@ -2,7 +2,6 @@
 Cartesia adapter responsible for streaming text-to-speech over the contexts WebSocket API.
 
 Responsibilities:
-- Manage the async Cartesia client lifecycle
 - Open one TTS WebSocket per conversation
 - Run one context per utterance: text fragments in, raw PCM audio and word timings
   out, cancellable
@@ -14,10 +13,9 @@ from collections.abc import AsyncIterator
 from types import MappingProxyType
 from typing import Literal, NamedTuple
 
-from cartesia import AsyncCartesia
 from cartesia.resources.tts import AsyncTTSResourceConnection, AsyncWebSocketContext
 
-from app.config import settings
+from app.adapters.cartesia_stt_adp import CartesiaAdapterBase
 
 __all__ = [
     "CartesiaTTSAdapterClass",
@@ -27,8 +25,6 @@ __all__ = [
     "CartesiaTTSWord",
 ]
 
-# Same API version the STT adapter pins. Re-verify on SDK upgrade.
-_CARTESIA_VERSION = "2026-03-01"
 # Seconds without any event from Cartesia before a context gives up.
 _CONTEXT_TIMEOUT = 30.0
 
@@ -126,32 +122,10 @@ class CartesiaTTSSession:
         await self._connection.close()
 
 
-class CartesiaTTSAdapterClass:
-    """Wrap the async Cartesia client for streaming speech synthesis."""
+class CartesiaTTSAdapterClass(CartesiaAdapterBase):
+    """Streaming speech synthesis."""
 
     sample_rate = _Types.sample_rate
-
-    def __init__(self) -> None:
-        self._client: AsyncCartesia | None = None
-
-    async def initialize(self) -> None:
-        if not settings.cartesia_api_key:
-            return
-
-        self._client = AsyncCartesia(
-            api_key=settings.cartesia_api_key,
-            default_headers={"cartesia-version": _CARTESIA_VERSION},
-        )
-
-    async def close(self) -> None:
-        if self._client is not None:
-            await self._client.close()
-
-    @property
-    def client(self) -> AsyncCartesia:
-        if self._client is None:
-            raise RuntimeError("Cartesia client not initialized or API key not configured")
-        return self._client
 
     async def connect(
         self,
