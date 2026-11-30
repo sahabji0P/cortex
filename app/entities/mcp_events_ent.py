@@ -1,36 +1,8 @@
 """
 MCP events: the kinds of event a gem's connections serve, and running a watch on one.
 
-This is the connections' side of a watch (`McpEvents` in `gem_event.py`). A kind of
-event is offered to a gem when its connection is on and open to the gem, and its
-server listed the kind when the connection's copy was last made (see
-`connection_ent.py`). A limit on one tool does not narrow events: it names a tool, and
-an event is not one.
-
-A watch is run here for as long as it lasts, by whichever delivery the server offers
-for the kind, in this order:
-
-- **stream** (`push`): one long request, held open, the server sending each event.
-- **webhook**, only when the watch has a public address: the server posts each event
-  there, signed with a secret made here for the watch, and the subscription is asked
-  for again before it lapses. A post comes in through `posted`.
-- **poll**: asked again and again, as often as the server asks, never more than once a
-  second.
-
-When the connection cannot be reached, or the stream drops, the watch comes back to the
-server after a pause that grows, from the last cursor it had, so what happened in
-between is sent then. An event is told once: one whose id was told before is not told
-again. A server that will not take a webhook (it cannot reach the address, say) is
-watched by poll instead, if it offers that. Each time the server answers on a delivery
-(a stream opened, a webhook granted, a poll answered), the watch is told it
-(`on_delivery`): it shows it, and takes it as the sign the watch works.
-
-The connection is read again before each event is told and each time the server is
-come back to: a watch whose connection is gone, turned off, closed to its gem, needing
-a sign-in, or no longer listing the event stops, and says why. The server ending the
-subscription stops it too.
-
-An event's data reaches the model as compact JSON, cut to `EVENT_TEXT_LIMIT`.
+The connections' side of a watch (`McpEvents` in `gem_event.py`). Which delivery runs
+it, its cursors, its retries and when it stops are in docs/connections.md ("Events").
 """
 
 import asyncio
