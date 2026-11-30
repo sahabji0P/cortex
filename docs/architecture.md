@@ -60,7 +60,7 @@ config ← core ← adapters ← entities ← routers ← main
 | `history.py` | the rules for what joins a history and when: the user's words, the lines where the mode changes, what is kept beside an item |
 | `late_results.py` | tool calls that outlive their reply, held until their results are told: one copy for a call and for chat |
 | `pending_events.py` | events that came in for a gem's watches, held until they are told: one copy for a call and for chat |
-| `events_ent.py` | where every watch hands its events (the `EventSink`), and waking gems with events waiting after a restart |
+| `events_ent.py` | where every watch hands its events (the `EventSink`), and a connection its sign-ins, and waking gems with events waiting after a restart |
 | `cold_start.py` | when a conversation starts cold, and the items as they are sent from then on, with old long tool results expired |
 | `compaction.py` | what there is to compact, the summary request's instructions, ask and schema, how the summary is written from what the model wrote, the items as they are sent with a compaction in force (its summary, then what came after it), the estimated size of a request, and what keeping and compacting would cost |
 | `compaction_ent.py` | compacting a gem's conversation when the user asks, and where its context stands |
@@ -133,7 +133,7 @@ loses nothing: a socket that closes cuts its replies, and they are stored as cut
   result comes in during a call is told in the call. One still running when a call ends
   carries on, and its result is told in writing, to the socket of the latest message,
   or only stored if there is none.
-- **Events.** An event a watch of the gem's caught never cuts a reply. It waits for the
+- **Events.** An event a watch of the gem's caught, or a sign-in told to it, never cuts a reply. It waits for the
   gem's next turn and goes in ahead of what the user says; events that come while a
   turn runs all go into the next one. A gem that is quiet is woken by it: in a call, at
   the next moment nobody speaks and nothing plays; in writing, by a reply nobody asked
