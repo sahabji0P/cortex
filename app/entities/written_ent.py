@@ -15,14 +15,8 @@ one of these for every message, from what is stored (see `chat_ent.py`).
 The history follows the same rules as a call's (see `history.py`). In writing, what was
 delivered is what the reader was handed, and the reply runs at most one piece of text
 ahead of them. A reply that does not finish, because it was cut, the reader stopped
-part-way (closed the stream, or was cancelled), or it failed, leaves the history with
-the text the reader was handed, ending in "…". Nothing is made up to mark the cut: a
-reply cut before any of it was handed over leaves no reply at all, as a call's does, and
-one cut while a tool ran keeps the text before the call whole.
-
-The user's message joins the history when it is sent, as an item of its own, whatever
-becomes of the reply to it. A reply that leaves nothing leaves the message unanswered:
-the next message is one more user item after it, and its reply answers both.
+part-way (closed the stream, or was cancelled), or it failed, leaves the text the reader
+was handed, ending in "…".
 
 A tool call still running at a cut is not stopped, as in a call. It is left to the
 conversation's `LateResults`, given by the caller, which holds it until its result is
