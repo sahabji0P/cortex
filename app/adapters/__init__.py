@@ -8,13 +8,11 @@ from app.adapters.docdb_adp import DocDBAdapterClass
 from app.adapters.mcp_adp import McpAdapterClass
 from app.adapters.openai_adp import OpenAIAdapterClass
 from app.adapters.parallel_adp import ParallelAdapterClass
-from app.adapters.redis_adp import RedisAdapterClass
 
 
 class AdapterRegistry:
     async def initialize(self) -> None:
         self.DocDB = DocDBAdapterClass()
-        self.Cache = RedisAdapterClass()
         self.OpenAI = OpenAIAdapterClass()
         self.Anthropic = AnthropicAdapterClass()
         self.CartesiaSTT = CartesiaSTTAdapterClass()
@@ -24,7 +22,6 @@ class AdapterRegistry:
         self.CLIProxy = CLIProxyAdapterClass()
         await asyncio.gather(
             self.DocDB.initialize(),
-            self.Cache.initialize(),
             self.OpenAI.initialize(),
             self.Anthropic.initialize(),
             self.CartesiaSTT.initialize(),
@@ -37,7 +34,6 @@ class AdapterRegistry:
     async def close(self) -> None:
         await asyncio.gather(
             self.DocDB.close(),
-            self.Cache.close(),
             self.OpenAI.close(),
             self.Anthropic.close(),
             self.CartesiaSTT.close(),

@@ -16,9 +16,6 @@ class Settings(BaseSettings):
     mongodb_url: str = "mongodb://localhost:27017"
     mongodb_db_name: str = "cortex"
 
-    # Redis
-    redis_url: str = "redis://localhost:6379"
-
     # Auth
     secret_key: str = "change-me-in-production"
     access_token_expire_minutes: int = 60
