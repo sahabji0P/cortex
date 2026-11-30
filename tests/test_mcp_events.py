@@ -323,12 +323,11 @@ async def test_a_webhook_is_posted_each_event_signed_with_our_secret(
     assert granted.id.startswith("sub_")
     assert granted.refresh_before is not None
     assert 50 < (granted.refresh_before - datetime.now(UTC)).total_seconds() <= 60
-    assert (granted.cursor, granted.truncated, granted.delivering) == ("0", False, None)
+    assert (granted.cursor, granted.truncated) == ("0", False)
     [(url, headers, body)] = hooks.posts
     assert url == _HOOK
     post = mcp.check_post(_SECRET, headers, body)
     assert post is not None
-    assert post.subscription_id == granted.id
     assert post.message_id == headers["webhook-id"]
     assert isinstance(post.item, McpOccurrence)
     assert (post.item.event_id, post.item.data, post.item.cursor) == (
@@ -460,7 +459,6 @@ def test_the_servers_own_posts_are_read(mcp: McpAdapterClass) -> None:
     check = signed({"type": "verification", "challenge": "n0nce"})
 
     assert gap is not None and gap.item == McpMark("9", truncated=True)
-    assert gap.subscription_id is None
     assert check is not None and check.item == McpVerification("n0nce")
     assert signed({"type": "something.else"}) is None
     assert signed({"eventId": "e1"}) is None  # an event with no name

@@ -243,9 +243,6 @@ class McpSubscription:
     cursor: str | None
     # Events were skipped: the server started later than the cursor it was given.
     truncated: bool
-    # False when the server had stopped posting after failing again and again. Asking
-    # again, as this did, starts it once more. None: it did not say.
-    delivering: bool | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -272,7 +269,6 @@ class McpPost:
     """
 
     message_id: str
-    subscription_id: str | None
     item: McpOccurrence | McpMark | McpEnded | McpVerification
 
 
@@ -661,12 +657,6 @@ class _Unsubscribe(Request[_UnsubscribeParams, Literal["events/unsubscribe"]]):
     name_param = "name"
 
 
-class _DeliveryStatus(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-
-    active: bool | None = None
-
-
 class _Subscribed(Result):
     model_config = ConfigDict(extra="ignore")
 
@@ -674,7 +664,6 @@ class _Subscribed(Result):
     refresh_before: str | None = None
     cursor: str | None = None
     truncated: bool = False
-    delivery_status: _DeliveryStatus | None = None
 
 
 class _Unsubscribed(Result):
@@ -927,13 +916,11 @@ class McpAdapterClass:
             refresh_before = _when(granted.refresh_before)
             if refresh_before is None:
                 raise McpFailure("the server granted a subscription with a time it cannot read")
-        status = granted.delivery_status
         return McpSubscription(
             id=granted.id,
             refresh_before=refresh_before,
             cursor=granted.cursor,
             truncated=granted.truncated,
-            delivering=None if status is None else status.active,
         )
 
     async def unsubscribe_events(
@@ -977,11 +964,8 @@ class McpAdapterClass:
         message_id = standard_webhook_id(key, headers, body, now or datetime.now(UTC))
         if message_id is None:
             return None
-        lower = {name.lower(): value for name, value in headers.items()}
         item = _posted(body)
-        if item is None:
-            return None
-        return McpPost(message_id, lower.get("x-mcp-subscription-id"), item)
+        return None if item is None else McpPost(message_id, item)
 
     async def forget(self, server: McpServer) -> None:
         """Close the client kept for a server that is no longer used, if there is one."""
