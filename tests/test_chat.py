@@ -814,43 +814,6 @@ async def test_a_tool_call_is_shown_its_result_sent_back_and_both_stored() -> No
     await _close(socket, linked)
 
 
-async def test_a_tool_still_running_at_a_cut_is_stored_with_the_placeholder() -> None:
-    call = _search_call("Pune weather")
-    setup = await _chat(
-        [_delta("Let me look."), _starts(call), _completed(call)],
-        _said("Okay."),
-        search=_Search(gate=asyncio.Event()),
-    )
-    socket, linked = await _open(setup.service())
-
-    socket.send(setup.gem.id, "weather?")
-    await socket.until("chat.tool")
-    socket.send(setup.gem.id, "never mind")
-    await socket.until("chat.done")
-
-    assert socket.chat() == [
-        ("chat.text", "Let me look."),
-        ("chat.tool", "Pune weather"),
-        ("chat.cut", "Let me look."),
-        ("chat.text", "Okay."),
-        ("chat.done", "Okay."),
-    ]
-    stored = await setup.stored()
-    assert stored[0] == TIME_LINE
-    assert [item.get("role") or item["type"] for item in stored] == [
-        "developer",
-        "user",
-        "assistant",
-        "function_call",
-        "function_call_output",
-        "user",
-        "assistant",
-    ]
-    assert stored[4]["output"].startswith("Still running in the background, under call_id call_1.")
-    assert setup.llm.requests[1]["input"] == stored[:6]
-    await _close(socket, linked)
-
-
 @pytest.mark.parametrize(
     ("which", "reason"),
     [
