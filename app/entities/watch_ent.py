@@ -1,71 +1,11 @@
 """
-Watches: what a gem watches for, and the running of each one.
-
-A gem can watch things: something that happens wakes it, and it does what its
-instructions say. The gem makes a watch itself, with a tool call, and every watch
-belongs to that one gem. The app shows a gem's watches, and the user can remove one.
-They are kept in the `Watches` collection.
-
-A watch has one of three sources (see `gem_event.py`):
-
-- `mcp`: an event a connection's server sends (MCP events). It runs in a task of its
-  own, through `McpEvents.watch`, for as long as the watch does. The cursor after each
-  event is kept, so after a restart it goes on from there. It has a webhook address too,
-  for a server that delivers by posting to one.
-- `webhook`: posts to an address of ours, `{PUBLIC_URL}/v1/hooks/{token}`, such as a
-  GitHub repo's own webhook. The token is random and cannot be guessed: it is what lets
-  a post in. The posts are signed with a secret of the watch's own (`hook_secret`), the
-  way GitHub signs one or the way Standard Webhooks does. Nothing runs for it: a post
-  comes to the hooks route (`hooked`). A post that says it is signed must be signed with
-  the secret, and once one signed post is taken, every post must be (`signed`). A sender
-  that never signs keeps working with the address alone. A GitHub `ping` wakes nobody.
-  A post refused for its signature is counted (`refused`), and never written in the
-  gem's log: after `_REFUSED_IN_A_ROW` in a row, with none taken between them, the watch
-  is failing, until a post is taken again.
-- `timer`: every so many minutes, at least `TIMER_MIN_MINUTES`, in a task of its own.
-  It is first due one interval after it is made. One that came due while the backend
-  was down goes off once as soon as it is up, and then keeps its rhythm.
-
-Whatever its source, an event is handed to the `EventSink`, which makes it part of the
-gem's conversation.
-
-A fuse keeps a gem from waking itself in a loop (it comments on a pull request, the
-webhook fires, it wakes and comments again): a watch that brings more than
-`_FUSE_EVENTS` events in an hour is paused, and brings no more.
-
-A watch says how its events reach us now (`delivery`): a plain webhook by `webhook` from
-when it is made, a watch on MCP events by whichever its connection started on last
-(`McpEvents.watch` tells it), and a timer by none.
-
-A watch is `active`, `failing` (it cannot run now, and is tried again: `reason` says
-why) or `paused` (it brings no more events until it is removed and made again: `reason`
-says why). A watch that fails is tried again after a while, twice as long each time it
-fails again, up to ten minutes. An MCP watch is active again once its server answers (a
-stream opened, a webhook granted, a poll answered): one that is reached but never
-answers stays failing. Whoever listens (the app's sockets) is told when a watch
-is added, removed, or changes as the app shows it: its state or reason, its delivery,
-a refused post, or that it takes only signed posts. Not of a new event alone.
-
-The gem is told too, once for each change of state, as an event of the watch's own:
-`watch.failing` when it starts failing, `watch.paused` when the fuse pauses it, both
-with the reason, and `watch.recovered` when a failing watch works again. A failing
-watch tried again, or whose reason changes, is not a change. When the user removes one
-of its watches from the app, the gem is told `watch.ended`, so it does not think it
-still runs. It is not told when it removes one itself (its tool's result says so), nor
-when its watches end because it is reset or deleted. These are handed to the sink like
-any other event, but not counted, never stopped by the fuse, and telling the gem never
-holds the watch, or its removal, up.
-
-The gem has four tools for its watches (`tools_for`): `watch` makes one, `unwatch`
-removes one, `watches` lists its own, and `watchable` lists the MCP events it may watch:
-those of the connections open to it.
-
-A watch added or removed is written in the gem's log, as `watch.added` and
-`watch.removed`. The gem does not remember either: they are things that happened.
+Watches: what a gem watches for (MCP events, webhooks, timers), kept in `Watches`, the
+running of each, the fuse, and the gem's tools for them. What they do is in
+docs/watches.md.
 
 The database is the truth: every change reads the watch again, and writes only the
-fields it owns. What is kept in memory is only what runs. Every watch that is not
-paused runs from `start` until `close`.
+fields it owns. What is kept in memory is only what runs, the fuse's count and a
+webhook's run of refused posts, so a restart starts those two again.
 """
 
 import asyncio
@@ -600,12 +540,8 @@ class WatchEntityClass:
     async def hooked(self, watch: Watch, headers: Mapping[str, str], body: bytes) -> HookOutcome:
         """A post came to the watch's webhook address: check it, and hand its event over.
 
-        A watch on MCP events has the connections check it and read it. A plain webhook's
-        post must be signed with the watch's secret (`hook_secret`) if it says it is
-        signed (`_signature`), and must be signed at all once the watch has taken a
-        signed post (`signed`). Its event is named by `X-GitHub-Event`, or "webhook",
-        and its id is `X-GitHub-Delivery`, or else `webhook-id`. Raises if the sink cannot
-        keep it.
+        A watch on MCP events has the connections check it and read it. Raises if the sink
+        cannot keep it.
         """
         if watch.state == "paused":
             return "paused"
@@ -690,9 +626,7 @@ class WatchEntityClass:
     async def _tick(self, watch_id: PydanticObjectId) -> None:
         """Run a timer until it is stopped: wait until it is due, go off, and keep its rhythm.
 
-        The next time it is due is kept with each time it goes off, so a restart keeps
-        its rhythm. If it came due more than once while it could not go off, it goes off
-        once, and is next due at the first time of its rhythm still to come.
+        The next time it is due is kept with each time it goes off, so a restart keeps it.
         """
         retry = _RETRY_FIRST_SECONDS
         while True:
@@ -722,10 +656,8 @@ class WatchEntityClass:
     async def _follow(self, watch_id: PydanticObjectId) -> None:
         """Run a watch on MCP events until it is stopped, and again whenever it fails.
 
-        The connections run it (`McpEvents.watch`). If that raises, or ends, the watch is
-        failing, and is tried again from the last cursor kept. Once the server has
-        answered (`on_delivery`), the watch is active again: a server that is reached but
-        never answers keeps it failing, and does not make it flip back and forth.
+        It is active again only once the server has answered (`on_delivery`): a server
+        that is reached but never answers keeps it failing, not flipping back and forth.
         """
         retry = _RETRY_FIRST_SECONDS
         while True:
