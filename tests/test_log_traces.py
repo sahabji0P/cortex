@@ -434,7 +434,7 @@ async def test_a_call_is_written_down_from_its_opening_to_its_close() -> None:
     await _hang_up(call, keeping)
     log = await _call_log(world)
 
-    assert [entry["kind"] for entry in log] == [
+    assert _kinds(log) == [
         "call.opened",
         # What the call's requests are made with, before anything the call remembers.
         "settings.changed",
@@ -514,7 +514,7 @@ async def test_a_reply_cut_in_a_call_keeps_what_was_heard_beside_all_that_was_pr
     assert (stopped["usage"], stopped["cost_usd"]) == (None, None)
     assert (done["outcome"], done["text"]) == ("done", "Sure.")
     # A turn is settled the instant the user cuts in, before its request has stopped.
-    kinds = [entry["kind"] for entry in log]
+    kinds = _kinds(log)
     assert kinds.index("turn.closed") < kinds.index("request.done")
     # What is remembered is what was heard.
     assert [e["item"] for e in log if e["kind"] in REMEMBERED][:2] == [_CALLED, TIME_LINE]
@@ -558,7 +558,7 @@ async def test_a_call_and_writing_share_one_log_and_one_count_of_turns() -> None
     # One change at the first request. The second is made with the same model,
     # instructions and tools, so nothing is said to have changed.
     assert len(_shown(log, "settings.changed")) == 1
-    kinds = [entry["kind"] for entry in log]
+    kinds = _kinds(log)
     assert kinds.index("call.closed") < kinds.index("turn.opened", kinds.index("call.closed"))
 
 
@@ -572,7 +572,7 @@ async def test_a_call_in_which_nothing_is_said_leaves_its_settings_and_its_openi
     # What its requests would be made with is written, though none was made. It is no
     # part of what the gem remembers, which is the call's opening lines alone: the one
     # that says it was called, and the one that gives the time.
-    assert [entry["kind"] for entry in log] == [
+    assert _kinds(log) == [
         "call.opened",
         "settings.changed",
         "note.written",
@@ -644,7 +644,7 @@ async def test_a_call_closed_as_it_opens_leaves_no_turn_open_in_the_log() -> Non
     await call.close()
     log = await _call_log(world)
 
-    assert [entry["kind"] for entry in log] == [
+    assert _kinds(log) == [
         "call.opened",
         "settings.changed",
         "note.written",
@@ -698,7 +698,7 @@ async def test_a_call_that_ends_mid_reply_closes_the_turn_then_the_request_then_
     await _hang_up(call, keeping)
     log = await _call_log(world)
 
-    kinds = [entry["kind"] for entry in log]
+    kinds = _kinds(log)
     assert kinds[-1] == "call.closed"
     assert kinds.index("turn.closed") < kinds.index("request.done") < kinds.index("call.closed")
     assert _shown(log, "request.done")[0]["outcome"] == "cut"
