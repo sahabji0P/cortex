@@ -45,7 +45,7 @@ writing, after its tools to watch with:
   the four.
 - **`stop_worker(worker)`** stops one. Its result says it stopped, once its task's turn
   is stored. Nothing else tells the boss.
-- **`workers()`** lists them, a line each: its name, `working` or `idle`, the first line
+- **`workers()`** lists them, a line each: its name, `idle`, `working` or `compacting`, the first line
   of its latest task, the size of its context in tokens (the estimate
   [`GET /context`](chat-contract.md#get-v1gemsgem_idcontext) gives), and how long ago
   it was last active. Size and age only: never its cache or its cost.

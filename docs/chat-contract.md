@@ -1236,7 +1236,9 @@ A worker, as `GET /v1/gems/{gem_id}/workers` answers:
 }
 ```
 
-- `state` is `idle` or `working`. `task` is its latest task as its gem wrote it, whole;
+- `state` is `idle`, `working`, or `compacting` while it is compacted before a task
+  (its gem asked, or it is past the line); the task begins after. `task` is its latest
+  task as its gem wrote it, whole;
   `started_at` and `ended_at` are that task's (`ended_at` null while it works). All
   three are null for a worker that has had no task.
 - `last_active_at` is when its log last had anything written, or null.
