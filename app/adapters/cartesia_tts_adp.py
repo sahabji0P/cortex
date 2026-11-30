@@ -1,10 +1,8 @@
 """
 Cartesia adapter responsible for streaming text-to-speech over the contexts WebSocket API.
 
-Responsibilities:
-- Open one TTS WebSocket per conversation
-- Run one context per utterance: text fragments in, raw PCM audio and word timings
-  out, cancellable
+One WebSocket per reply, and one context per utterance on it: text fragments in, raw PCM
+audio and word timings out, cancellable.
 
 See https://docs.cartesia.ai/use-the-api/tts-websocket/contexts for the wire protocol.
 """
@@ -98,7 +96,7 @@ class CartesiaTTSContext:
 
 
 class CartesiaTTSSession:
-    """One TTS WebSocket, owned by one conversation."""
+    """One TTS WebSocket, owned by one reply."""
 
     def __init__(self, connection: AsyncTTSResourceConnection, *, model: str, voice: str) -> None:
         self._connection = connection
