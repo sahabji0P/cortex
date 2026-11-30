@@ -360,8 +360,11 @@ class ConversationStoreClass:
         )
         return found[0].turn or 0 if found else 0
 
-    async def event_came(self, gem_id: ObjectId, watch_id: str, event_id: str) -> bool:
-        """Whether the gem's log already holds that event of that watch, by its own id."""
+    async def event_came(self, gem_id: ObjectId, watch_id: str | None, event_id: str) -> bool:
+        """Whether the gem's log already holds that event of that watch, by its own id.
+
+        A `watch_id` of None stands for the events that are no watch's.
+        """
         found = await self._docdb.get(
             LogEntry,
             filters={
