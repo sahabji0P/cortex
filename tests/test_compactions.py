@@ -31,7 +31,7 @@ from app.entities.compaction import (
     summed_up,
     written,
 )
-from app.entities.compaction_ent import CompactionEntityClass
+from app.entities.compaction_ent import CompactionEntityClass, ContextListener
 from app.entities.conversation_ent import gem_key
 from app.entities.darbar_ent import DarbarEntityClass
 from app.entities.history import Added
@@ -115,6 +115,17 @@ async def _quiet(entity: CompactionEntityClass) -> None:
         await asyncio.gather(*list(entity._running), return_exceptions=True)
         for _ in range(10):
             await asyncio.sleep(0)
+
+
+def _listening(entity: CompactionEntityClass) -> tuple[list[str], ContextListener]:
+    """Listen to `entity`: the gems it tells of, and the listener, to `ignore` it."""
+    told: list[str] = []
+
+    async def listener(gem: str) -> None:
+        told.append(gem)
+
+    entity.listen(listener)
+    return told, listener
 
 
 async def _a_new_sitting(monkeypatch: pytest.MonkeyPatch, **gem: Any) -> Any:
@@ -883,12 +894,7 @@ async def test_a_compaction_stopped_while_it_is_stored_is_done_once_it_is(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     setup = await _a_new_sitting(monkeypatch)
-    told: list[str] = []
-
-    async def listener(gem: str) -> None:
-        told.append(gem)
-
-    setup.compactions.listen(listener)
+    told, _ = _listening(setup.compactions)
     setup.llm.then(_summary())
     setup.docdb.slow = asyncio.Event()
     compacting = asyncio.create_task(setup.compactions.compact(str(setup.gem.id)))
@@ -1354,12 +1360,7 @@ async def test_whoever_listens_is_told_after_a_failed_compaction_but_not_a_refus
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     setup = await _a_new_sitting(monkeypatch)
-    told: list[str] = []
-
-    async def listener(gem: str) -> None:
-        told.append(gem)
-
-    setup.compactions.listen(listener)
+    told, _ = _listening(setup.compactions)
     # It may have written down a change of settings, which the context counts.
     await setup.gems.update(str(setup.gem.id), {"instructions": "You are terse."})
     setup.llm.then([_FAILED])
@@ -1379,12 +1380,7 @@ async def test_whoever_listens_is_told_after_a_reply_a_compaction_and_a_reset(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     setup = await _a_new_sitting(monkeypatch)
-    told: list[str] = []
-
-    async def listener(gem: str) -> None:
-        told.append(gem)
-
-    setup.compactions.listen(listener)
+    told, listener = _listening(setup.compactions)
     setup.llm.then(_said("Four."), _summary())
     setup.socket.send(setup.gem.id, "message 4")
     await setup.socket.until("chat.done", 4)
