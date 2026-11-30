@@ -21,6 +21,7 @@ from bson import ObjectId
 
 from app.config import settings
 from app.core.errors import InvalidError, NotFoundError
+from app.core.webhooks import standard_webhook_id, whsec_key
 from app.entities.conversation_store import ConversationStoreClass
 from app.entities.gem_ent import GemConfig, GemEntityClass
 from app.entities.gem_event import (
@@ -1173,6 +1174,56 @@ async def test_a_post_to_an_mcp_watch_is_read_by_the_connections(
     answer = await hooks.post(f"/v1/hooks/{made.token}", content=b'{"n": 2}')
     assert (answer.status_code, answer.content) == (401, b"")
     assert len(setup.sink.events) == 1
+
+
+# The example in the Standard Webhooks specification: a `whsec_` secret, whose key is the
+# bytes after the prefix, and the signature its libraries make of this post.
+_SPEC_SECRET = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+_SPEC_BODY = b'{"test": 2432232314}'
+_SPEC_HEADERS = {
+    "webhook-id": "msg_p5jXN8AQM9LWM0D4loKWxJek",
+    "webhook-timestamp": "1614265330",
+    "webhook-signature": "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE=",
+}
+_SPEC_SENT = datetime.fromtimestamp(1614265330, UTC)
+
+
+def test_the_standard_webhooks_specification_s_example_holds_with_the_secret_s_bytes() -> None:
+    key = whsec_key(_SPEC_SECRET)
+    assert key is not None
+    assert standard_webhook_id(key, _SPEC_HEADERS, _SPEC_BODY, _SPEC_SENT) == (
+        "msg_p5jXN8AQM9LWM0D4loKWxJek"
+    )
+    # Keyed with the secret's text it does not hold, nor for a changed body or a stale time.
+    assert standard_webhook_id(_SPEC_SECRET.encode(), _SPEC_HEADERS, _SPEC_BODY, _SPEC_SENT) is None
+    assert standard_webhook_id(key, _SPEC_HEADERS, _SPEC_BODY + b" ", _SPEC_SENT) is None
+    stale = _SPEC_SENT + timedelta(minutes=6)
+    assert standard_webhook_id(key, _SPEC_HEADERS, _SPEC_BODY, stale) is None
+
+
+def _access_logged(path: str) -> str:
+    """How the access log prints a post to `path`, through the filters the app adds to it."""
+    record = logging.LogRecord(
+        "uvicorn.access",
+        logging.INFO,
+        __file__,
+        1,
+        '%s - "%s %s HTTP/%s" %d',
+        ("127.0.0.1:5000", "POST", path, "1.1", 202),
+        None,
+    )
+    for kept in logging.getLogger("uvicorn.access").filters:
+        assert not isinstance(kept, logging.Filter) or kept.filter(record)
+    return record.getMessage()
+
+
+def test_a_hook_s_token_is_left_out_of_the_access_log() -> None:
+    assert _access_logged("/v1/hooks/s3cr3t-token") == (
+        '127.0.0.1:5000 - "POST /v1/hooks/… HTTP/1.1" 202'
+    )
+    assert _access_logged("/v1/gems/abc/watches") == (
+        '127.0.0.1:5000 - "POST /v1/gems/abc/watches HTTP/1.1" 202'
+    )
 
 
 async def test_a_timer_has_no_address(setup: _Setup) -> None:
