@@ -794,6 +794,36 @@ async def test_a_call_s_401_with_no_sign_in_published_is_a_failure(world: _World
 # ---- the link a gem gives, and the gems a sign-in wakes
 
 
+async def test_the_link_a_gem_gives_begins_a_sign_in_each_time_it_is_opened(
+    world: _World,
+) -> None:
+    made = await world.connections.create(name="Open", url=_OPEN, gems="all")
+    await _run(await world.tool("open__close_issue"), number=4)
+    service = ConnectionsServiceV1Class(world.connections)
+
+    sent = await service.start_sign_in(str(made.id))
+
+    assert sent.status_code == 302
+    address = sent.headers["location"]
+    assert address.startswith(f"{_AUTH}/authorize?")
+    # Opened again, it begins another: it never runs out.
+    again = (await service.start_sign_in(str(made.id))).headers["location"]
+    assert again != address
+    back = world.servers.browse(address)
+    assert (await world.connections.finish_sign_in(error=None, **back)).signed_in
+
+    # Opened once the user has signed in, it says so, and begins nothing.
+    done = await service.start_sign_in(str(made.id))
+    assert done.status_code == 200
+    assert b"Cortex is signed in to Open." in bytes(done.body)
+    gone = await service.start_sign_in("6b0909c2185c3ede8d80243c")
+    assert gone.status_code == 404
+    plain = await world.connections.create(name="Plain", url=_PLAIN)
+    refused = await service.start_sign_in(str(plain.id))
+    assert refused.status_code == 422
+    assert b"lets Cortex in without a sign-in" in bytes(refused.body)
+
+
 async def test_a_sign_in_wakes_only_the_gems_whose_calls_it_refused(world: _World) -> None:
     other = await world.gems.create(name="Gem Two", model="6 Luna")
     made = await world.connections.create(name="Open", url=_OPEN, gems="all")
