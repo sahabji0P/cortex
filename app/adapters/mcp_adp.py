@@ -464,11 +464,7 @@ class _EventParams(RequestParams):
     cursor: str | None = None
 
 
-class _PollParams(_EventParams):
-    max_events: int | None = None
-
-
-class _Poll(Request[_PollParams, Literal["events/poll"]]):
+class _Poll(Request[_EventParams, Literal["events/poll"]]):
     method: Literal["events/poll"] = "events/poll"
     # The event's name goes in the `Mcp-Name` header too, as the spec asks.
     name_param = "name"
@@ -850,17 +846,13 @@ class McpAdapterClass:
         name: str,
         arguments: Mapping[str, object],
         cursor: str | None,
-        *,
-        max_events: int | None = None,
     ) -> McpPolled:
         """Ask the server once for the events of one kind since `cursor` (`events/poll`).
 
         A cursor of None starts from now: the server sends no events, and a cursor to
         ask from next time. Raises `McpFailure` if it cannot be reached or refuses.
         """
-        params = _PollParams(
-            name=name, arguments=dict(arguments), cursor=cursor, max_events=max_events
-        )
+        params = _EventParams(name=name, arguments=dict(arguments), cursor=cursor)
         async with self._using(server) as client:
             async with asyncio.timeout(_LIST_SECONDS):
                 polled = await client.session.send_request(_Poll(params=params), _Polled)
