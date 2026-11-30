@@ -513,8 +513,8 @@ The server speaks nothing for the model.
 
 ## Measured in live runs
 
-With real models, real speech services where a call needs them, and the check scripts
-(`scripts/voice_pipeline_check.py`, `scripts/deferred_tools_check.py`). These are
+With real models, real speech services where a call needs them, and the check script
+(`scripts/voice_pipeline_check.py`). These are
 measurements, not guarantees. All but scenario 17 and the deferred tools were run before
 16 November 2026 (pull request 7), which changed three Instructed behaviours: see
 [Known gaps](#known-gaps).
