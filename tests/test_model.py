@@ -386,17 +386,26 @@ async def test_each_anthropic_model_is_asked_to_think_as_little_as_it_can(
 
 
 class _OpenAI:
-    """The OpenAI adapter: every call says one word and is written down."""
+    """The OpenAI adapter: every call says one word, then gives the next scripted output
+    (none once they run out) with `usage`, and is written down."""
 
-    def __init__(self) -> None:
+    def __init__(self, *outputs: list[SimpleNamespace], usage: object = None) -> None:
         self.requests: list[dict] = []
+        self._outputs = list(outputs)
+        self._usage = usage
 
     async def stream_response(self, **request):
         self.requests.append(request)
+        output = self._outputs.pop(0) if self._outputs else []
 
         async def stream():
             yield SimpleNamespace(type="response.output_text.delta", delta="Hi.")
-            yield SimpleNamespace(type="response.completed", response=SimpleNamespace(output=[]))
+            for item in output:
+                yield SimpleNamespace(type="response.output_item.added", item=item)
+            yield SimpleNamespace(
+                type="response.completed",
+                response=SimpleNamespace(output=output, usage=self._usage),
+            )
 
         return stream()
 
@@ -861,17 +870,7 @@ async def test_an_openai_round_ends_with_what_the_provider_says_it_used() -> Non
         output_tokens=85,
         output_tokens_details=SimpleNamespace(reasoning_tokens=20),
     )
-
-    class _OpenAI:
-        async def stream_response(self, **request: object):
-            async def stream():
-                yield SimpleNamespace(
-                    type="response.completed", response=SimpleNamespace(output=[], usage=used)
-                )
-
-            return stream()
-
-    model = model_for(cast("OpenAIAdapterClass", _OpenAI()), "6 Luna", [])
+    model = model_for(cast("OpenAIAdapterClass", _OpenAI(usage=used)), "6 Luna", [])
 
     events = await _one_round(model)
 
@@ -896,17 +895,7 @@ async def test_a_reply_is_not_failed_for_a_usage_that_cannot_be_read(used: objec
     claude = model_for(
         cast("AnthropicAdapterClass", _Claude([_text("Hi."), final])), "Haiku 5.5", []
     )
-
-    class _OpenAI:
-        async def stream_response(self, **request: object):
-            async def stream():
-                yield SimpleNamespace(
-                    type="response.completed", response=SimpleNamespace(output=[], usage=used)
-                )
-
-            return stream()
-
-    openai = model_for(cast("OpenAIAdapterClass", _OpenAI()), "6 Luna", [])
+    openai = model_for(cast("OpenAIAdapterClass", _OpenAI(usage=used)), "6 Luna", [])
 
     assert (await _one_round(claude))[-1] == RoundDone([], None)
     assert (await _one_round(openai))[-1] == RoundDone([], None)

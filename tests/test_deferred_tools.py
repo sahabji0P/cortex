@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, cast
 from app.entities.late_results import CANCEL_TOOL
 from app.entities.model import SEARCH_TOOL, Item, ModelCall, RoundDone, ToolSpec, model_for
 from app.entities.tools import Tool, gem_toolbox, search_tools
+from tests.test_model import _Claude, _final, _OpenAI
 
 if TYPE_CHECKING:
     from app.adapters.anthropic_adp import AnthropicAdapterClass
@@ -141,36 +142,12 @@ def test_a_loaded_tool_that_has_gone_stays_declared_and_deferred() -> None:
 # ---- Anthropic
 
 
-class _Claude:
-    def __init__(self) -> None:
-        self.requests: list[dict[str, Any]] = []
-
-    def stream_message(self, **request: Any) -> Any:
-        self.requests.append(request)
-        return _Stream()
-
-
-class _Stream:
-    async def __aenter__(self) -> "_Stream":
-        return self
-
-    async def __aexit__(self, *exc: object) -> None:
-        pass
-
-    async def __aiter__(self):
-        for _ in ():
-            yield
-
-    async def get_final_message(self) -> SimpleNamespace:
-        return SimpleNamespace(content=[], stop_reason="end_turn")
-
-
 async def _round(model: Any, items: list[Item]) -> list[Any]:
     return [event async for event in model.round(items, instructions="", think=False)]
 
 
 async def test_anthropic_marks_deferred_tools_and_loads_them_by_reference() -> None:
-    llm = _Claude()
+    llm = _Claude([_final()], [_final()], [_final()])
     specs = _toolbox([], _NOTE, _FIND, _CLOSE)
     model = model_for(cast("AnthropicAdapterClass", llm), "Haiku 5.5", specs)
 
@@ -192,27 +169,6 @@ async def test_anthropic_marks_deferred_tools_and_loads_them_by_reference() -> N
 
 
 # ---- OpenAI
-
-
-class _OpenAI:
-    """The OpenAI adapter: each call returns the next scripted output, and is written down."""
-
-    def __init__(self, *outputs: list[SimpleNamespace]) -> None:
-        self.requests: list[dict[str, Any]] = []
-        self._outputs = list(outputs)
-
-    async def stream_response(self, **request: Any):
-        self.requests.append(request)
-        output = self._outputs.pop(0) if self._outputs else []
-
-        async def stream():
-            for item in output:
-                yield SimpleNamespace(type="response.output_item.added", item=item)
-            yield SimpleNamespace(
-                type="response.completed", response=SimpleNamespace(output=output)
-            )
-
-        return stream()
 
 
 async def test_openai_searches_in_client_mode_and_gets_the_tools_where_they_load() -> None:
