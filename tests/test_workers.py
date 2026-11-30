@@ -423,6 +423,21 @@ async def test_a_worker_stopped_while_it_is_compacted_does_not_begin_its_task() 
     assert world.sink.events == []
 
 
+async def test_a_worker_is_listed_as_compacting_while_it_is_compacted_before_its_task() -> None:
+    world = await _world()
+    world.compactions.gate = gate = asyncio.Event()
+    await world.send("reader", "Carry on.", "compact")
+    await _until(lambda: len(world.compactions.asked) == 1)
+
+    [state] = await world.workers.list_for(str(world.boss.id))
+    assert (state.state, state.task) == ("compacting", "Carry on.")
+
+    gate.set()
+    await _until(lambda: len(world.turns) == 1)
+    [state] = await world.workers.list_for(str(world.boss.id))
+    assert state.state == "working"
+
+
 async def test_a_workers_task_lost_to_a_restart_is_told_once_and_its_turn_closed() -> None:
     world = await _world()
     worker = await world.gems.create_worker(world.boss, "reader")

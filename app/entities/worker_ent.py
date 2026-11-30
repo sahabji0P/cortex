@@ -197,6 +197,8 @@ class _Running:
     started_at: datetime
     # Its turn, once it has begun.
     turn: Working | None = None
+    # Whether it is being compacted before its task, which then waits.
+    compacting: bool = False
     # Its boss stopped it, or was reset: nobody is told.
     stopped: bool = False
     # Why something else cut it, if it said: its boss is told.
@@ -209,7 +211,7 @@ class WorkerState:
     """One of a gem's workers, as the app lists it."""
 
     worker: GemConfig
-    state: Literal["idle", "working"]
+    state: Literal["idle", "compacting", "working"]
     # Its latest task, as its boss wrote it, and when it started and ended (None while
     # it works). None for a worker that has had no task.
     task: str | None
@@ -489,7 +491,7 @@ class WorkerEntityClass:
             if task.context == "fresh":
                 await self._conversations.reset(key)
             elif not running.stopped and running.why is None:
-                await self._compact_first(key, task.context)
+                await self._compact_first(running, key, task.context)
             if running.stopped or running.why is not None or self._run is None:
                 worked = Worked("cut", "", None)
             else:
@@ -505,7 +507,7 @@ class WorkerEntityClass:
             self._tell(running.boss, key)
         await self._answer(running, task, worked)
 
-    async def _compact_first(self, key: str, context: Context) -> None:
+    async def _compact_first(self, running: _Running, key: str, context: Context) -> None:
         """Compact the worker before its task: its boss asked, or it is past the line.
 
         The task runs all the same when it is not: with nothing to compact, or when
@@ -520,12 +522,16 @@ class WorkerEntityClass:
             if tokens is None or tokens <= WORKER_COMPACT_OVER:
                 return
             by = "auto"
+        running.compacting = True
+        self._tell(running.boss, key)
         try:
             await self._compactions.compact(key, by=by)
         except ConflictError:
             pass  # nothing new to compact
         except Exception:
             _log.warning("worker %s: not compacted, its task runs all the same", key, exc_info=True)
+        finally:
+            running.compacting = False
 
     async def _answer(self, running: _Running, task: Task, worked: Worked) -> None:
         """Tell the boss its worker's answer, or why it has none. A task stopped by its
@@ -636,7 +642,7 @@ class WorkerEntityClass:
             task, started_at, ended_at = running.task, running.started_at, None
         return WorkerState(
             worker=worker,
-            state="idle" if running is None else "working",
+            state="idle" if running is None else "compacting" if running.compacting else "working",
             task=task,
             started_at=started_at,
             ended_at=ended_at,
