@@ -1,3 +1,4 @@
+from functools import cache
 from typing import Annotated
 
 from fastapi import Depends
@@ -27,14 +28,10 @@ class VoiceServiceV1Class:
         ]
 
 
-_singleton: VoiceServiceV1Class | None = None
-
-
+# Cached, so every request gets the one service.
+@cache
 def get_voice_service_v1() -> VoiceServiceV1Class:
-    global _singleton  # noqa: PLW0603
-    if _singleton is None:
-        _singleton = VoiceServiceV1Class()
-    return _singleton
+    return VoiceServiceV1Class()
 
 
 class VoiceServiceRegistry:
