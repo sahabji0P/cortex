@@ -89,6 +89,16 @@ async def _sent_is_what_the_model_was_given(
         assert told["exact"]
 
 
+async def _two_replies() -> tuple[_Chat, Any, asyncio.Task[None]]:
+    """A gem written "hello" and then "hello again", answered "Hi." and "Hi again."."""
+    setup = await _chat(_said("Hi."), _said("Hi again."))
+    socket, linked = await _open(setup.service())
+    for count, text in enumerate(("hello", "hello again"), start=1):
+        socket.send(setup.gem.id, text)
+        await socket.until("chat.done", count)
+    return setup, socket, linked
+
+
 async def test_a_written_reply_leaves_its_turn_its_request_and_what_is_remembered() -> None:
     setup = await _chat([_delta("Hi "), _delta("there."), _completed()])
     socket, linked = await _open(setup.service())
@@ -197,12 +207,7 @@ async def test_a_message_whose_reply_left_nothing_is_sent_again_with_the_next_af
 
 
 async def test_a_second_reply_made_with_the_same_settings_says_nothing_of_them() -> None:
-    setup = await _chat(_said("Hi."), _said("Hi again."))
-    socket, linked = await _open(setup.service())
-
-    for count, text in enumerate(("hello", "hello again"), start=1):
-        socket.send(setup.gem.id, text)
-        await socket.until("chat.done", count)
+    setup, socket, linked = await _two_replies()
     log = await _log(setup)
 
     # The second message comes seconds after the first: no line gives the time again.
@@ -880,11 +885,7 @@ async def test_a_message_cut_before_the_model_is_asked_leaves_a_turn_with_no_req
 
 
 async def test_the_log_route_gives_the_latest_page_and_then_what_is_before_it() -> None:
-    setup = await _chat(_said("Hi."), _said("Hi again."))
-    socket, linked = await _open(setup.service())
-    for text in ("hello", "hello again"):
-        socket.send(setup.gem.id, text)
-        await socket.until("chat.done", 1 if text == "hello" else 2)
+    setup, socket, linked = await _two_replies()
     gems = GemsServiceV1Class(setup.gems, setup.conversations)
     gem_id = str(setup.gem.id)
 
@@ -1045,11 +1046,7 @@ async def test_a_long_text_is_cut_short_on_the_link_and_whole_on_the_route() -> 
 
 
 async def test_a_page_comes_with_the_settings_in_force_before_it() -> None:
-    setup = await _chat(_said("Hi."), _said("Hi again."))
-    socket, linked = await _open(setup.service())
-    for count, text in enumerate(("hello", "hello again"), start=1):
-        socket.send(setup.gem.id, text)
-        await socket.until("chat.done", count)
+    setup, socket, linked = await _two_replies()
     gems = GemsServiceV1Class(setup.gems, setup.conversations)
     gem_id = str(setup.gem.id)
 
