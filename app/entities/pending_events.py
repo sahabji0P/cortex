@@ -3,10 +3,9 @@ Pending events: the events that came in for a gem and wait to be told, the same 
 and in writing.
 
 An event a watch of the gem's caught (see `gem_event.py`) is written down in the gem's
-log as it comes in (`event.came`), and is told to the gem at its next turn, as an
-`event.received` that delivers it (see `history.event_told`). Until then it waits here.
-It never cuts a reply and is never an interruption: a turn that is running goes on, and
-every event that came meanwhile goes into the next turn together.
+log as it comes in (`event.came`), and waits here until an `event.received` delivers it
+at the gem's next turn (see `history.event_told`, and docs/architecture.md, "One
+conversation", for when).
 
 A gem holds one `PendingEvents`, whether it is in a call or not (see
 `conversation_ent.py`). What is the call's or chat's own is when the events are told: a
