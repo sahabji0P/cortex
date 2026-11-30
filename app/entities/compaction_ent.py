@@ -1,5 +1,5 @@
 """
-Compaction entity: summing up a gem's whole conversation, when the user asks.
+Compaction entity: summing up a gem's whole conversation, when it is asked for.
 
 What a compaction is and what is sent with one in force is in `compaction.py`. Here is
 who makes one, and when.
@@ -20,12 +20,14 @@ other, naming the compaction, so its tokens and cost are in the log, and its
 compaction is stored (`context.compacted`), at once: if it cannot be, the compaction
 fails and nothing changes. It never speaks, and never wakes the gem.
 
-A compaction (`compact`) is only ever made when the user asks. It is allowed whenever
-the gem is between turns, warm or cold, and refused while a call holds it. A reply being
-written is not cut: the compaction starts once it is done. A message sent meanwhile
-waits, and is answered after it, as with a reset. Nothing cuts a compaction: a call
-started meanwhile opens once it is done. One stopped while it is stored (the backend
-shuts down) holds the gem until it is.
+A gem's compaction (`compact`) is only ever made when the user asks. A worker's is also
+made before a task (see `worker_ent.py`): when its boss sends the task with `compact`,
+and by itself when its context is past `WORKER_COMPACT_OVER`. The log says who asked
+(`by`). It is allowed whenever the gem is between turns, warm or cold, and refused while
+a call holds it. A reply being written is not cut: the compaction starts once it is
+done. A message sent meanwhile waits, and is answered after it, as with a reset. Nothing
+cuts a compaction: a call started meanwhile opens once it is done. One stopped while it
+is stored (the backend shuts down) holds the gem until it is.
 
 Whoever listens is told the gem's key each time what its next request would be sent may
 have changed: after a reply, a call, a reset, or a compaction, done or failed (one that
@@ -84,6 +86,7 @@ from app.entities.model import (
     Usage,
     own_instructions,
 )
+from app.entities.worker_ent import WorkerEntityClass
 
 __all__ = ["CompactionEntityClass", "Context", "ContextListener"]
 
@@ -142,6 +145,7 @@ class CompactionEntityClass:
         store: ConversationStoreClass,
         conversations: ConversationEntityClass,
         chat: ChatEntityClass,
+        workers: WorkerEntityClass | None = None,
     ) -> None:
         self._gems = gems
         self._darbar = darbar
@@ -153,6 +157,9 @@ class CompactionEntityClass:
         # What runs on its own, kept so it is not lost while it runs.
         self._running: set[asyncio.Task[None]] = set()
         conversations.when_settled(self._settled)
+        # A worker is compacted before a task, and its size measured, here.
+        if workers is not None:
+            workers.compact_with(self)
 
     def listen(self, listener: ContextListener) -> None:
         """Tell `listener` each gem whose context changed, until `ignore`."""

@@ -1,8 +1,9 @@
 """
 Compaction: what a gem's conversation is sent once it is summed up.
 
-A gem has one conversation, and it only grows. When the user asks, everything the gem
-remembers so far can be replaced, in what the model is sent, by a summary the gem's own
+A gem has one conversation, and it only grows. When the user asks (for a worker, also
+its boss, or its size: see `compaction_ent.py`), everything the gem remembers so far
+can be replaced, in what the model is sent, by a summary the gem's own
 model writes. The log is never changed: a compaction is an entry of its own
 (`context.compacted`), with the summary and `through`: the number of the compaction's own
 request (its `request.sent`). Everything the gem remembered before that request was sent
@@ -64,6 +65,7 @@ __all__ = [
     "SCHEMA",
     "SUMMARY_ESTIMATE",
     "SUMMARY_TOKENS",
+    "WORKER_COMPACT_OVER",
     "Compacted",
     "anything_new",
     "closing",
@@ -77,6 +79,11 @@ __all__ = [
 
 # Past this many estimated tokens, a gem's conversation is to be compacted.
 COMPACT_OVER = 70_000
+
+# Past this many estimated tokens, a worker is compacted before its next task, by itself
+# (see `worker_ent.py`). A gem is compacted only when the user asks. THE OWNER RULED ON
+# 150,000.
+WORKER_COMPACT_OVER = 150_000
 
 # The most the summary request may write, thinking included, where a provider needs a
 # ceiling (Anthropic's). A reply's is far lower (see `model.py`): a summary that ran out

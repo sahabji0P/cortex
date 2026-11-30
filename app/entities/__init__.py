@@ -110,13 +110,15 @@ class EntitiesRegistry:
             watches=cls.Watches,
             workers=cls.Workers,
         )
-        # A gem's conversation is compacted as a reply in writing would be sent it.
+        # A gem's conversation is compacted as a reply in writing would be sent it. A
+        # worker is compacted here before a task, when it is to be.
         cls.Compaction = CompactionEntityClass(
             gems=cls.Gems,
             darbar=cls.Darbar,
             store=cls.ConversationStore,
             conversations=cls.Conversations,
             chat=cls.Chat,
+            workers=cls.Workers,
         )
         cls.Voice = VoiceEntityClass(
             stt=adapter.CartesiaSTT,

@@ -9,7 +9,6 @@ import json
 from typing import Any, cast
 
 from app.entities.call_ent import CallEntityClass
-from app.entities.compaction_ent import CompactionEntityClass
 from app.entities.darbar_ent import DarbarEntityClass
 from app.entities.worker_ent import LOST
 from app.routers.gems.models import GemsModels
@@ -47,15 +46,8 @@ async def test_every_route_of_a_gem_works_with_a_workers_id() -> None:
     await _a_task_done(world)
     worker = await world.worker()
     key, boss = str(worker.id), str(world.boss.id)
-    compactions = CompactionEntityClass(
-        gems=world.gems,
-        darbar=DarbarEntityClass(world.adapter),
-        store=world.store,
-        conversations=world.conversations,
-        chat=world.chat,
-    )
     service = GemsServiceV1Class(
-        world.gems, world.conversations, compactions=compactions, workers=world.workers
+        world.gems, world.conversations, compactions=world.compactions, workers=world.workers
     )
     told = _changes(world)
 
