@@ -73,7 +73,7 @@ from app.entities.conversation_ent import (
 from app.entities.conversation_store import COLD, COMPACTED, RESET, ConversationStoreClass
 from app.entities.darbar_ent import DarbarEntityClass
 from app.entities.gem_ent import GemEntityClass
-from app.entities.gem_log import CompactionRecord, Recording
+from app.entities.gem_log import CompactedBy, CompactionRecord, Recording
 from app.entities.instructions import instruction_layers, joined
 from app.entities.model import (
     MODELS,
@@ -161,8 +161,8 @@ class CompactionEntityClass:
     def ignore(self, listener: ContextListener) -> None:
         self._listeners.discard(listener)
 
-    async def compact(self, gem_id: str) -> Compacted:
-        """Compact the gem's conversation now, as the user asks.
+    async def compact(self, gem_id: str, *, by: CompactedBy = "user") -> Compacted:
+        """Compact the gem's conversation now, as the user asks, or `by` whoever else does.
 
         Raises `NotFoundError` for a gem that is not there, `ConflictError` while a call
         holds it or when there is nothing to compact, `UpstreamError` if the summary
@@ -181,7 +181,7 @@ class CompactionEntityClass:
             # A reply being written is not cut: it is stored first.
             if previous is not None:
                 await previous.over.wait()
-            return await self._compact(key, ObjectId(gem_id), holding)
+            return await self._compact(key, ObjectId(gem_id), holding, by)
         finally:
             # Stopped while it is stored: the gem is let go once it is (`_landed`).
             if holding.landing is None:
@@ -260,7 +260,9 @@ class CompactionEntityClass:
         since = [entry.item for entry in entries if entry.seq is not None and entry.seq > sent.seq]
         return usage["input"] + usage["cache_read"] + usage["cache_write"] + size("", since)
 
-    async def _compact(self, key: str, gem_id: ObjectId, holding: _Compacting) -> Compacted:
+    async def _compact(
+        self, key: str, gem_id: ObjectId, holding: _Compacting, by: CompactedBy
+    ) -> Compacted:
         """Write the summary and store the compaction. The gem must be held, by `holding`."""
         stored = await self._conversations.load(gem_id)
         # Before the model is asked for: with nothing to compact, it is not needed.
@@ -274,7 +276,7 @@ class CompactionEntityClass:
         # Begun before its request is made: a change of settings it brings is written after
         # this.
         record = self._conversations.recording(gem_id, stored.mode)
-        compaction = record.compaction()
+        compaction = record.compaction(by)
         holding.started = True
         if compaction.seq is None:
             raise RuntimeError("the compaction could not be written down")
@@ -284,7 +286,7 @@ class CompactionEntityClass:
             # On its own, so that a write under way is finished even if this is stopped.
             writing = asyncio.ensure_future(
                 self._conversations.log.record_compacted(
-                    gem_id, compaction.seq, summary=summary, through=line
+                    gem_id, compaction.seq, summary=summary, through=line, by=by
                 )
             )
             try:
