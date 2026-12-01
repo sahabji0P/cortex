@@ -52,7 +52,7 @@ a `type`. Binary frames are a call's audio.
 
 | `type` | Fields | Meaning |
 | --- | --- | --- |
-| `link.ready` | `version` (9) | Sent once, as soon as the socket is open. Version 2 carries calls. Version 3: a search carries on after a cut, and its result is told later. Version 4: a call's reply comes as words timed to its audio (`call.assistant.word`), and `call.assistant.delta` is gone. Version 5: `connection.changed`. Version 6: a gem's log can be watched (see [A gem's log](#a-gems-log)). Version 7: an event a gem watches for can wake it (`chat.event`), and `watch.changed`. Version 8: `context.changed`. Version 9: a gem's workers: their tasks stream (`chat.task`), and `worker.changed` |
+| `link.ready` | `version` (10) | Sent once, as soon as the socket is open. Version 2 carries calls. Version 3: a search carries on after a cut, and its result is told later. Version 4: a call's reply comes as words timed to its audio (`call.assistant.word`), and `call.assistant.delta` is gone. Version 5: `connection.changed`. Version 6: a gem's log can be watched (see [A gem's log](#a-gems-log)). Version 7: an event a gem watches for can wake it (`chat.event`), and `watch.changed`. Version 8: `context.changed`. Version 9: a gem's workers: their tasks stream (`chat.task`), and `worker.changed`. Version 10: an `error` names the frame it answers (`answers`) and its gem (`gem`) |
 | `connection.changed` | `id` (a connection's id) | A connection's sign-in has changed: it needs a sign-in now, or one was just finished. Sent to every open socket. Read the connection again (`GET /v1/connections/{id}`) for its `sign_in` and its tools |
 | `context.changed` | `gem` (a gem's id) | What the gem would be sent next may have changed: after a reply, a call, a compaction (done, or failed once begun: it may have written a `settings.changed`) or a reset of it. Sent to every open socket. Read its context again (`GET /v1/gems/{gem}/context`, see [Compaction](#compaction)) |
 | `watch.changed` | `gem`, `watch` (their ids) | One of a gem's watches was added, removed, or changed as the app shows it (its state, delivery, refused posts or signing). Sent to every open socket. Read the gem's watches again (`GET /v1/gems/{gem}/watches`): a removed one is not there (see [Watches](#watches)) |
@@ -65,7 +65,7 @@ a `type`. Binary frames are a call's audio.
 | `chat.done` | `gem`, `text` | The reply is complete. `text` is the whole reply as it is kept: its stretches of text, joined by a space |
 | `chat.cut` | `gem`, `text` | The reply was cut off by a new message. `text` is what is kept of it: what was sent, ending in "…". If it was cut while a tool was running, it is the text before the tool, whole, and the tool carries on: its result comes later (see `chat.result`). If nothing is kept, it is just "…" |
 | `chat.error` | `gem`, `text` | No reply can be made, or the reply failed: the gem is not there, its model has no key, the gem is in a call ("the gem is in a call"), it is a worker ("a worker takes tasks only from its gem"), or the model call failed. `text` is the reason. What was sent before a failure is kept, ending in "…" |
-| `error` | `text` | A frame the backend could not read (not JSON, or a `type` it does not know), a message that is blank or longer than 20,000 characters, or a `call.start` while a call is open. Nothing is sent to the gem, no running reply is cut, and a running call carries on. The socket stays open |
+| `error` | `text`, `answers` and `gem` (both optional, from version 10) | A frame the backend could not read (not JSON, or a `type` it does not know), a message that is blank or longer than 20,000 characters, or a `call.start` while a call is open. Nothing is sent to the gem, no running reply is cut, and a running call carries on. The socket stays open. `answers` is the `type` of the frame it answers, as `chat.send`, and `gem` the gem's id as that frame spelled it. Each is sent only when the frame lets it be read, and is left out otherwise: a frame that is not a JSON object names neither, and one whose `type` or `gem` is not a string leaves that one out. A backend before version 10 sends neither |
 
 One reply at a time for each gem, whichever socket asked. A `chat.send` that is accepted
 gets `chat.text` and `chat.tool` frames in the order they happen, then exactly one of
@@ -207,7 +207,8 @@ The events from `call.user.partial` to `call.error` are the conversation's
   link, and never disturbs a chat reply being written on it. A failed chat reply never
   disturbs a call.
 - A `call.start` while a call is open or opening on this socket gets the general
-  `{"type": "error", "text": "a call is already open"}` frame and the running call
+  `{"type": "error", "text": "a call is already open", "answers": "call.start", "gem": …}`
+  frame (`gem` as the start named it) and the running call
   carries on. That start gets no other frame. It is not `call.refused`, because a
   call's frames carry no tag: a refusal arriving in the middle of the running call
   could be taken for that call's last frame. The app may rely on those exact words. `call.end` and
