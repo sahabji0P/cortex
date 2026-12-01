@@ -462,18 +462,27 @@ async def test_a_call_opens_with_the_zone_the_app_sent(time_zone: object, zone: 
 # ---- a call that does not open
 
 
-@pytest.mark.parametrize("start", [{}, {"gem": None}, {"gem": 5}])
-async def test_a_start_that_names_no_gem_is_refused(start: dict[str, Any]) -> None:
+@pytest.mark.parametrize(
+    ("start", "text"),
+    [
+        pytest.param({}, "no gem, or an unknown setting", id="no gem"),
+        pytest.param({"gem": None}, "no gem, or an unknown setting", id="a null gem"),
+        pytest.param({"gem": 5}, "no gem, or an unknown setting", id="a gem that is no string"),
+        pytest.param({"gem": str(ObjectId())}, "unknown gem", id="an id of no gem"),
+        pytest.param({"gem": "not-an-id"}, "unknown gem", id="not an id"),
+        pytest.param({"gem": ""}, "unknown gem", id="an empty id"),
+    ],
+)
+async def test_a_start_that_names_no_gem_or_one_that_is_not_there_is_refused(
+    start: dict[str, Any], text: str
+) -> None:
     setup = await _setup()
     socket, linked = await _open(setup)
 
     socket.send(type="call.start", **start)
     await socket.until("call.refused")
 
-    assert socket.frame("call.refused") == {
-        "type": "call.refused",
-        "text": "no gem, or an unknown setting",
-    }
+    assert socket.frame("call.refused") == {"type": "call.refused", "text": text}
     assert setup.voice.asked == []
     assert not linked.done()
     await _close(socket, linked)
@@ -493,19 +502,6 @@ async def test_a_setting_that_is_not_offered_is_refused(first: object) -> None:
     }
     assert setup.voice.asked == []
     assert not linked.done()
-    await _close(socket, linked)
-
-
-@pytest.mark.parametrize("gem_id", [str(ObjectId()), "not-an-id", ""])
-async def test_a_gem_that_is_not_there_is_refused(gem_id: str) -> None:
-    setup = await _setup()
-    socket, linked = await _open(setup)
-
-    socket.send(type="call.start", gem=gem_id)
-    await socket.until("call.refused")
-
-    assert socket.frame("call.refused")["text"] == "unknown gem"
-    assert setup.voice.asked == []
     await _close(socket, linked)
 
 

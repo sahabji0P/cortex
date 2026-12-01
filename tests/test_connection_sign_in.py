@@ -356,6 +356,21 @@ async def _run(tool: Tool, **arguments: object) -> str:
     return await tool.run(json.dumps(arguments))
 
 
+async def _link(connections: ConnectionEntityClass) -> LinkServiceV1Class:
+    """The standing socket's service, told of these connections, over a fresh chat."""
+    chat = await _chat()
+    return LinkServiceV1Class(
+        chat.chat,
+        CallEntityClass(
+            gems=chat.gems,
+            darbar=DarbarEntityClass(cast("Any", chat.docdb)),
+            voice=cast("Any", None),
+            conversations=chat.conversations,
+        ),
+        connections,
+    )
+
+
 async def _told(world: _World) -> list[str]:
     # Listeners are told on their own: let them run.
     await asyncio.sleep(0)
@@ -874,18 +889,7 @@ async def test_no_answer_frame_or_log_carries_what_lets_us_in(
     caplog.set_level(logging.DEBUG)
     # A registration with a secret, sent the way that puts it in a header.
     async for world in _world(_SignInWorld(auth_methods=["client_secret_basic"])):
-        chat = await _chat()
-        link = LinkServiceV1Class(
-            chat.chat,
-            CallEntityClass(
-                gems=chat.gems,
-                darbar=DarbarEntityClass(cast("Any", chat.docdb)),
-                voice=cast("Any", None),
-                conversations=chat.conversations,
-            ),
-            world.connections,
-        )
-        socket, linked = await _open(link)
+        socket, linked = await _open(await _link(world.connections))
         service = ConnectionsServiceV1Class(world.connections)
         sent: list[str] = []
 
@@ -951,17 +955,7 @@ def test_a_server_prints_without_its_headers_or_pass() -> None:
 
 
 async def test_a_socket_that_has_gone_is_no_longer_told(world: _World) -> None:
-    chat = await _chat()
-    link = LinkServiceV1Class(
-        chat.chat,
-        CallEntityClass(
-            gems=chat.gems,
-            darbar=DarbarEntityClass(cast("Any", chat.docdb)),
-            voice=cast("Any", None),
-            conversations=chat.conversations,
-        ),
-        world.connections,
-    )
+    link = await _link(world.connections)
     listeners = world.connections._listeners  # pyright: ignore[reportPrivateUsage]
     socket, linked = await _open(link)
     assert len(listeners) == 2  # the test's own, and the socket's

@@ -115,6 +115,13 @@ def _stored(**fields: Any) -> dict[str, Any]:
     }
 
 
+def _put(docdb: _DocDBFake, **fields: Any) -> dict[str, Any]:
+    """A config `_stored` makes, put in the database as if saved before."""
+    document = _stored(**fields)
+    docdb.documents[document["_id"]] = document
+    return document
+
+
 async def test_a_gem_is_stored_and_read_back_as_it_was_made() -> None:
     gems, docdb = _gems()
 
@@ -148,20 +155,30 @@ async def test_a_new_gem_has_the_defaults() -> None:
     assert gem.created_at == gem.updated_at
 
 
-@pytest.mark.parametrize("name", ["", "   ", "x" * 101])
-async def test_a_gem_needs_a_name_that_is_not_blank_or_too_long(name: str) -> None:
+@pytest.mark.parametrize(
+    ("fields", "match"),
+    [
+        pytest.param({"name": ""}, None, id="empty name"),
+        pytest.param({"name": "   "}, None, id="blank name"),
+        pytest.param({"name": "x" * 101}, None, id="name too long"),
+        pytest.param({"tools": ["web_search", " web_search"]}, "more than once", id="tool twice"),
+        pytest.param({"description": "x" * 201}, None, id="description too long"),
+        pytest.param({"image": ""}, None, id="empty image"),
+        pytest.param({"image": "x" * 501}, None, id="image too long"),
+        pytest.param({"voice": ""}, None, id="empty voice"),
+        pytest.param({"speech_speed": 0.4}, None, id="speech too slow"),
+        pytest.param({"speech_speed": 2.1}, None, id="speech too fast"),
+    ],
+)
+async def test_a_gem_that_breaks_a_rule_is_not_stored(
+    fields: dict[str, Any], match: str | None
+) -> None:
     gems, docdb = _gems()
+    sent: dict[str, Any] = {"name": "Gem Two", **fields}
 
-    with pytest.raises(ValidationError):
-        await gems.create(name=name)
+    with pytest.raises(ValidationError, match=match):
+        await gems.create(**sent)
     assert docdb.documents == {}
-
-
-async def test_a_tool_cannot_be_named_twice() -> None:
-    gems, _ = _gems()
-
-    with pytest.raises(ValidationError, match="more than once"):
-        await gems.create(name="Gem Two", tools=["web_search", " web_search"])
 
 
 async def test_a_gem_can_only_be_given_a_tool_there_is() -> None:
@@ -187,10 +204,9 @@ def test_every_tool_a_gem_can_be_given_is_a_tool_there_is() -> None:
 async def test_a_time_the_database_hands_back_without_a_zone_is_read_as_utc() -> None:
     # The database keeps no zone. A client sent a time without one cannot read it.
     gems, docdb = _gems()
-    document = _stored(
-        created_at=datetime(2026, 11, 17, 8, 0), updated_at=datetime(2026, 11, 17, 9, 30)
+    document = _put(
+        docdb, created_at=datetime(2026, 11, 17, 8, 0), updated_at=datetime(2026, 11, 17, 9, 30)
     )
-    docdb.documents[document["_id"]] = document
 
     read = await gems.get(str(document["_id"]))
     (listed,) = await gems.list_all()
@@ -203,8 +219,7 @@ async def test_a_time_the_database_hands_back_without_a_zone_is_read_as_utc() ->
 async def test_a_stored_gem_with_a_tool_that_has_gone_still_loads_and_can_be_changed() -> None:
     # The tool is only left out when a call opens. The config keeps what it was given.
     gems, docdb = _gems()
-    document = _stored(tools=["web_search", "weather"])
-    docdb.documents[document["_id"]] = document
+    document = _put(docdb, tools=["web_search", "weather"])
 
     read = await gems.get(str(document["_id"]))
     changed = await gems.update(str(document["_id"]), {"name": "Gem Three"})
@@ -230,8 +245,7 @@ async def test_a_gem_cannot_be_given_a_model_that_does_not_exist() -> None:
 async def test_a_stored_gem_whose_model_has_gone_is_answered_by_the_default() -> None:
     # One gem saved before a model was dropped must not stop every gem being listed.
     gems, docdb = _gems()
-    document = _stored(model="GPT-2")
-    docdb.documents[document["_id"]] = document
+    document = _put(docdb, model="GPT-2")
 
     read = await gems.get(str(document["_id"]))
     listed = await gems.list_all()
@@ -272,12 +286,12 @@ async def test_an_update_is_checked_like_a_new_gem() -> None:
 async def test_gems_are_listed_in_the_order_they_were_made_whatever_was_changed_since() -> None:
     gems, docdb = _gems()
     for name, made, changed in (("Second", 2, 9), ("Third", 3, 3), ("First", 1, 5)):
-        document = _stored(
+        _put(
+            docdb,
             name=name,
             created_at=datetime(2026, 11, made, tzinfo=UTC),
             updated_at=datetime(2026, 11, changed, tzinfo=UTC),
         )
-        docdb.documents[document["_id"]] = document
 
     assert [gem.name for gem in await gems.list_all()] == ["First", "Second", "Third"]
 
@@ -354,8 +368,7 @@ def test_a_version_1_config_gains_what_version_2_added_with_nothing_chosen() -> 
 
 async def test_a_version_1_config_is_stored_in_the_new_shape_once_it_is_changed() -> None:
     gems, docdb = _gems()
-    document = _stored(version=1)
-    docdb.documents[document["_id"]] = document
+    document = _put(docdb, version=1)
 
     await gems.update(str(document["_id"]), {"description": "Keeps the accounts."})
 
@@ -405,8 +418,7 @@ async def test_an_older_gem_with_long_instructions_still_loads_and_can_be_change
     # or the whole list of gems fails with it.
     gems, docdb = _gems()
     own = "x" * 19_900
-    document = _stored(version=2, instructions=own)
-    docdb.documents[document["_id"]] = document
+    document = _put(docdb, version=2, instructions=own)
 
     (listed,) = await gems.list_all()
     renamed = await gems.update(str(document["_id"]), {"name": "Gem Three"})
@@ -443,21 +455,23 @@ async def test_an_older_gem_changed_twice_has_the_default_instructions_once(
     assert docdb.documents[document["_id"]]["instructions"] == upgraded
 
 
-@pytest.mark.parametrize("instructions", ["", "   ", "\n\n"])
-async def test_a_gem_made_with_blank_instructions_is_given_the_defaults(instructions: str) -> None:
+@pytest.mark.parametrize(
+    ("sent", "kept"),
+    [
+        pytest.param("", DEFAULT_GEM_INSTRUCTIONS, id="empty"),
+        pytest.param("   ", DEFAULT_GEM_INSTRUCTIONS, id="spaces"),
+        pytest.param("\n\n", DEFAULT_GEM_INSTRUCTIONS, id="newlines"),
+        pytest.param("A patient tutor.", "A patient tutor.", id="its own"),
+    ],
+)
+async def test_a_new_gem_keeps_its_instructions_or_is_given_the_defaults_for_blank(
+    sent: str, kept: str
+) -> None:
     gems, _ = _gems()
 
-    gem = await gems.create(name="Gem Two", instructions=instructions)
+    gem = await gems.create(name="Gem Two", instructions=sent)
 
-    assert gem.instructions == DEFAULT_GEM_INSTRUCTIONS
-
-
-async def test_a_gem_made_with_instructions_keeps_them_as_they_were_sent() -> None:
-    gems, _ = _gems()
-
-    gem = await gems.create(name="Gem Two", instructions="A patient tutor.")
-
-    assert gem.instructions == "A patient tutor."
+    assert gem.instructions == kept
 
 
 async def test_instructions_changed_to_blank_are_stored_blank() -> None:
@@ -493,25 +507,6 @@ async def test_a_gem_keeps_what_the_app_shows_of_it_and_how_it_is_to_be_spoken()
     cleared = await gems.update(str(made.id), {"image": None, "voice": None})
     assert (cleared.image, cleared.voice) == (None, None)
     assert cleared.description == "Looks after my money."
-
-
-@pytest.mark.parametrize(
-    "fields",
-    [
-        {"description": "x" * 201},
-        {"image": ""},
-        {"image": "x" * 501},
-        {"voice": ""},
-        {"speech_speed": 0.4},
-        {"speech_speed": 2.1},
-    ],
-)
-async def test_a_gem_s_new_fields_keep_to_their_limits(fields: dict[str, Any]) -> None:
-    gems, docdb = _gems()
-
-    with pytest.raises(ValidationError):
-        await gems.create(name="Gem One", **fields)
-    assert docdb.documents == {}
 
 
 def test_a_patch_may_set_the_picture_and_the_voice_to_null_but_not_the_rest() -> None:

@@ -551,11 +551,7 @@ async def _nowhere(event: Any) -> None:
 
 
 async def test_a_message_gets_the_time_again_once_the_last_line_is_over_ten_minutes_old() -> None:
-    setup = await _chat(
-        [_delta("One."), _completed()],
-        [_delta("Two."), _completed()],
-        [_delta("Three."), _completed()],
-    )
+    setup = await _chat(_said("One."), _said("Two."), _said("Three."))
     gem = str(setup.gem.id)
 
     await setup.chat.send(gem, "one", _nowhere, time_zone="Asia/Kolkata").over.wait()
@@ -594,7 +590,7 @@ async def test_a_message_gets_the_time_again_once_the_last_line_is_over_ten_minu
     ],
 )
 async def test_chat_send_carries_the_users_time_zone(time_zone: object, ends: str) -> None:
-    setup = await _chat([_delta("Hi."), _completed()])
+    setup = await _chat(_said("Hi."))
     socket, linked = await _open(setup.service())
 
     socket.raw(
@@ -611,7 +607,7 @@ async def test_chat_send_carries_the_users_time_zone(time_zone: object, ends: st
 
 
 async def test_a_zone_that_cannot_be_read_gives_the_time_in_utc() -> None:
-    setup = await _chat([_delta("Hi."), _completed()])
+    setup = await _chat(_said("Hi."))
 
     await setup.chat.send(str(setup.gem.id), "hi", _nowhere, time_zone="Mars/Olympus").over.wait()
 
@@ -815,43 +811,6 @@ async def test_a_tool_call_is_shown_its_result_sent_back_and_both_stored() -> No
         ("user", "thanks"),
         ("gem", "Bye."),
     ]
-    await _close(socket, linked)
-
-
-async def test_a_tool_still_running_at_a_cut_is_stored_with_the_placeholder() -> None:
-    call = _search_call("Pune weather")
-    setup = await _chat(
-        [_delta("Let me look."), _starts(call), _completed(call)],
-        _said("Okay."),
-        search=_Search(gate=asyncio.Event()),
-    )
-    socket, linked = await _open(setup.service())
-
-    socket.send(setup.gem.id, "weather?")
-    await socket.until("chat.tool")
-    socket.send(setup.gem.id, "never mind")
-    await socket.until("chat.done")
-
-    assert socket.chat() == [
-        ("chat.text", "Let me look."),
-        ("chat.tool", "Pune weather"),
-        ("chat.cut", "Let me look."),
-        ("chat.text", "Okay."),
-        ("chat.done", "Okay."),
-    ]
-    stored = await setup.stored()
-    assert stored[0] == TIME_LINE
-    assert [item.get("role") or item["type"] for item in stored] == [
-        "developer",
-        "user",
-        "assistant",
-        "function_call",
-        "function_call_output",
-        "user",
-        "assistant",
-    ]
-    assert stored[4]["output"].startswith("Still running in the background, under call_id call_1.")
-    assert setup.llm.requests[1]["input"] == stored[:6]
     await _close(socket, linked)
 
 
@@ -1192,11 +1151,7 @@ async def test_a_gem_that_lost_its_search_still_declares_it_while_its_history_ho
     assert asked["instructions"] == setup.llm.requests[0]["instructions"]
     assert setup.search.queries == ["Pune weather"]
     refused = setup.llm.requests[3]["input"][-1]
-    assert refused == {
-        "type": "function_call_output",
-        "call_id": "call_2",
-        "output": "This tool is not available to you now.",
-    }
+    assert refused == _output("call_2", "This tool is not available to you now.")
     await _close(socket, linked)
 
 
@@ -1300,6 +1255,11 @@ def _cancel_call(call_id: str, named: str) -> Any:
     )
 
 
+def _output(call_id: str, output: str) -> dict[str, str]:
+    """A call's result, as it is stored and sent to the model."""
+    return {"type": "function_call_output", "call_id": call_id, "output": output}
+
+
 def _kinds(items: Sequence[Any]) -> list[str]:
     return [item.get("role") or item["type"] for item in items]
 
@@ -1380,6 +1340,14 @@ async def _cut_while_searching(
     await socket.until("chat.done")
 
 
+async def _story_while_searching(setup: _Chat, socket: _Socket) -> None:
+    """The gem searches, and a story asked for meanwhile has begun."""
+    socket.send(setup.gem.id, "weather?")
+    await socket.until("chat.tool")
+    socket.send(setup.gem.id, "a story while we wait")
+    await socket.until("chat.text", 2)
+
+
 async def test_a_message_that_cuts_a_reply_while_a_search_runs_leaves_the_search_running() -> None:
     searches = _Searches(_WEATHER)
     setup = await _chat(
@@ -1409,11 +1377,7 @@ async def test_a_message_that_cuts_a_reply_while_a_search_runs_leaves_the_search
         "user",
         "assistant",
     ]
-    assert stored[4] == {
-        "type": "function_call_output",
-        "call_id": "call_1",
-        "output": _placeholder("call_1"),
-    }
+    assert stored[4] == _output("call_1", _placeholder("call_1"))
     # The new message is answered first, from a history that ends that way.
     assert setup.llm.requests[1]["input"] == stored[:6]
     assert _thinks(setup) == [False, True]
@@ -1445,11 +1409,7 @@ async def test_a_finished_search_is_stored_after_the_conversation_and_told_unask
     stub, result, told = stored[7:]
     assert _stub_of(stub) == "call_1"
     assert stub["name"] == "web_search"
-    assert result == {
-        "type": "function_call_output",
-        "call_id": stub["call_id"],
-        "output": searches.found(_WEATHER),
-    }
+    assert result == _output(stub["call_id"], searches.found(_WEATHER))
     assert told == {"role": "assistant", "content": "It is sunny in Pune."}
     # The reply about it is asked for with no new message: the history ends in the result.
     assert setup.llm.requests[2]["input"] == stored[:9]
@@ -1484,10 +1444,7 @@ async def test_a_result_that_comes_while_a_reply_is_written_waits_for_it() -> No
     )
     grows = _Grows(setup)
     socket, linked = await _open(setup.service())
-    socket.send(setup.gem.id, "weather?")
-    await socket.until("chat.tool")
-    socket.send(setup.gem.id, "a story while we wait")
-    await socket.until("chat.text", 2)
+    await _story_while_searching(setup, socket)
 
     searches.gates[_WEATHER].set()
     await _settle()
@@ -1704,10 +1661,7 @@ async def test_a_message_that_cuts_a_reply_while_a_result_waits_is_answered_with
     )
     grows = _Grows(setup)
     socket, linked = await _open(setup.service())
-    socket.send(setup.gem.id, "weather?")
-    await socket.until("chat.tool")
-    socket.send(setup.gem.id, "a story while we wait")
-    await socket.until("chat.text", 2)
+    await _story_while_searching(setup, socket)
     # The search finishes while the story is written, so its result waits. Then a new
     # message cuts the story.
     searches.gates[_WEATHER].set()
@@ -1820,7 +1774,7 @@ async def test_cancel_tool_call_stops_a_search_still_running() -> None:
             "name": "cancel_tool_call",
             "arguments": json.dumps({"call_id": "call_1"}),
         },
-        {"type": "function_call_output", "call_id": "call_9", "output": "Cancelled."},
+        _output("call_9", "Cancelled."),
     ]
     # Thinking stops with it, nothing is told later, and the cancel is not shown.
     assert _thinks(setup) == [False, True, False]
@@ -1861,11 +1815,7 @@ async def test_cancel_tool_call_drops_a_result_that_has_not_been_told() -> None:
     await _settle()
 
     stored = await grows.check()
-    assert stored[7] == {
-        "type": "function_call_output",
-        "call_id": "call_9",
-        "output": "Cancelled.",
-    }
+    assert stored[7] == _output("call_9", "Cancelled.")
     assert ("chat.result", _WEATHER) not in socket.chat()
     assert not any(item.get("call_id", "").startswith("late_") for item in stored)
     assert len(setup.llm.requests) == 3
@@ -1890,11 +1840,7 @@ async def test_cancel_tool_call_with_nothing_running_says_so(named: str) -> None
     socket.send(setup.gem.id, "stop that search")
     await socket.until("chat.done", 3)
 
-    assert (await setup.stored())[-2] == {
-        "type": "function_call_output",
-        "call_id": "call_9",
-        "output": "Nothing is running under that call_id.",
-    }
+    assert (await setup.stored())[-2] == _output("call_9", "Nothing is running under that call_id.")
     await _close(socket, linked)
 
 
@@ -1945,11 +1891,7 @@ async def test_a_search_lost_to_a_restart_is_closed_once_before_the_next_message
     assert _kinds(stored[7:]) == ["function_call", "function_call_output", "user", "assistant"]
     assert _stub_of(stored[7]) == "call_1"
     assert stored[7]["name"] == "web_search"
-    assert stored[8] == {
-        "type": "function_call_output",
-        "call_id": stored[7]["call_id"],
-        "output": _LOST,
-    }
+    assert stored[8] == _output(stored[7]["call_id"], _LOST)
     assert setup.llm.requests[2]["input"] == [
         *before,
         stored[7],
@@ -2198,14 +2140,7 @@ async def test_placeholder_stub_and_result_make_a_valid_anthropic_history() -> N
                         },
                         None,
                     ),
-                    (
-                        {
-                            "type": "function_call_output",
-                            "call_id": "toolu_2",
-                            "output": _placeholder("toolu_2"),
-                        },
-                        "placeholder",
-                    ),
+                    (_output("toolu_2", _placeholder("toolu_2")), "placeholder"),
                 ],
                 strict=True,
             )
@@ -2259,10 +2194,7 @@ async def test_a_result_told_with_a_message_makes_a_valid_anthropic_history() ->
     setup = await _chat(model="Haiku 5.5", search=searches)
     setup = setup.again(openai=_NoKey(), anthropic=claude, search=searches)
     socket, linked = await _open(setup.service())
-    socket.send(setup.gem.id, "weather?")
-    await socket.until("chat.tool")
-    socket.send(setup.gem.id, "a story while we wait")
-    await socket.until("chat.text", 2)
+    await _story_while_searching(setup, socket)
     searches.gates[_WEATHER].set()
     await _settle()
     socket.send(setup.gem.id, "stop, the weather?")
@@ -2336,11 +2268,7 @@ async def test_a_search_cancelled_in_the_instant_it_finishes_is_not_told() -> No
     assert "chat.result" not in [type_ for type_, _ in socket.chat()]
     stored = await grows.check()
     _a_valid_chain(stored)
-    assert stored[7] == {
-        "type": "function_call_output",
-        "call_id": "call_9",
-        "output": "Cancelled.",
-    }
+    assert stored[7] == _output("call_9", "Cancelled.")
     assert not any(item.get("call_id", "").startswith("late_") for item in stored)
     assert len(setup.llm.requests) == 3
     await _close(socket, linked)

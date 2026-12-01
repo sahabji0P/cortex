@@ -810,26 +810,14 @@ async def test_a_limit_outlives_a_tool_that_goes_and_comes_back(setup: _Setup) -
 
 
 async def test_tools_that_cannot_be_offered_are_left_out_and_counted(setup: _Setup) -> None:
-    listed = [
-        SimpleNamespace(name="ok", title=None, description=" Fine. ", input_schema=_OBJECT),
-        SimpleNamespace(name="ok", title=None, description="Twice.", input_schema=_OBJECT),
-        SimpleNamespace(name="", title=None, description="No name.", input_schema=_OBJECT),
-        SimpleNamespace(name="list", title=None, description="", input_schema={"type": "array"}),
-        SimpleNamespace(
-            name="huge",
-            title=None,
-            description="",
-            input_schema={"type": "object", "description": "x" * 20_000},
-        ),
-        SimpleNamespace(name="wordy", title=None, description="y" * 5_000, input_schema=_OBJECT),
-    ]
-
-    class _Lists:
-        async def list_tools(self, server: McpServer) -> McpListing:
-            return McpListing(cast("Any", listed), McpAbout())
-
-    connections = ConnectionEntityClass(
-        docdb=cast("Any", setup.docdb), mcp=cast("Any", _Lists()), gems=setup.gems
+    connections = _listing(
+        setup,
+        _listed("ok", " Fine. "),
+        _listed("ok", "Twice."),
+        _listed("", "No name."),
+        _listed("list", schema={"type": "array"}),
+        _listed("huge", schema={"type": "object", "description": "x" * 20_000}),
+        _listed("wordy", "y" * 5_000),
     )
 
     made = await connections.create(name="Odd", url=_URL)
@@ -842,6 +830,23 @@ async def test_tools_that_cannot_be_offered_are_left_out_and_counted(setup: _Set
 
 
 _OBJECT: dict[str, object] = {"type": "object", "properties": {}}
+
+
+def _listed(name: str, description: str = "", schema: dict[str, object] = _OBJECT) -> Any:
+    """A tool as its server lists it."""
+    return SimpleNamespace(name=name, title=None, description=description, input_schema=schema)
+
+
+def _listing(setup: _Setup, *listed: Any) -> ConnectionEntityClass:
+    """The connections, with a server that lists the tools given."""
+
+    class _Lists:
+        async def list_tools(self, server: McpServer) -> McpListing:
+            return McpListing(list(listed), McpAbout())
+
+    return ConnectionEntityClass(
+        docdb=cast("Any", setup.docdb), mcp=cast("Any", _Lists()), gems=setup.gems
+    )
 
 
 async def test_a_deleted_connection_is_gone_and_its_client_closed(setup: _Setup) -> None:
@@ -1355,18 +1360,7 @@ async def test_two_tools_the_model_would_be_told_by_one_name_are_not_both_kept(
     setup: _Setup,
 ) -> None:
     # Both would be told as `odd__files_read_601e4e`, and a toolbox refuses that.
-    listed = [
-        SimpleNamespace(name=name, title=None, description="", input_schema=_OBJECT)
-        for name in ("files.read", "files_read_601e4e")
-    ]
-
-    class _Lists:
-        async def list_tools(self, server: McpServer) -> McpListing:
-            return McpListing(cast("Any", listed), McpAbout())
-
-    connections = ConnectionEntityClass(
-        docdb=cast("Any", setup.docdb), mcp=cast("Any", _Lists()), gems=setup.gems
-    )
+    connections = _listing(setup, _listed("files.read"), _listed("files_read_601e4e"))
 
     made = await connections.create(name="Odd", url=_URL, gems="all")
 
@@ -1393,18 +1387,7 @@ async def test_a_schema_a_provider_would_refuse_is_left_out(
     setup: _Setup, schema: dict[str, object]
 ) -> None:
     # One refused tool fails the whole request, for every gem the connection is open to.
-    listed = [
-        SimpleNamespace(name="bad", title=None, description="", input_schema=schema),
-        SimpleNamespace(name="good", title=None, description="", input_schema=_OBJECT),
-    ]
-
-    class _Lists:
-        async def list_tools(self, server: McpServer) -> McpListing:
-            return McpListing(cast("Any", listed), McpAbout())
-
-    connections = ConnectionEntityClass(
-        docdb=cast("Any", setup.docdb), mcp=cast("Any", _Lists()), gems=setup.gems
-    )
+    connections = _listing(setup, _listed("bad", schema=schema), _listed("good"))
 
     made = await connections.create(name="Odd", url=_URL)
 
@@ -1412,18 +1395,7 @@ async def test_a_schema_a_provider_would_refuse_is_left_out(
 
 
 async def test_a_gem_is_offered_no_more_tools_than_a_provider_takes(setup: _Setup) -> None:
-    listed = [
-        SimpleNamespace(name=f"tool_{n}", title=None, description="", input_schema=_OBJECT)
-        for n in range(70)
-    ]
-
-    class _Lists:
-        async def list_tools(self, server: McpServer) -> McpListing:
-            return McpListing(cast("Any", listed), McpAbout())
-
-    connections = ConnectionEntityClass(
-        docdb=cast("Any", setup.docdb), mcp=cast("Any", _Lists()), gems=setup.gems
-    )
+    connections = _listing(setup, *(_listed(f"tool_{n}") for n in range(70)))
     await connections.create(name="First", url=_URL, gems="all")
     await connections.create(name="Second", url=_URL, gems="all")
 

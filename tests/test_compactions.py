@@ -31,7 +31,7 @@ from app.entities.compaction import (
     summed_up,
     written,
 )
-from app.entities.compaction_ent import CompactionEntityClass
+from app.entities.compaction_ent import CompactionEntityClass, ContextListener
 from app.entities.conversation_ent import gem_key
 from app.entities.darbar_ent import DarbarEntityClass
 from app.entities.history import Added
@@ -115,6 +115,29 @@ async def _quiet(entity: CompactionEntityClass) -> None:
         await asyncio.gather(*list(entity._running), return_exceptions=True)
         for _ in range(10):
             await asyncio.sleep(0)
+
+
+def _listening(entity: CompactionEntityClass) -> tuple[list[str], ContextListener]:
+    """Listen to `entity`: the gems it tells of, and the listener, to `ignore` it."""
+    told: list[str] = []
+
+    async def listener(gem: str) -> None:
+        told.append(gem)
+
+    entity.listen(listener)
+    return told, listener
+
+
+def _measuring(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, list[Item], Any]]:
+    """What the context is measured from, each time: its instructions, items and tools."""
+    measured: list[tuple[str, list[Item], Any]] = []
+
+    def measuring(instructions: str, items: Any, tools: Any = ()) -> int:
+        measured.append((instructions, list(items), tools))
+        return size(instructions, items, tools)
+
+    monkeypatch.setattr(compaction_ent, "size", measuring)
+    return measured
 
 
 async def _a_new_sitting(monkeypatch: pytest.MonkeyPatch, **gem: Any) -> Any:
@@ -524,11 +547,7 @@ async def test_a_cold_gem_whose_summary_failed_is_compacted_the_same_when_asked_
 ) -> None:
     setup = await _a_new_sitting(monkeypatch)
     setup.move(_START + timedelta(minutes=31 + 31))
-    failed = SimpleNamespace(
-        type="response.failed",
-        response=SimpleNamespace(error=SimpleNamespace(message="overloaded")),
-    )
-    setup.llm.then([failed], _summary())
+    setup.llm.then([_FAILED], _summary())
 
     with pytest.raises(UpstreamError):
         await setup.compactions.compact(str(setup.gem.id))
@@ -653,11 +672,7 @@ async def test_a_failed_compaction_keeps_no_cache_alive(
     setup = await _a_new_sitting(monkeypatch)
     replied_at = _START + timedelta(minutes=31)
     setup.move(replied_at + timedelta(minutes=29))
-    failed = SimpleNamespace(
-        type="response.failed",
-        response=SimpleNamespace(error=SimpleNamespace(message="overloaded")),
-    )
-    setup.llm.then([failed], _said("Four."))
+    setup.llm.then([_FAILED], _said("Four."))
     with pytest.raises(UpstreamError):
         await setup.compactions.compact(str(setup.gem.id))
     # Its request read no cache and wrote none: the cache is as old as the last reply's.
@@ -767,11 +782,7 @@ async def test_a_gem_that_is_not_there_is_not_found(gem_id: str) -> None:
 
 async def test_a_summary_that_fails_changes_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     setup = await _a_new_sitting(monkeypatch)
-    failed = SimpleNamespace(
-        type="response.failed",
-        response=SimpleNamespace(error=SimpleNamespace(message="overloaded")),
-    )
-    setup.llm.then([failed], _said("Four."))
+    setup.llm.then([_FAILED], _said("Four."))
 
     with pytest.raises(UpstreamError, match="overloaded"):
         await setup.compactions.compact(str(setup.gem.id))
@@ -895,12 +906,7 @@ async def test_a_compaction_stopped_while_it_is_stored_is_done_once_it_is(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     setup = await _a_new_sitting(monkeypatch)
-    told: list[str] = []
-
-    async def listener(gem: str) -> None:
-        told.append(gem)
-
-    setup.compactions.listen(listener)
+    told, _ = _listening(setup.compactions)
     setup.llm.then(_summary())
     setup.docdb.slow = asyncio.Event()
     compacting = asyncio.create_task(setup.compactions.compact(str(setup.gem.id)))
@@ -1176,11 +1182,7 @@ async def test_after_a_compaction_no_cache_is_offered_until_the_next_request(
     monkeypatch.setattr(compaction_ent, "COMPACT_OVER", 10)
     setup = await _a_new_sitting(monkeypatch)
     gem_id = str(setup.gem.id)
-    failed = SimpleNamespace(
-        type="response.failed",
-        response=SimpleNamespace(error=SimpleNamespace(message="overloaded")),
-    )
-    setup.llm.then([failed], _summary(), _said("Four."))
+    setup.llm.then([_FAILED], _summary(), _said("Four."))
 
     # A summary that failed changed nothing: the cache is still offered.
     with pytest.raises(UpstreamError):
@@ -1275,19 +1277,13 @@ async def test_a_change_of_settings_written_in_a_failed_compaction_is_counted_in
     with pytest.raises(UpstreamError):
         await compactions.compact(gem_id)
 
-    measured: list[list[Item]] = []
-
-    def measuring(instructions: str, items: Any, tools: Any = ()) -> int:
-        measured.append(list(items))
-        return size(instructions, items, tools)
-
-    monkeypatch.setattr(compaction_ent, "size", measuring)
+    measured = _measuring(monkeypatch)
 
     await compactions.context(gem_id)
 
     # Well within the cache's lifetime, the next request still starts cold for the change,
     # so the long page found before it is counted as it would be sent: expired.
-    [items] = measured
+    [(_, items, _)] = measured
     assert _results({"input": items}) == [EXPIRED]
     await _close(socket, linked)
 
@@ -1337,13 +1333,7 @@ async def test_the_size_counts_what_is_sent_summed_up_and_expired(
     await socket.until("chat.done", 2)
     # Quiet: the next request would start cold, and the page would be sent expired.
     move(_START + timedelta(minutes=31))
-    measured: list[tuple[str, list[Item], Any]] = []
-
-    def measuring(instructions: str, items: Any, tools: Any = ()) -> int:
-        measured.append((instructions, list(items), tools))
-        return size(instructions, items, tools)
-
-    monkeypatch.setattr(compaction_ent, "size", measuring)
+    measured = _measuring(monkeypatch)
 
     context = await compactions.context(gem_id)
 
@@ -1370,12 +1360,7 @@ async def test_whoever_listens_is_told_after_a_failed_compaction_but_not_a_refus
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     setup = await _a_new_sitting(monkeypatch)
-    told: list[str] = []
-
-    async def listener(gem: str) -> None:
-        told.append(gem)
-
-    setup.compactions.listen(listener)
+    told, _ = _listening(setup.compactions)
     # It may have written down a change of settings, which the context counts.
     await setup.gems.update(str(setup.gem.id), {"instructions": "You are terse."})
     setup.llm.then([_FAILED])
@@ -1395,12 +1380,7 @@ async def test_whoever_listens_is_told_after_a_reply_a_compaction_and_a_reset(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     setup = await _a_new_sitting(monkeypatch)
-    told: list[str] = []
-
-    async def listener(gem: str) -> None:
-        told.append(gem)
-
-    setup.compactions.listen(listener)
+    told, listener = _listening(setup.compactions)
     setup.llm.then(_said("Four."), _summary())
     setup.socket.send(setup.gem.id, "message 4")
     await setup.socket.until("chat.done", 4)
@@ -1478,11 +1458,7 @@ async def test_the_compact_route_says_why_a_summary_failed_and_stores_nothing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     setup = await _a_new_sitting(monkeypatch)
-    failed = SimpleNamespace(
-        type="response.failed",
-        response=SimpleNamespace(error=SimpleNamespace(message="overloaded")),
-    )
-    setup.llm.then([failed])
+    setup.llm.then([_FAILED])
 
     async with _routes(setup) as client:
         answer = await client.post(f"/v1/gems/{setup.gem.id}/compact")

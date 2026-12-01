@@ -144,6 +144,10 @@ def _kinds(docdb: Any) -> list[str]:
     return [d["kind"] for d in _log(docdb)]
 
 
+def _of(docdb: Any, kind: str) -> list[dict[str, Any]]:
+    return [d["data"] for d in _log(docdb) if d["kind"] == kind]
+
+
 def _tool(name: str = "web_search", connection: str | None = None, **spec: Any) -> Tool:
     async def run(arguments: str) -> str:
         return "done"
@@ -246,7 +250,7 @@ async def test_a_request_cut_while_the_model_produced_has_no_usage_and_no_cost()
     )
     await conversations.log.written()
 
-    cut, failed = (d["data"] for d in _log(docdb) if d["kind"] == "request.done")
+    cut, failed = _of(docdb, "request.done")
     assert (cut["outcome"], cut["text"], cut["usage"], cut["cost_usd"], cut["error"]) == (
         "cut",
         "Once upon",
@@ -264,7 +268,7 @@ async def _searched(*tries: SearchTry) -> list[dict[str, Any]]:
     for tried in tries:
         turn.tried(ToolCall("c1", "web_search", '{"query": "x"}'), tried)
     await conversations.log.written()
-    return [d["data"] for d in _log(docdb) if d["kind"] == "search.ran"]
+    return _of(docdb, "search.ran")
 
 
 def _openai_try(outcome: str = "done", **fields: Any) -> SearchTry:
@@ -419,7 +423,7 @@ async def test_a_change_of_model_instructions_or_tools_is_written_before_the_req
         "settings.changed",
         "request.sent",
     ]
-    whole, model, instructions = (d["data"] for d in _log(docdb) if d["kind"] == "settings.changed")
+    whole, model, instructions = _of(docdb, "settings.changed")
     assert set(whole) == {"model", "instructions", "tools"}
     assert whole["model"] == {"name": "6 Luna", "provider": "OpenAI", "via": "api"}
     assert whole["tools"] == [
@@ -452,7 +456,7 @@ async def test_the_way_to_a_provider_is_read_again_for_every_request() -> None:
     turn.sent([], False)
     await conversations.log.written()
 
-    changes = [d["data"] for d in _log(docdb) if d["kind"] == "settings.changed"]
+    changes = _of(docdb, "settings.changed")
     assert changes[1] == {"model": {"name": "6 Luna", "provider": "OpenAI", "via": "proxy"}}
 
 
@@ -470,7 +474,7 @@ async def test_after_a_restart_nothing_is_said_to_have_changed_and_the_numbers_c
 
     assert _kinds(docdb).count("settings.changed") == 1
     assert [d["turn"] for d in _log(docdb) if d["kind"] == "turn.opened"] == [1, 2]
-    requests = [d["data"] for d in _log(docdb) if d["kind"] == "request.sent"]
+    requests = _of(docdb, "request.sent")
     assert [d["request"] for d in requests] == [1, 2]
 
 
@@ -499,7 +503,7 @@ async def test_a_tool_call_is_written_down_when_it_starts_and_when_it_ends() -> 
     await asyncio.sleep(0)
     await conversations.log.written()
 
-    started = [d["data"] for d in _log(docdb) if d["kind"] == "tool.started"]
+    started = _of(docdb, "tool.started")
     # Its arguments are not written again: they are in the request that made the call.
     assert started[0] == {
         "request": 1,
@@ -507,10 +511,8 @@ async def test_a_tool_call_is_written_down_when_it_starts_and_when_it_ends() -> 
         "name": "web_search",
         "connection": "tracker",
     }
-    assert [d["data"] for d in _log(docdb) if d["kind"] == "tool.backgrounded"] == [
-        {"call_id": "c1"}
-    ]
-    done = {d["data"]["call_id"]: d["data"] for d in _log(docdb) if d["kind"] == "tool.done"}
+    assert _of(docdb, "tool.backgrounded") == [{"call_id": "c1"}]
+    done = {data["call_id"]: data for data in _of(docdb, "tool.done")}
     seconds = {call_id: data.pop("seconds") for call_id, data in done.items()}
     assert all(isinstance(took, float) and took >= 0 for took in seconds.values())
     # It ended in the background, where nothing remembers its result yet: it is here.
@@ -541,7 +543,7 @@ async def test_a_tool_that_failed_within_its_reply_ends_as_failed() -> None:
     await asyncio.sleep(0)
     await conversations.log.written()
 
-    (done,) = (d["data"] for d in _log(docdb) if d["kind"] == "tool.done")
+    (done,) = _of(docdb, "tool.done")
     # It ended within its reply: what the model was told is in the entry that remembers
     # the result, and is not written here a second time.
     assert {key: value for key, value in done.items() if key != "seconds"} == {
@@ -560,7 +562,7 @@ async def test_a_request_whose_cost_cannot_be_worked_out_is_still_written_down()
     turn.sent([], False).done("Hi.", [], odd)
     await conversations.log.written()
 
-    (done,) = (d["data"] for d in _log(docdb) if d["kind"] == "request.done")
+    (done,) = _of(docdb, "request.done")
     assert (done["outcome"], done["text"], done["cost_usd"]) == ("done", "Hi.", None)
 
 
@@ -595,10 +597,10 @@ async def test_a_turn_closes_as_finished_cut_or_failed() -> None:
     failed.closed(finished=True, kept=None)  # said once
     await conversations.log.written()
 
-    opened = [d["data"] for d in _log(docdb) if d["kind"] == "turn.opened"]
+    opened = _of(docdb, "turn.opened")
     assert [d["by"] for d in opened] == ["user", "gem", "user", "background_result"]
     assert {d["mode"] for d in opened} == {"call"}
-    assert [d["data"] for d in _log(docdb) if d["kind"] == "turn.closed"] == [
+    assert _of(docdb, "turn.closed") == [
         {"outcome": "finished", "error": None},
         # What was kept of a cut reply is in the entries that remember it, not here.
         {"outcome": "cut", "error": None},

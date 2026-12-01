@@ -169,10 +169,9 @@ async def test_a_search_shows_its_query_and_returns_the_pages_as_text() -> None:
         _page(publish_date="2026-11-08", excerpts=["Norris won.", "Piastri was second."]),
         _page(title=None, url="https://example.com/other"),
     )
-    toolbox = Toolbox([web_search_tool(cast("ParallelAdapterClass", search))])
     shown: list[str] = []
 
-    output = await toolbox.run(
+    output = await _searching(search).run(
         "web_search", json.dumps({"query": "who won the race"}), show=shown.append
     )
 
@@ -192,17 +191,16 @@ async def test_a_search_shows_its_query_and_returns_the_pages_as_text() -> None:
 
 
 async def test_a_search_that_finds_nothing_says_so() -> None:
-    toolbox = Toolbox([web_search_tool(cast("ParallelAdapterClass", _Search()))])
+    output = await _searching(_Search()).run("web_search", '{"query": "x"}', show=print)
 
-    assert await toolbox.run("web_search", '{"query": "x"}', show=print) == "No results."
+    assert output == "No results."
 
 
 async def test_a_search_without_a_query_fails_without_being_shown_or_run() -> None:
     search = _Search()
-    toolbox = Toolbox([web_search_tool(cast("ParallelAdapterClass", search))])
     shown: list[str] = []
 
-    output = await toolbox.run("web_search", '{"q": "x"}', show=shown.append)
+    output = await _searching(search).run("web_search", '{"q": "x"}', show=shown.append)
 
     assert output == "web_search failed: 'query'"
     assert shown == []
@@ -289,6 +287,22 @@ async def _tried(search: _Search, native: _Native | None = None) -> tuple[str, l
     return output, tries
 
 
+async def _stopped(native: _Native) -> list[SearchTry]:
+    """The tries a search for "x" told when it was stopped while its first try ran."""
+    tries: list[SearchTry] = []
+    running = asyncio.create_task(
+        _searching(_Search(_page()), native).run(
+            "web_search", '{"query": "x"}', show=print, tried=tries.append
+        )
+    )
+    await asyncio.sleep(0)
+
+    running.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await running
+    return tries
+
+
 def _try(tried: SearchTry) -> tuple[object, ...]:
     """A try as it is told, but for how long it took."""
     return (
@@ -352,17 +366,7 @@ async def test_a_failed_openai_try_with_no_parallel_key_is_the_only_try() -> Non
 
 
 async def test_a_search_stopped_while_a_try_runs_tells_that_try_cancelled() -> None:
-    tries: list[SearchTry] = []
-    running = asyncio.create_task(
-        _searching(_Search(_page()), _Native(gate=asyncio.Event())).run(
-            "web_search", '{"query": "x"}', show=print, tried=tries.append
-        )
-    )
-    await asyncio.sleep(0)
-
-    running.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await running
+    tries = await _stopped(_Native(gate=asyncio.Event()))
 
     assert [_try(tried) for tried in tries] == [(1, "openai", "6 Luna", "cancelled", None, None)]
 
@@ -422,18 +426,7 @@ async def test_a_try_that_did_not_end_well_tells_nothing_charged_but_its_way_in(
 
 
 async def test_a_try_stopped_while_it_runs_tells_its_way_in_only() -> None:
-    tries: list[SearchTry] = []
-    native = _Native(gate=asyncio.Event(), via="proxy")
-    running = asyncio.create_task(
-        _searching(_Search(_page()), native).run(
-            "web_search", '{"query": "x"}', show=print, tried=tries.append
-        )
-    )
-    await asyncio.sleep(0)
-
-    running.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await running
+    tries = await _stopped(_Native(gate=asyncio.Event(), via="proxy"))
 
     assert [(tried.outcome, *_charged(tried)) for tried in tries] == [
         ("cancelled", None, None, "proxy", None)
