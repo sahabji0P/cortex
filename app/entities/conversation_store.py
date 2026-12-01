@@ -363,7 +363,8 @@ class ConversationStoreClass:
     async def event_came(self, gem_id: ObjectId, watch_id: str | None, event_id: str) -> bool:
         """Whether the gem's log already holds that event of that watch, by its own id.
 
-        A worker's event has no watch: `watch_id` None.
+        A `watch_id` of None stands for the events that are no watch's: a worker's
+        answer, and a connection's sign-in.
         """
         found = await self._docdb.get(
             LogEntry,
