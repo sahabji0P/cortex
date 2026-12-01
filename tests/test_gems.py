@@ -1,4 +1,4 @@
-from collections.abc import Iterable, MutableMapping
+from collections.abc import Callable, Iterable, MutableMapping
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal, cast
 
@@ -65,11 +65,12 @@ class _DocDBFake:
         *,
         filters: MutableMapping[str, Any],
         sort: Iterable[tuple[str, Literal[-1, 1]]] | None = None,
+        unreadable: Callable[[Any, ValidationError], None] | None = None,
     ) -> list[T]:
         documents = self._found(filters)
         for field, direction in reversed(list(sort or [])):
             documents.sort(key=lambda document: document[field], reverse=direction == -1)
-        return [collection.model_validate(document) for document in documents]
+        return _read(collection, documents, unreadable)
 
     async def count(
         self, _collection: type[BaseModel], *, filters: MutableMapping[str, Any]
@@ -105,6 +106,23 @@ class _DocDBFake:
     ) -> int:
         # Only a gem's watches are deleted this way, and this fake keeps none.
         return 0
+
+
+def _read[T: BaseModel](
+    collection: type[T],
+    documents: Iterable[dict[str, Any]],
+    unreadable: Callable[[Any, ValidationError], None] | None,
+) -> list[T]:
+    """Documents read by their model, as the real adapter reads them."""
+    read: list[T] = []
+    for document in documents:
+        try:
+            read.append(collection.model_validate(document))
+        except ValidationError as err:
+            if unreadable is None:
+                raise
+            unreadable(document.get("_id"), err)
+    return read
 
 
 def _gems() -> tuple[GemEntityClass, _DocDBFake]:
@@ -354,6 +372,21 @@ async def test_deleted_gems_are_listed_apart_the_latest_deleted_first() -> None:
     assert await gems.list_all() == []
     # A worker deleted with its gem is not listed: only gems are.
     assert [gem.name for gem in await gems.list_deleted()] == ["Two", "Three", "One"]
+
+
+async def test_a_deleted_gem_whose_config_cannot_be_read_is_left_out_of_the_list(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # A config this code cannot read can be deleted (a delete writes only `deleted_at`),
+    # so the list of the deleted ones must not fail on it for ever after.
+    gems, docdb = _gems()
+    kept = await gems.create(name="Gem Two")
+    newer = _put(docdb, version=GEM_CONFIG_VERSION + 1, looks="blue")
+    await gems.delete(str(newer["_id"]))
+    await gems.delete(str(kept.id))
+
+    assert [gem.id for gem in await gems.list_deleted()] == [kept.id]
+    assert f"deleted gem {newer['_id']}" in caplog.text
 
 
 async def test_a_deleted_gems_name_is_free_again() -> None:

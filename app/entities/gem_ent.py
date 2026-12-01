@@ -21,6 +21,7 @@ it (`or_deleted`); everything else takes it for a gem that is not there, and its
 free again.
 """
 
+import logging
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from typing import Annotated, Any, ClassVar, cast
@@ -65,6 +66,8 @@ __all__ = [
     "GemVoice",
     "upgrade_gem_document",
 ]
+
+_log = logging.getLogger(__name__)
 
 # The version of the config's shape. Raise it when a field is added, renamed or changed.
 GEM_CONFIG_VERSION = 5
@@ -323,6 +326,10 @@ def _live(filters: dict[str, Any], or_deleted: bool) -> dict[str, Any]:
     return filters if or_deleted else {**filters, "deleted_at": None}
 
 
+def _left_out(gem_id: Any, why: ValidationError) -> None:
+    _log.warning("deleted gem %s: its config cannot be read, so it is not listed: %s", gem_id, why)
+
+
 def _same_name(one: str, other: str) -> bool:
     """Whether two names are one worker's name: told apart by more than their case."""
     return one.strip().casefold() == other.strip().casefold()
@@ -428,11 +435,16 @@ class GemEntityClass:
         )
 
     async def list_deleted(self) -> list[GemConfig]:
-        """Every deleted gem, the most recently deleted first. A worker is not one of them."""
+        """Every deleted gem, the most recently deleted first. A worker is not one of them.
+
+        A config this code cannot read (a newer version, say) can be deleted, as a delete
+        writes only `deleted_at`. It is left out, with a warning, so the list still loads.
+        """
         return await self._docdb.get_many(
             GemConfig,
             filters={"boss": None, "deleted_at": {"$ne": None}},
             sort=[("deleted_at", -1)],
+            unreadable=_left_out,
         )
 
     async def workers_of(self, boss_id: str, *, or_deleted: bool = False) -> list[GemConfig]:

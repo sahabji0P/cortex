@@ -7,14 +7,14 @@ reads shows up as a failing test.
 
 import asyncio
 import json
-from collections.abc import Iterable, MutableMapping, Sequence
+from collections.abc import Callable, Iterable, MutableMapping, Sequence
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 import pytest
 from bson import ObjectId
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from app.core.errors import ConflictError, NotFoundError
 from app.entities import chat_ent, conversation_ent, late_results
@@ -34,6 +34,7 @@ from app.entities.history import Added
 from app.entities.instructions import instructions
 from app.routers.gems.service import GemsServiceV1Class
 from app.routers.link.service import LinkServiceV1Class
+from tests.test_gems import _read
 from tests.test_model import _call_starts, _Claude, _final, _text
 from tests.test_voice_conversation import (
     _assert_only_grew,
@@ -166,11 +167,12 @@ class _DocDB:
         filters: MutableMapping[str, Any],
         sort: Iterable[tuple[str, Literal[-1, 1]]] | None = None,
         limit: int | None = None,
+        unreadable: Callable[[Any, ValidationError], None] | None = None,
     ) -> list[T]:
         found = [d for d in self._all(collection) if self._matches(d, filters)]
         for field, direction in reversed(list(sort or [])):
             found.sort(key=lambda document: document[field], reverse=direction == -1)
-        return [collection.model_validate(document) for document in found[:limit]]
+        return _read(collection, found[:limit], unreadable)
 
     async def count(self, collection: type[BaseModel], *, filters: MutableMapping[str, Any]) -> int:
         return len([d for d in self._all(collection) if self._matches(d, filters)])
