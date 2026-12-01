@@ -27,7 +27,8 @@ in the background, and answers it. Every frame and field the app reads is in
 - **It may use exactly the connections its boss may use**, with the same narrowings for
   one tool, looked up through its boss for every turn. Its own id cannot be named on a
   connection.
-- **Deleting a gem deletes its workers.**
+- **Deleting a gem deletes its workers**, and keeps them as it is kept: with their logs,
+  marked `deleted_at` (see [Gems](gems.md#deleting-a-gem)).
 
 ## The boss's tools
 
@@ -41,8 +42,8 @@ writing, after its tools to watch with:
   worker is working ("reader is still working on its last task: stop it, or wait for
   its answer"), and while four of the gem's workers are (`MOST_WORKING`). What is
   decided (which worker, whether it works, how many do) is decided under one lock for
-  each boss, so tool calls made in one round cannot make the same worker twice or pass
-  the four.
+  each boss (the gem entity's, which a delete holds too), so tool calls made in one
+  round cannot make the same worker twice or pass the four.
 - **`stop_worker(worker)`** stops one. Its result says it stopped, once its task's turn
   is stored. Nothing else tells the boss.
 - **`workers()`** lists them, a line each: its name and id, `idle`, `working` or `compacting`, the first line
@@ -131,13 +132,22 @@ other way still leaves its calls running, as before.
 
 - **Resetting a boss** stops its workers that are working, tells it nothing, and keeps
   them and their conversations. Resetting a worker resets its own conversation only.
-- **Deleting a boss** deletes its workers, each as a gem is deleted. Deleting a worker
-  that is working stops its task.
+- **Deleting a boss** deletes its workers, each as a gem is deleted: kept, with its log
+  and the boss's `deleted_at`, and listed by its boss's `/workers` still. Deleting a
+  worker that is working stops its task, which is written down as cut. A worker deleted
+  on its own leaves its boss's list, even once the boss is deleted, and its name is free:
+  the boss's next task under it makes a new worker.
+- **A delete and `send_worker` take turns.** A delete holds the boss's lock (the one
+  above; a worker's delete holds its boss's), and `send_worker` holds it from its check
+  of the boss until its task is counted as working. A task sent just before the delete
+  is cut by it, and its worker, new or not, is deleted with the boss. A boss's reply
+  that runs on after the delete sends no task: `send_worker` answers that it was
+  deleted.
 - **A restart.** A task runs in the backend's memory, so a restart loses it. At startup
   ([`main.py`](../app/main.py)), after the events waiting, each worker whose last turn
   was opened by its boss and never closed has the boss told `worker.failed` first, and
   the turn then closed as `failed` with the same words. One told and not closed (the
-  backend stopped in between) is told no second time.
+  backend stopped in between) is told no second time. A deleted worker is passed by.
 
 ## What the app is told
 

@@ -13,9 +13,16 @@ standing socket. A chat names the gem in every `chat.send`.
 A worker is a gem config too, with `boss` set to the id of the gem it works for (see
 `worker_ent.py`). Everything a gem has works for it. It is made by its boss, never by a
 route, and its `boss` never changes. The gem list holds gems only, and a worker's name
-is its own among its boss's workers only. Deleting a gem deletes its workers.
+is its own among its boss's workers only.
+
+A deleted gem is kept, with `deleted_at` set, and so is its log: deleting a gem deletes
+its workers the same way. Nothing runs it any more. Only the routes that read a gem see
+it (`or_deleted`); everything else takes it for a gem that is not there, and its name is
+free again.
 """
 
+import asyncio
+import logging
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from typing import Annotated, Any, ClassVar, cast
@@ -36,7 +43,6 @@ from pydantic_mongo import PydanticObjectId
 from app.adapters.docdb_adp import DocDBAdapterClass
 from app.core.errors import ConflictError, NotFoundError
 from app.core.times import UtcDatetime
-from app.entities.conversation_store import ConversationStoreClass
 
 # The one place the model names are imported. Everything else uses `GemModelName`.
 from app.entities.model import MODELS, ModelName
@@ -62,8 +68,10 @@ __all__ = [
     "upgrade_gem_document",
 ]
 
+_log = logging.getLogger(__name__)
+
 # The version of the config's shape. Raise it when a field is added, renamed or changed.
-GEM_CONFIG_VERSION = 4
+GEM_CONFIG_VERSION = 5
 
 # The models a gem can be answered by: the same names a call accepts.
 type GemModelName = ModelName
@@ -200,11 +208,17 @@ def _version_3_to_4(document: dict[str, Any]) -> dict[str, Any]:
     return {"boss": None, **document}
 
 
+def _version_4_to_5(document: dict[str, Any]) -> dict[str, Any]:
+    """Version 5 added `deleted_at`: a config stored before it is of a gem not deleted."""
+    return {"deleted_at": None, **document}
+
+
 # One step per version: the step under key N takes a document from version N to N + 1.
 _UPGRADES: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     1: _version_1_to_2,
     2: _version_2_to_3,
     3: _version_3_to_4,
+    4: _version_4_to_5,
 }
 
 
@@ -261,6 +275,8 @@ class GemConfig(BaseModel):
     speech_speed: GemSpeechSpeed = 1.0
     # For a worker, the id of the gem it works for. None for a gem. Never changed.
     boss: str | None = None
+    # When the gem was deleted, and kept. None for a gem that is not deleted.
+    deleted_at: UtcDatetime | None = None
     created_at: UtcDatetime
     updated_at: UtcDatetime
 
@@ -303,6 +319,18 @@ def _gem_id(value: str) -> PydanticObjectId:
         raise NotFoundError("Gem") from err
 
 
+def _live(filters: dict[str, Any], or_deleted: bool) -> dict[str, Any]:
+    """The filters, for gems that are not deleted unless `or_deleted` says deleted ones too.
+
+    A config stored before version 5 has no `deleted_at`, and is found by None as in Mongo.
+    """
+    return filters if or_deleted else {**filters, "deleted_at": None}
+
+
+def _left_out(gem_id: Any, why: ValidationError) -> None:
+    _log.warning("deleted gem %s: its config cannot be read, so it is not listed: %s", gem_id, why)
+
+
 def _same_name(one: str, other: str) -> bool:
     """Whether two names are one worker's name: told apart by more than their case."""
     return one.strip().casefold() == other.strip().casefold()
@@ -313,15 +341,22 @@ class GemEntityClass:
 
     def __init__(self, docdb: DocDBAdapterClass) -> None:
         self._docdb = docdb
-        # A gem's conversation is deleted with it.
-        self._conversations = ConversationStoreClass(docdb)
-        # Told the id of each gem as it is deleted, before its conversation goes.
+        # Told the id of each gem as it is deleted.
         self._deleting: list[Callable[[ObjectId], None]] = []
         # Told the boss's id and the worker's of each worker saved or deleted.
         self._workers_changed: list[Callable[[str, str], None]] = []
+        # One for each gem, by its id: see `lock`.
+        self._locks: dict[str, asyncio.Lock] = {}
+
+    def lock(self, gem_id: str) -> asyncio.Lock:
+        """The gem's lock. A delete holds it, and so does whatever makes a worker or a
+        watch for the gem, from its check that the gem is there until it is made: so
+        either the delete finds it, or it finds the gem deleted. A worker's is its boss's.
+        """
+        return self._locks.setdefault(gem_id, asyncio.Lock())
 
     def when_deleted(self, told: Callable[[ObjectId], None]) -> None:
-        """Tell `told` each gem that is deleted, so nothing is kept of it in memory.
+        """Tell `told` each gem that is deleted, so nothing runs it, nor keeps it in memory.
 
         A gem's workers are deleted with it: each is told too, before the gem.
         """
@@ -400,29 +435,69 @@ class GemEntityClass:
         return await self._docdb.insert(worker)
 
     async def list_all(self) -> list[GemConfig]:
-        """Every gem, in the order they were made. A worker is not one of them.
+        """Every gem not deleted, in the order they were made. A worker is not one of them.
 
         The order does not move when a gem is changed: the app shows them in a row, and
         a gem that jumped to the front on every edit would be hard to find.
         """
         return await self._docdb.get_many(
-            GemConfig, filters={"boss": None}, sort=[("created_at", 1)]
+            GemConfig, filters={"boss": None, "deleted_at": None}, sort=[("created_at", 1)]
         )
 
-    async def workers_of(self, boss_id: str) -> list[GemConfig]:
-        """A gem's workers, the newest first. None for an id that names no gem."""
+    async def list_deleted(self) -> list[GemConfig]:
+        """Every deleted gem, the most recently deleted first. A worker is not one of them.
+
+        A config this code cannot read (a newer version, say) can be deleted, as a delete
+        writes only `deleted_at`. It is left out, with a warning, so the list still loads.
+        """
+        return await self._docdb.get_many(
+            GemConfig,
+            filters={"boss": None, "deleted_at": {"$ne": None}},
+            sort=[("deleted_at", -1)],
+            unreadable=_left_out,
+        )
+
+    async def workers_of(self, boss_id: str, *, or_deleted: bool = False) -> list[GemConfig]:
+        """A gem's workers, the newest first: those not deleted, unless `or_deleted`.
+
+        None for an id that names no gem.
+        """
         if not ObjectId.is_valid(boss_id):
             return []
         return await self._docdb.get_many(
-            GemConfig, filters={"boss": str(ObjectId(boss_id))}, sort=[("created_at", -1)]
+            GemConfig,
+            filters=_live({"boss": str(ObjectId(boss_id))}, or_deleted),
+            sort=[("created_at", -1)],
         )
 
+    async def deleted_with(self, gem_id: str) -> list[GemConfig]:
+        """A deleted gem's workers that were deleted with it, the newest first.
+
+        Those whose `deleted_at` is not before the gem's (a delete gives the gem and its
+        workers one time): a worker deleted on its own before is not one. Nothing for a
+        gem that is not deleted. If the gem's config cannot be read, its time cannot
+        either, and all its deleted workers are given.
+        """
+        try:
+            since = (await self.get(gem_id, or_deleted=True)).deleted_at
+        except NotFoundError:
+            return []
+        except ValidationError:
+            since = datetime.min.replace(tzinfo=UTC)
+        if since is None:
+            return []
+        return [
+            worker
+            for worker in await self.workers_of(gem_id, or_deleted=True)
+            if worker.deleted_at is not None and worker.deleted_at >= since
+        ]
+
     async def all_workers(self) -> list[GemConfig]:
-        """Every gem's workers, in the order they were made."""
+        """Every gem's workers not deleted, in the order they were made."""
         return [
             worker
             for worker in await self._docdb.get_many(
-                GemConfig, filters={}, sort=[("created_at", 1)]
+                GemConfig, filters={"deleted_at": None}, sort=[("created_at", 1)]
             )
             if worker.boss is not None
         ]
@@ -434,8 +509,9 @@ class GemEntityClass:
             None,
         )
 
-    async def get(self, gem_id: str) -> GemConfig:
-        gem = await self._docdb.get(GemConfig, filters={"id": _gem_id(gem_id)})
+    async def get(self, gem_id: str, *, or_deleted: bool = False) -> GemConfig:
+        """The gem's config. A deleted gem is not found, unless `or_deleted`."""
+        gem = await self._docdb.get(GemConfig, filters=_live({"id": _gem_id(gem_id)}, or_deleted))
         if gem is None:
             raise NotFoundError("Gem")
         return gem
@@ -473,7 +549,9 @@ class GemEntityClass:
         # The whole config is written, not just the changed fields. A config read in an
         # older shape is then stored in the current one, never half of each.
         document = updated.model_dump(by_alias=True, exclude={"id"})
-        if await self._docdb.update(GemConfig, {"id": updated.id}, document) == 0:
+        # Not if it was deleted meanwhile: the whole config would bring it back.
+        live = {"id": updated.id, "deleted_at": None}
+        if await self._docdb.update(GemConfig, live, document) == 0:
             raise NotFoundError("Gem")
         if updated.boss is not None:
             for told in self._workers_changed:
@@ -481,42 +559,59 @@ class GemEntityClass:
         return updated
 
     async def is_gem(self, gem_id: str) -> bool:
-        """Whether this id names a gem that is not a worker."""
+        """Whether this id names a gem that is not a worker, and not deleted."""
         if not ObjectId.is_valid(gem_id):
             return False
-        return (
-            await self._docdb.count(GemConfig, filters={"id": ObjectId(gem_id), "boss": None}) > 0
-        )
+        found = {"id": ObjectId(gem_id), "boss": None, "deleted_at": None}
+        return await self._docdb.count(GemConfig, filters=found) > 0
 
-    async def exists(self, gem_id: str) -> bool:
-        """Whether there is a gem with this id, whether or not its config can be read."""
+    async def exists(self, gem_id: str, *, or_deleted: bool = False) -> bool:
+        """Whether there is a gem with this id, whether or not its config can be read.
+
+        A deleted gem is not there, unless `or_deleted`.
+        """
         try:
             found = _gem_id(gem_id)
         except NotFoundError:
             return False
-        return await self._docdb.count(GemConfig, filters={"id": found}) > 0
+        return await self._docdb.count(GemConfig, filters=_live({"id": found}, or_deleted)) > 0
 
     async def delete(self, gem_id: str) -> None:
-        """Delete a gem, and its conversation with it, and its workers with theirs."""
+        """Delete a gem, and its workers with it: each is kept, with `deleted_at` set.
+
+        Its config and its log stay as they are, for the routes that read them. Raises
+        `NotFoundError` for a gem that is not there, or is deleted already.
+        """
         found = _gem_id(gem_id)
-        # Read first: once it is gone, nothing says whose worker it was.
+        # Read first, as the gem is: whose worker it is, whether or not it can be read.
         boss = await self._boss_of(found)
-        workers = await self.workers_of(str(found))
-        if await self._docdb.delete(GemConfig, {"id": found}) == 0:
-            raise NotFoundError("Gem")
-        for worker in workers:
-            await self._docdb.delete(GemConfig, {"id": worker.id})
-            await self._forget(worker.id)
-        await self._forget(found)
+        async with self.lock(boss or str(found)):
+            workers = await self.workers_of(str(found))
+            # One time for the gem and its workers: those deleted with it are told apart
+            # by it.
+            now = datetime.now(UTC)
+            if not await self._mark_deleted(found, now):
+                raise NotFoundError("Gem")
+            for worker in workers:
+                if await self._mark_deleted(worker.id, now):
+                    self._told_deleted(worker.id)
+            self._told_deleted(found)
         if boss is not None:
             for told in self._workers_changed:
                 told(boss, str(found))
 
-    async def _forget(self, gem_id: ObjectId) -> None:
-        """A gem is deleted: tell whoever asked, then delete its conversation."""
+    async def _mark_deleted(self, gem_id: ObjectId, now: datetime) -> bool:
+        """Set the gem's `deleted_at` to `now`, and nothing else. False if it was deleted
+        already.
+
+        Only that field is written, so a config this code cannot read is deleted too.
+        """
+        deleted = {"deleted_at": now}
+        return await self._docdb.update(GemConfig, {"id": gem_id, "deleted_at": None}, deleted) > 0
+
+    def _told_deleted(self, gem_id: ObjectId) -> None:
         for told in self._deleting:
             told(gem_id)
-        await self._conversations.forget(gem_id)
 
     async def _boss_of(self, gem_id: ObjectId) -> str | None:
         """The boss of a worker, whether or not the rest of its config can be read."""

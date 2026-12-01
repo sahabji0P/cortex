@@ -1,4 +1,4 @@
-from collections.abc import Iterable, MutableMapping
+from collections.abc import Callable, Iterable, MutableMapping
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal, cast
 
@@ -31,22 +31,33 @@ class _DocDBFake:
     """Keeps documents as plain dicts and reads them back through `model_validate`.
 
     That is what the real adapter does, so a read here goes through the same
-    versioning a read from Mongo does.
+    versioning a read from Mongo does. Filters are matched as Mongo matches them: a
+    field that is not there is None, and `$ne` is the one operator.
     """
 
     def __init__(self) -> None:
         self.documents: dict[ObjectId, dict[str, Any]] = {}
 
     @staticmethod
-    def _id(filters: MutableMapping[str, Any]) -> ObjectId:
-        assert set(filters) == {"id"}, filters
-        return filters["id"]
+    def _matches(document: dict[str, Any], filters: MutableMapping[str, Any]) -> bool:
+        for key, wanted in filters.items():
+            found = document.get("_id" if key == "id" else key)
+            if isinstance(wanted, dict):
+                assert set(wanted) == {"$ne"}, wanted
+                if found == wanted["$ne"]:
+                    return False
+            elif found != wanted:
+                return False
+        return True
+
+    def _found(self, filters: MutableMapping[str, Any]) -> list[dict[str, Any]]:
+        return [d for d in self.documents.values() if self._matches(d, filters)]
 
     async def get[T: BaseModel](
         self, collection: type[T], *, filters: MutableMapping[str, Any]
     ) -> T | None:
-        document = self.documents.get(self._id(filters))
-        return None if document is None else collection.model_validate(document)
+        found = self._found(filters)
+        return collection.model_validate(found[0]) if found else None
 
     async def get_many[T: BaseModel](
         self,
@@ -54,23 +65,17 @@ class _DocDBFake:
         *,
         filters: MutableMapping[str, Any],
         sort: Iterable[tuple[str, Literal[-1, 1]]] | None = None,
+        unreadable: Callable[[Any, ValidationError], None] | None = None,
     ) -> list[T]:
-        # Every gem, or a gem's workers, or the gems that are not workers: as in Mongo,
-        # a config without a boss is one whose boss is None.
-        assert set(filters) <= {"boss"}, filters
-        documents = [
-            document
-            for document in self.documents.values()
-            if "boss" not in filters or document.get("boss") == filters["boss"]
-        ]
+        documents = self._found(filters)
         for field, direction in reversed(list(sort or [])):
             documents.sort(key=lambda document: document[field], reverse=direction == -1)
-        return [collection.model_validate(document) for document in documents]
+        return _read(collection, documents, unreadable)
 
     async def count(
         self, _collection: type[BaseModel], *, filters: MutableMapping[str, Any]
     ) -> int:
-        return int(self._id(filters) in self.documents)
+        return len(self._found(filters))
 
     async def insert[T: BaseModel](self, data: T) -> T:
         document = data.model_dump(by_alias=True)
@@ -83,21 +88,41 @@ class _DocDBFake:
         filters: MutableMapping[str, Any],
         update_data: MutableMapping[str, Any],
     ) -> int:
-        document = self.documents.get(self._id(filters))
-        if document is None:
+        found = self._found(filters)
+        if not found:
             return 0
-        document.update(update_data)
+        found[0].update(update_data)
         return 1
 
     async def delete(self, _collection: type[BaseModel], filters: MutableMapping[str, Any]) -> int:
-        return 1 if self.documents.pop(self._id(filters), None) else 0
+        found = self._found(filters)
+        if not found:
+            return 0
+        del self.documents[found[0]["_id"]]
+        return 1
 
     async def delete_many(
         self, _collection: type[BaseModel], _filters: MutableMapping[str, Any]
     ) -> int:
-        # Only a gem's written conversation is deleted this way, and this fake keeps
-        # none. Those are tested in `test_chat.py`.
+        # Only a gem's watches are deleted this way, and this fake keeps none.
         return 0
+
+
+def _read[T: BaseModel](
+    collection: type[T],
+    documents: Iterable[dict[str, Any]],
+    unreadable: Callable[[Any, ValidationError], None] | None,
+) -> list[T]:
+    """Documents read by their model, as the real adapter reads them."""
+    read: list[T] = []
+    for document in documents:
+        try:
+            read.append(collection.model_validate(document))
+        except ValidationError as err:
+            if unreadable is None:
+                raise
+            unreadable(document.get("_id"), err)
+    return read
 
 
 def _gems() -> tuple[GemEntityClass, _DocDBFake]:
@@ -313,6 +338,74 @@ async def test_a_deleted_gem_is_gone() -> None:
         await gems.get(str(made.id))
     with pytest.raises(NotFoundError):
         await gems.delete(str(made.id))
+    with pytest.raises(NotFoundError):
+        await gems.update(str(made.id), {"name": "Gem Three"})
+    assert not await gems.exists(str(made.id))
+    assert not await gems.is_gem(str(made.id))
+
+
+async def test_a_deleted_gem_is_kept_as_it_was_with_when_it_was_deleted() -> None:
+    gems, docdb = _gems()
+    made = await gems.create(name="Gem Two", instructions="A patient tutor.")
+
+    await gems.delete(str(made.id))
+
+    kept = await gems.get(str(made.id), or_deleted=True)
+    assert kept.deleted_at is not None
+    assert kept.model_dump(exclude={"deleted_at"}) == made.model_dump(exclude={"deleted_at"})
+    assert await gems.exists(str(made.id), or_deleted=True)
+    assert docdb.documents[made.id]["deleted_at"] is not None
+
+
+async def test_deleted_gems_are_listed_apart_the_latest_deleted_first() -> None:
+    gems, docdb = _gems()
+    one, two, three = [await gems.create(name=name) for name in ("One", "Two", "Three")]
+    await gems.create_worker(three, "reader")
+
+    await gems.delete(str(one.id))
+    await gems.delete(str(three.id))
+    await gems.delete(str(two.id))
+    # Deleted at three moments, whatever the clock's resolution.
+    for gem, day in ((one, 1), (three, 2), (two, 3)):
+        docdb.documents[gem.id]["deleted_at"] = datetime(2026, 12, day, tzinfo=UTC)
+
+    assert await gems.list_all() == []
+    # A worker deleted with its gem is not listed: only gems are.
+    assert [gem.name for gem in await gems.list_deleted()] == ["Two", "Three", "One"]
+
+
+async def test_a_deleted_gem_whose_config_cannot_be_read_is_left_out_of_the_list(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # A config this code cannot read can be deleted (a delete writes only `deleted_at`),
+    # so the list of the deleted ones must not fail on it for ever after.
+    gems, docdb = _gems()
+    kept = await gems.create(name="Gem Two")
+    newer = _put(docdb, version=GEM_CONFIG_VERSION + 1, looks="blue")
+    await gems.delete(str(newer["_id"]))
+    await gems.delete(str(kept.id))
+
+    assert [gem.id for gem in await gems.list_deleted()] == [kept.id]
+    assert f"deleted gem {newer['_id']}" in caplog.text
+
+
+async def test_a_deleted_gems_name_is_free_again() -> None:
+    gems, _ = _gems()
+    old = await gems.create(name="Gem Two")
+    reader = await gems.create_worker(await gems.create(name="Gem Three"), "reader")
+    boss = await gems.get(str(reader.boss))
+
+    await gems.delete(str(old.id))
+    await gems.delete(str(reader.id))
+    new = await gems.create(name="Gem Two")
+    # A worker's name is free among its boss's workers too: a new one may take it.
+    again = await gems.create_worker(boss, "Reader")
+
+    assert [gem.id for gem in await gems.list_all()] == [boss.id, new.id]
+    assert await gems.worker_named(str(boss.id), "reader") == again
+    assert [worker.id for worker in await gems.workers_of(str(boss.id))] == [again.id]
+    workers = await gems.workers_of(str(boss.id), or_deleted=True)
+    assert {worker.id for worker in workers} == {again.id, reader.id}
 
 
 @pytest.mark.parametrize("gem_id", [str(ObjectId()), "not-an-id", ""])
@@ -412,6 +505,31 @@ def test_a_version_3_config_is_a_gem_and_no_worker() -> None:
     assert gem.instructions == "A patient tutor."
 
 
+def test_a_version_4_config_is_of_a_gem_not_deleted() -> None:
+    document = _stored(version=4, instructions="A patient tutor.")
+
+    upgraded = upgrade_gem_document(document)
+    gem = GemConfig.model_validate(document)
+
+    assert upgraded == {**document, "version": 5, "deleted_at": None}
+    assert gem.version == GEM_CONFIG_VERSION
+    assert gem.deleted_at is None
+    assert gem.instructions == "A patient tutor."
+
+
+async def test_a_version_4_config_deleted_keeps_its_time_when_read() -> None:
+    # A delete sets only `deleted_at`, so a config stored in an older shape keeps it.
+    gems, docdb = _gems()
+    document = _put(docdb, version=4)
+
+    await gems.delete(str(document["_id"]))
+
+    assert docdb.documents[document["_id"]]["version"] == 4
+    gem = await gems.get(str(document["_id"]), or_deleted=True)
+    assert gem.version == GEM_CONFIG_VERSION
+    assert gem.deleted_at is not None
+
+
 # ---- workers
 
 
@@ -500,7 +618,7 @@ async def test_a_workers_boss_cannot_be_changed_and_its_name_stays_its_own() -> 
 
 
 async def test_deleting_a_gem_deletes_its_workers_and_deleting_a_worker_tells_its_boss() -> None:
-    gems, docdb = _gems()
+    gems, _ = _gems()
     boss = await gems.create(name="Gem Two")
     reader = await gems.create_worker(boss, "reader")
     writer = await gems.create_worker(boss, "writer")
@@ -517,7 +635,41 @@ async def test_deleting_a_gem_deletes_its_workers_and_deleting_a_worker_tells_it
     # Its workers first, each as a gem is, then the gem. Nobody's worker changed.
     assert deleted == [writer.id, reader.id, boss.id]
     assert told == [(str(boss.id), str(writer.id))]
-    assert docdb.documents == {}
+    # Each is kept, deleted: the gem's workers are its own, the writer's deleted first.
+    (kept,) = await gems.list_deleted()
+    assert kept.id == boss.id
+    workers = await gems.workers_of(str(boss.id), or_deleted=True)
+    assert [worker.name for worker in workers] == ["writer", "reader"]
+    assert all(worker.deleted_at is not None for worker in workers)
+    assert await gems.workers_of(str(boss.id)) == []
+    # Those deleted with it share its time: the writer, deleted on its own before, not.
+    [with_it] = await gems.deleted_with(str(boss.id))
+    assert (with_it.id, with_it.deleted_at) == (reader.id, kept.deleted_at)
+
+
+async def test_a_gem_not_deleted_has_no_workers_deleted_with_it() -> None:
+    gems, _ = _gems()
+    boss = await gems.create(name="Gem Two")
+    worker = await gems.create_worker(boss, "reader")
+    await gems.delete(str(worker.id))
+
+    assert await gems.deleted_with(str(boss.id)) == []
+    assert await gems.deleted_with(str(ObjectId())) == []
+
+
+async def test_a_deleted_gem_whose_config_cannot_be_read_gives_all_its_deleted_workers() -> None:
+    # Its time cannot be read, so the workers deleted with it cannot be told apart.
+    gems, docdb = _gems()
+    boss = _put(docdb, version=GEM_CONFIG_VERSION + 1, looks="blue")
+    early = _put(docdb, boss=str(boss["_id"]), name="reader")
+    late = _put(docdb, boss=str(boss["_id"]), name="writer")
+    await gems.delete(str(early["_id"]))
+    await gems.delete(str(boss["_id"]))
+
+    assert {worker.id for worker in await gems.deleted_with(str(boss["_id"]))} == {
+        early["_id"],
+        late["_id"],
+    }
 
 
 async def test_a_gem_has_no_say_in_when_it_is_compacted() -> None:
@@ -529,7 +681,7 @@ async def test_a_gem_has_no_say_in_when_it_is_compacted() -> None:
     patch = GemsModels.V1.Input.UpdateGem.model_validate({"compaction": "never", "name": "Two"})
     changed = await service.update_gem(made.id, patch)
 
-    assert GEM_CONFIG_VERSION == 4
+    assert GEM_CONFIG_VERSION == 5
     assert "compaction" not in changed.model_dump()
     assert changed.name == "Two"
     assert "compaction" not in GemConfig.model_validate(_stored(compaction="never")).model_dump()
@@ -656,6 +808,8 @@ def test_the_routes_are_the_ones_a_client_expects() -> None:
     assert routes == {
         ("POST", "/v1/gems", 201),
         ("GET", "/v1/gems", None),
+        # The gems deleted, which are kept with their logs.
+        ("GET", "/v1/gems/deleted", None),
         ("GET", "/v1/gems/{gem_id}", None),
         # The gem's written conversation, for showing on screen.
         ("GET", "/v1/gems/{gem_id}/chat", None),
@@ -674,6 +828,9 @@ def test_the_routes_are_the_ones_a_client_expects() -> None:
         ("PATCH", "/v1/gems/{gem_id}", None),
         ("DELETE", "/v1/gems/{gem_id}", 204),
     }
+    # The deleted gems are not taken for a gem whose id is "deleted".
+    paths = [route.path for route in router.routes if isinstance(route, APIRoute)]
+    assert paths.index("/v1/gems/deleted") < paths.index("/v1/gems/{gem_id}")
 
 
 async def test_the_service_hands_out_a_gem_with_its_id_as_text_and_its_version() -> None:
@@ -707,14 +864,24 @@ async def test_the_service_changes_only_what_a_patch_sends() -> None:
     assert changed.speaks_first is True
 
 
-async def test_the_service_deletes_and_then_cannot_find_a_gem() -> None:
+async def test_the_service_deletes_a_gem_and_keeps_it_apart() -> None:
     service = _service()
     made = await service.create_gem(GemsModels.V1.Input.CreateGem(name="Gem Two"))
+    other = await service.create_gem(GemsModels.V1.Input.CreateGem(name="Gem Three"))
+    assert made.deleted_at is None
 
     await service.delete_gem(made.id)
 
+    # Read as it was, with when it was deleted. Nothing changes it, nor deletes it again.
+    read = await service.get_gem(made.id)
+    assert read.deleted_at is not None
+    assert read.model_dump(exclude={"deleted_at"}) == made.model_dump(exclude={"deleted_at"})
+    assert await service.list_gems() == [other]
+    assert await service.list_deleted_gems() == [read]
     with pytest.raises(NotFoundError):
-        await service.get_gem(made.id)
+        await service.update_gem(made.id, GemsModels.V1.Input.UpdateGem(name="Gem Four"))
+    with pytest.raises(NotFoundError):
+        await service.delete_gem(made.id)
     with pytest.raises(NotFoundError):
         await service.get_gem("not-an-id")
 

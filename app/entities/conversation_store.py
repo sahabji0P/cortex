@@ -7,8 +7,8 @@ conversation is those entries since the latest `gem.reset`, in order, and nothin
 every reply and every call starts from them, which is what makes the database the truth.
 A `cache.cold` or a `context.compacted` changes how what came before it is sent, never
 what is stored. Every kind and its fields are in docs/chat-contract.md ("A gem's log"),
-and what the log promises in docs/observability.md. A gem's log goes with the gem (see
-`GemEntityClass.delete`).
+and what the log promises in docs/observability.md. A deleted gem's log is kept, as its
+config is (see `GemEntityClass.delete`).
 """
 
 import contextlib
@@ -188,7 +188,7 @@ def stamp(at: datetime) -> str:
 
 
 class ConversationStoreClass:
-    """Read a gem's log, add to it, and forget it."""
+    """Read a gem's log, and add to it."""
 
     def __init__(self, docdb: DocDBAdapterClass) -> None:
         self._docdb = docdb
@@ -424,7 +424,3 @@ class ConversationStoreClass:
     async def one(self, gem_id: ObjectId, seq: int) -> LogEntry | None:
         """The entry with that number, if there is one."""
         return await self._docdb.get(LogEntry, filters={"gem_id": gem_id, "seq": seq})
-
-    async def forget(self, gem_id: ObjectId) -> None:
-        """Delete everything of a gem's log: what it remembers and what happened."""
-        await self._docdb.delete_many(LogEntry, {"gem_id": gem_id})

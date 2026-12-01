@@ -23,7 +23,7 @@ not the user's words (`history.event_told`), and that is remembered as an
 
 The log is the store, not this process. An event written down and not yet told is still
 waiting after a restart: `resume` wakes every gem that has one. A reset drops the events
-waiting, and an event of a gem that is deleted goes with its log.
+waiting. An event of a gem that is deleted stays in its log, and is never told.
 """
 
 import logging
@@ -101,8 +101,8 @@ class EventsEntityClass(EventSink):
             return False
         came = await log.record_event(event.gem_id, came_fields(event))
         if log.reset_since(event.gem_id, came.seq):
-            # The gem was reset while this was written, or deleted: it is kept in the log
-            # before the reset, and the gem knows nothing of it.
+            # The gem was reset while this was written: it is kept in the log before the
+            # reset, and the gem knows nothing of it.
             return True
         self._conversations.gem(str(event.gem_id)).events.add(pending(came))
         return True

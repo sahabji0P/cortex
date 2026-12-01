@@ -474,6 +474,38 @@ async def test_a_gem_config_that_cannot_be_read_does_not_stop_the_app_starting()
     assert world.sink.events == []
 
 
+async def test_a_gem_deleted_while_its_worker_is_made_keeps_no_live_worker(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The delete comes in after the boss was checked, while its worker is looked for.
+    world = await _world()
+    named = world.gems.worker_named
+    deleting: list[asyncio.Task[None]] = []
+
+    async def worker_named(boss_id: str, name: str) -> GemConfig | None:
+        deleting.append(asyncio.create_task(world.gems.delete(boss_id)))
+        for _ in range(10):
+            await asyncio.sleep(0)
+        return await named(boss_id, name)
+
+    monkeypatch.setattr(world.gems, "worker_named", worker_named)
+
+    await world.send("reader")
+    await asyncio.wait_for(deleting[0], 1)
+
+    # Made before the delete, deleted with its boss, and its task cut before it ran: none
+    # is left to run, or to be taken up after a restart.
+    [made] = await world.gems.workers_of(str(world.boss.id), or_deleted=True)
+    assert made.deleted_at is not None
+    assert await world.gems.all_workers() == []
+    await _until(lambda: len(world.sink.events) == 1)
+    assert (world.sink.events[0].name, world.sink.events[0].data) == (
+        "worker.failed",
+        "It was deleted before it finished.",
+    )
+    assert world.turns == []
+
+
 async def test_a_worker_is_offered_no_tools_for_workers() -> None:
     world = await _world()
     worker = await world.gems.create_worker(world.boss, "reader")

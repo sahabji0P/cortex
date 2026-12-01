@@ -162,8 +162,10 @@ loses nothing: a socket that closes cuts its replies, and they are stored as cut
   calls are stopped, and events still waiting are dropped. Nothing is deleted: the log gets a `gem.reset` entry, and the
   conversation is what the gem remembers after the latest one (see
   [the contract](chat-contract.md#post-v1gemsgem_idreset)).
-- **Deleting a gem** deletes its conversation and its log, and a background result of a
-  deleted gem is dropped. Its workers are deleted with it.
+- **Deleting a gem** keeps it, marked `deleted_at`, with its conversation and its log,
+  and its workers the same way. Nothing runs it any more: only the routes that read a
+  gem see it ([`gem_ent.py`](../app/entities/gem_ent.py)). A reply or a call under way
+  runs to its end and is stored, and a background result of a deleted gem is dropped.
 - **Workers.** A worker is a gem with a boss, and has one conversation as a gem does.
   Its boss's task is a turn of it, run as a reply an event wakes is, and its answer
   reaches the boss as an event ([Workers](workers.md)).

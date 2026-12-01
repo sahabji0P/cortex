@@ -99,6 +99,9 @@ LOST = "lost when the backend restarted"
 # deleted it. THE OWNER HAS NOT RULED ON THIS WORDING.
 _RESET = "It was reset before it finished."
 _DELETED = "It was deleted before it finished."
+# The result of a `send_worker` call made by a gem deleted while its reply ran on. THE
+# OWNER HAS NOT RULED ON THIS WORDING.
+_BOSS_DELETED = "No task was sent: you have been deleted."
 
 # What a look at a worker shows at most: the end of its text, in characters, its latest
 # tool calls, and the characters of each one's arguments.
@@ -331,8 +334,6 @@ class WorkerEntityClass:
         self._compactions: Compactions | None = None
         # Each worker that works now, by its id.
         self._working: dict[str, _Running] = {}
-        # One for each boss: what its workers are, and which work, is decided under it.
-        self._locks: dict[str, asyncio.Lock] = {}
         self._listeners: set[Listener] = set()
         # Running a task, and telling listeners, run on their own.
         self._chores: set[asyncio.Task[None]] = set()
@@ -397,9 +398,15 @@ class WorkerEntityClass:
             ),
         ]
 
-    async def list_for(self, boss_id: str) -> list[WorkerState]:
-        """The gem's workers, the newest first, each as it stands now."""
-        return [await self._state(worker) for worker in await self._gems.workers_of(boss_id)]
+    async def list_for(self, boss_id: str, *, deleted: bool = False) -> list[WorkerState]:
+        """The gem's workers, the newest first, each as it stands now.
+
+        Those not deleted, or for a `deleted` gem, those deleted with it.
+        """
+        workers = await (
+            self._gems.deleted_with(boss_id) if deleted else self._gems.workers_of(boss_id)
+        )
+        return [await self._state(worker) for worker in workers]
 
     async def resume(self) -> None:
         """Tell each boss of a task lost to a restart, once, and close its turn.
@@ -432,7 +439,12 @@ class WorkerEntityClass:
         if self._run is None:
             raise RuntimeError("no task can be run here")
         key = str(boss.id)
-        async with self._lock(key):
+        # The boss's lock, which its delete holds too: a worker is made and its task
+        # started for a boss that is still a gem, and then its delete finds the worker.
+        async with self._gems.lock(key):
+            if not await self._gems.is_gem(key):
+                # A reply that runs on after its gem was deleted makes no worker.
+                return _BOSS_DELETED
             worker = await self._gems.worker_named(key, name)
             if worker is not None and str(worker.id) in self._working:
                 return (
@@ -731,9 +743,6 @@ class WorkerEntityClass:
         """Tell every listener that one of the boss's workers changed, without waiting."""
         for listener in list(self._listeners):
             self._chore(_quietly(listener, boss, worker))
-
-    def _lock(self, boss: str) -> asyncio.Lock:
-        return self._locks.setdefault(boss, asyncio.Lock())
 
     def _chore(self, work: Coroutine[Any, Any, None]) -> None:
         chore = asyncio.create_task(work)

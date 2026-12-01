@@ -192,9 +192,8 @@ class ConversationEntityClass:
         # Hands out the numbers of each gem's log. Left out, the conversations keep
         # their own.
         self.log = LogEntityClass(store) if log is None else log
-        # A gem that is deleted takes its log with it: nothing more is written of it.
-        gems.when_deleted(self.log.drop)
-        # And the events that wait for it, which are in that log.
+        # A gem that is deleted is told none of the events that wait for it. Its log is
+        # kept: what is under way when it is deleted is written down to its end.
         gems.when_deleted(self._forget_events)
         # What is kept of each gem's conversation, by `gem_key`.
         self._kept: dict[str, GemConversation] = {}
@@ -327,9 +326,9 @@ class ConversationEntityClass:
         """A gem's conversation as it is shown, oldest first.
 
         Raises `NotFoundError` if there is no such gem. A gem whose config cannot be
-        read still has its conversation shown.
+        read still has its conversation shown, and so does a deleted one.
         """
-        if not await self._gems.exists(gem_id):
+        if not await self._gems.exists(gem_id, or_deleted=True):
             raise NotFoundError("Gem")
         found = ObjectId(gem_id)
         # What has just been added is on its way to the database: it is waited for.
@@ -453,8 +452,9 @@ class ConversationEntityClass:
         happened (see `gem_log.py`). With it come the model, instructions and tools in
         force just before the page's first entry, so that a change inside the page can
         be shown against what it changed. Raises `NotFoundError` if there is no such gem.
+        A deleted gem's log is kept, and read here as any other.
         """
-        if not await self._gems.exists(gem_id):
+        if not await self._gems.exists(gem_id, or_deleted=True):
             raise NotFoundError("Gem")
         found = ObjectId(gem_id)
         # What has just happened is on its way to the database: it is waited for.
@@ -472,9 +472,9 @@ class ConversationEntityClass:
 
         `exact` is False if the items do not come to the count the request wrote down:
         an entry before it was lost. Raises `NotFoundError` if `seq` is not a request of
-        this gem.
+        this gem, deleted or not.
         """
-        if not await self._gems.exists(gem_id):
+        if not await self._gems.exists(gem_id, or_deleted=True):
             raise NotFoundError("Gem")
         found = ObjectId(gem_id)
         await self.log.written(found)
@@ -547,8 +547,9 @@ class ConversationEntityClass:
         return parts
 
     async def log_entry(self, gem_id: str, seq: int) -> dict[str, Any]:
-        """One entry of a gem's log, in full. Raises `NotFoundError` if there is none."""
-        if not await self._gems.exists(gem_id):
+        """One entry of a gem's log, deleted or not, in full. Raises `NotFoundError` if there
+        is none."""
+        if not await self._gems.exists(gem_id, or_deleted=True):
             raise NotFoundError("Gem")
         found = ObjectId(gem_id)
         await self.log.written(found)
@@ -565,16 +566,8 @@ class ConversationEntityClass:
         return self.log.recording(gem_id, mode)
 
     async def gone(self, gem_id: ObjectId) -> bool:
-        """Whether the gem has been deleted. If it has, what was stored since goes too.
-
-        A gem's conversation goes with it, so what was added while it was being deleted
-        would otherwise be left behind.
-        """
-        if await self._gems.exists(str(gem_id)):
-            return False
-        self.log.drop(gem_id)
-        await self._store.forget(gem_id)
-        return True
+        """Whether the gem has been deleted. What was stored of it stays in its log."""
+        return not await self._gems.exists(str(gem_id))
 
     def _lost(
         self, key: str, stored: Sequence[Remembered], told: Sequence[LateResult]
@@ -615,7 +608,8 @@ class ConversationEntityClass:
         return lost
 
     def _forget_events(self, gem_id: ObjectId) -> None:
-        """A deleted gem's events go with its log: none is told. Its time zone goes too."""
+        """A deleted gem is told none of its events: they stay in its log. Its time zone
+        goes."""
         self._zones.pop(str(gem_id), None)
         kept = self._kept.get(str(gem_id))
         if kept is not None:

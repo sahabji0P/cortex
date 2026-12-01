@@ -74,6 +74,8 @@ class GemsModels:
                 speech_speed: float
                 # For a worker, the id of the gem it works for. Null for a gem.
                 boss: str | None
+                # When it was deleted. Null for a gem that is not deleted.
+                deleted_at: datetime | None
                 created_at: datetime
                 updated_at: datetime
 

@@ -13,9 +13,11 @@ The names of the routes (`/v1/link`, `/v1/darbar`) are working names.
   [`POST /v1/gems/{gem_id}/compact`](#post-v1gemsgem_idcompact), which sums up its
   conversation, and [`GET /v1/gems/{gem_id}/context`](#get-v1gemsgem_idcontext), where its
   context stands and what each choice would cost. A gem's fields are in
-  [Gems](gems.md#a-gems-config). Its config is version 4. `GET /v1/gems` lists gems
-  only: a worker is listed by its gem's `GET /v1/gems/{gem_id}/workers`, and every
-  other route of a gem works with a worker's id (see [Workers](#workers)). A gem made with
+  [Gems](gems.md#a-gems-config). Its config is version 5. `GET /v1/gems` lists gems
+  only, and not those deleted: a worker is listed by its gem's
+  `GET /v1/gems/{gem_id}/workers`, and every other route of a gem works with a worker's
+  id (see [Workers](#workers)). A deleted gem is kept, with its log, and listed by
+  `GET /v1/gems/deleted` (see [A deleted gem](#a-deleted-gem)). A gem made with
   `instructions` blank or left out is given the default instructions, which come back in
   the answer; a change stores `instructions` as sent, so blank means none.
 - A gem's log, everything that happened with it: `GET /v1/gems/{gem_id}/log` (see
@@ -393,7 +395,8 @@ The conversation so far, calls included, oldest first, for showing on screen:
   heard) is not there at all.
 - A gem that is not there is a 404.
 
-Deleting a gem deletes its conversation, and its log with it.
+A deleted gem's conversation is kept, and still answered here (see
+[A deleted gem](#a-deleted-gem)).
 
 ### `POST /v1/gems/{gem_id}/reset`
 
@@ -415,6 +418,75 @@ and its log stay. No body. 204 when it is done.
 - What a tool did (a message sent, a file written) is not undone: only what the gem
   knows is reset.
 - The compaction in force ends with it (see [Compaction](#compaction)).
+
+## A deleted gem
+
+`DELETE /v1/gems/{gem_id}` (204) stops the gem for good, and keeps everything it was.
+
+- **What stops.** It is taken out of every connection's `gems` and every limit, its
+  watches end (writing nothing in its log), its workers that work are stopped, the
+  sign-ins its calls asked for are forgotten, and nothing wakes it any more. It leaves
+  `GET /v1/gems`. A reply or a call under way at that moment runs to its end and is
+  written down, so `log.entry` frames for it can still come after the 204; the results
+  of calls it leaves running are not told, and a `send_worker` or `watch` it calls makes
+  nothing.
+- **What is kept.** Its config, with `deleted_at` set to when it was deleted, and its
+  log, whole. Its workers the same way: each is deleted with it, and kept with its own
+  log and the same `deleted_at` as the gem. A worker deleted on its own before keeps
+  its earlier `deleted_at`. No entry of its log says it was deleted: `deleted_at` does.
+- **Its name is free.** A new gem may take it, and a deleted worker's name is free among
+  its gem's workers: a task sent under it makes a new worker.
+- **Nothing brings it back** yet.
+
+What still answers for a deleted gem, or a deleted worker, as for any gem:
+
+| Route or frame | Answers |
+| --- | --- |
+| `GET /v1/gems/{gem_id}` | Its config, with `deleted_at` |
+| `GET /v1/gems/{gem_id}/chat` | Its conversation as it was |
+| `GET /v1/gems/{gem_id}/context` | Where its context stood, read from its log: nothing is run |
+| `GET /v1/gems/{gem_id}/log`, `/log/{seq}`, `/log/{seq}/sent` | Its log, whole |
+| `GET /v1/gems/{gem_id}/workers` | Its workers deleted with it: those whose `deleted_at` is not before the gem's. Not one deleted on its own before |
+| `log.watch` on the link | Taken as for any gem |
+
+Everything that changes or runs it answers as for a gem that is not there: `PATCH`,
+`DELETE` again, `/reset` and `/compact` are a 404 (`{"code": "not_found", "message":
+"Gem not found"}`), `chat.send` gets `chat.error` "unknown gem", `call.start` gets
+`call.refused` "unknown gem", its watches routes are a 404, an event for it is refused,
+and it cannot be named in a connection's `gems`. After a restart nothing of it is taken
+up: no event waiting, no worker's task.
+
+### `GET /v1/gems/deleted`
+
+The deleted gems (not their workers), the most recently deleted first, each as
+`GET /v1/gems/{gem_id}` answers. An empty list when there are none. A gem whose config
+the backend cannot read (one from a newer version, say) can be deleted, and is left out
+of this list, with a warning in the backend's log.
+
+```json
+[
+  {
+    "id": "6b0c91f05a7afbe75c366fda",
+    "version": 5,
+    "name": "Gem Two",
+    "description": "",
+    "image": null,
+    "instructions": "…",
+    "model": "6 Luna",
+    "speaks_first": false,
+    "tools": ["web_search"],
+    "voice": null,
+    "speech_speed": 1.0,
+    "boss": null,
+    "deleted_at": "2026-12-01T09:30:04.374000Z",
+    "created_at": "2026-11-20T08:00:00Z",
+    "updated_at": "2026-11-28T17:12:44Z"
+  }
+]
+```
+
+Every gem the routes send has `deleted_at`: null for one that is not deleted. Like every
+time, it is UTC and may carry fractions of a second.
 
 ## Compaction
 
@@ -586,7 +658,7 @@ Every other kind is something that happened. No model is ever sent them.
 | --- | --- | --- |
 | `call.opened`, `call.closed` | none | A call began, or ended. No turn. Writing has neither |
 | `watch.added` | `watch`, `source`, `about` | The gem made a watch (see [Watches](#watches)). `watch` is its id, `source` is `mcp`, `webhook` or `timer`, and `about` what it is for, in the gem's words. No turn. Never its address or secret |
-| `watch.removed` | `watch`, `by` | A watch was removed: `by` is `gem` (with its `unwatch` tool) or `user` (in the app, or when the gem was reset). No turn. A deleted gem's watches go with its log, and write nothing |
+| `watch.removed` | `watch`, `by` | A watch was removed: `by` is `gem` (with its `unwatch` tool) or `user` (in the app, or when the gem was reset). No turn. A deleted gem's watches end, and write nothing |
 | `worker.sent` | `worker`, `name`, `call_id`, `context`, `task`, `worker_turn` | The gem sent one of its workers a task (see [Workers](#workers)). `worker` is the worker's id and `name` its name, `call_id` the gem's `send_worker` call, `context` `continue`, `fresh` or `compact`, `task` the task, whole, and `worker_turn` the number of the task's turn in the worker's log, whose `turn.opened` names this entry back. No turn. Written as the worker's turn opens: a task that could not begin (its model has no key) has none |
 | `gem.reset` | none | The user reset the gem (see [`POST /v1/gems/{gem_id}/reset`](#post-v1gemsgem_idreset)). No turn. The gem knows nothing from before it: its conversation is the remembered entries after the latest one |
 | `turn.opened` | `by`, `mode`, `cause` | A reply was asked for. `by` is `user`, `gem` (the gem speaks first in a call) `background_result` (results of calls that went on in the background are to be told, with nothing new from the user) or `event` (events that came in are to be told, with nothing new from the user; when results and events are told together, `event`), or `boss` (a worker's task from its gem). `mode` is `call` or `chat`. `cause` says which ones opened it: `events`, the `seq` of the `event.came` of each event told, and `calls`, the `call_id` of each call whose result is told (the call its stub `delivers`, not the stub's own). Each is there only when it has one: told together, both are. In a call, a reply made again because the first was cut off unheard names what the first told, and any that came in since; its `by` is picked from what came in since alone, so `cause` can hold `events` under `by` `background_result`: read every key it has, whatever `by` says. A worker's turn `by` `boss` has `cause` `{gem, call_id, sent}`: its gem's id, the `call_id` of the gem's `send_worker` call, and the `seq` of the gem's `worker.sent` (null if that could not be written). A turn `by` `user` or `gem` has no `cause`, whatever it tells. An older log may also hold `by` `compaction`: a compaction written as a turn of its own (see [A compaction](#a-compaction)) |
@@ -1266,7 +1338,9 @@ tools for them are `send_worker`, `stop_worker`, `workers` (a list of them) and
 | `GET /v1/gems/{gem_id}/workers` | The gem's workers, the newest first. A gem that is not there is a 404; a worker has none |
 | Every other route of a gem, with a worker's id | As for a gem: its config (`GET`, `PATCH`, `DELETE`), `/chat`, `/log` and its entries, `/context`, `/compact`, `/reset`. A worker's `boss` cannot be changed, and its name is its own among its gem's workers (another is a 409) |
 
-Deleting a gem deletes its workers. A worker's config is a gem's, with `boss` its gem's
+Deleting a gem deletes its workers, and each is kept as the gem is (see
+[A deleted gem](#a-deleted-gem)): its gem's `/workers` still lists them. A worker deleted
+on its own leaves its gem's list. A worker's config is a gem's, with `boss` its gem's
 id (null for a gem), its instructions the worker instructions it was made with, and its
 model and built-in tools its gem's when it was made. It uses the connections its gem may
 use; a worker's id cannot be named in a connection's `gems`.
