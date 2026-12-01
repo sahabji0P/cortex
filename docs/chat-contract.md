@@ -1210,7 +1210,7 @@ if its server asks for a sign-in, the connection is added (201) with `tools: []`
   for a sign-in since the last one, and no other, are told `connection.signed_in` as an
   event (see [Events](#events)) once the user signs in, however the sign-in was begun: each is
   woken, and can make the call again. A gem the connection is no longer open to is not
-  told.
+  told. A call refused to a worker counts as its gem's: the gem is told, not the worker.
 - **When a pass runs out.** The backend renews it by itself when it can (`renews`).
   When the server refuses a pass that cannot be renewed, the connection becomes
   `"sign_in_needed"` and every socket gets `connection.changed`. A pass past its

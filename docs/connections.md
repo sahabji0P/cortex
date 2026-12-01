@@ -293,7 +293,9 @@ When a sign-in finishes, however it was begun, each of those gems is told
 make the call again without the user asking twice. No other gem is told: one that never
 called the connection learns of a sign-in when it needs one. A gem the connection is no
 longer open to is passed by. A new address empties the list, and a gem that is reset or
-deleted is taken off it: it knows nothing of the call that was refused. A refusal does
+deleted is taken off it: it knows nothing of the call that was refused. A worker uses its gem's connections on its gem's behalf, so a call
+refused to a worker writes down its gem: the gem is the one woken, as it answers to the
+user for its workers, and a reset or delete of the gem takes it off. A refusal does
 not run out: a gem refused days ago is still told at the next sign-in. Events are in
 [the notes](darbar-notes.md) and [the contract](chat-contract.md#events).
 
