@@ -66,6 +66,7 @@ class GemsServiceV1Class:
             voice=gem.voice,
             speech_speed=gem.speech_speed,
             boss=gem.boss,
+            deleted_at=gem.deleted_at,
             created_at=gem.created_at,
             updated_at=gem.updated_at,
         )
@@ -87,8 +88,12 @@ class GemsServiceV1Class:
     async def list_gems(self) -> list[GemsModels.V1.Output.Gem]:
         return [self._gem_out(gem) for gem in await self.gems.list_all()]
 
+    async def list_deleted_gems(self) -> list[GemsModels.V1.Output.Gem]:
+        return [self._gem_out(gem) for gem in await self.gems.list_deleted()]
+
     async def get_gem(self, gem_id: str) -> GemsModels.V1.Output.Gem:
-        return self._gem_out(await self.gems.get(gem_id))
+        # A deleted gem is still read here, with when it was deleted.
+        return self._gem_out(await self.gems.get(gem_id, or_deleted=True))
 
     async def update_gem(
         self,
@@ -104,7 +109,9 @@ class GemsServiceV1Class:
             await self._connections.forget_gem(gem_key(gem_id))
 
     async def list_workers(self, gem_id: str) -> list[GemsModels.V1.Output.Worker]:
-        if not await self.gems.exists(gem_id):
+        # A deleted gem's workers are those deleted with it.
+        deleted = not await self.gems.exists(gem_id)
+        if deleted and not await self.gems.exists(gem_id, or_deleted=True):
             raise NotFoundError("Gem")
         return [
             GemsModels.V1.Output.Worker(
@@ -119,7 +126,7 @@ class GemsServiceV1Class:
                 turns=state.turns,
                 created_at=state.worker.created_at,
             )
-            for state in await self.workers.list_for(gem_id)
+            for state in await self.workers.list_for(gem_id, or_deleted=deleted)
         ]
 
     async def get_chat(self, gem_id: str) -> GemsModels.V1.Output.Chat:

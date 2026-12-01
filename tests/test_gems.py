@@ -747,6 +747,8 @@ def test_the_routes_are_the_ones_a_client_expects() -> None:
     assert routes == {
         ("POST", "/v1/gems", 201),
         ("GET", "/v1/gems", None),
+        # The gems deleted, which are kept with their logs.
+        ("GET", "/v1/gems/deleted", None),
         ("GET", "/v1/gems/{gem_id}", None),
         # The gem's written conversation, for showing on screen.
         ("GET", "/v1/gems/{gem_id}/chat", None),
@@ -765,6 +767,9 @@ def test_the_routes_are_the_ones_a_client_expects() -> None:
         ("PATCH", "/v1/gems/{gem_id}", None),
         ("DELETE", "/v1/gems/{gem_id}", 204),
     }
+    # The deleted gems are not taken for a gem whose id is "deleted".
+    paths = [route.path for route in router.routes if isinstance(route, APIRoute)]
+    assert paths.index("/v1/gems/deleted") < paths.index("/v1/gems/{gem_id}")
 
 
 async def test_the_service_hands_out_a_gem_with_its_id_as_text_and_its_version() -> None:
@@ -798,14 +803,24 @@ async def test_the_service_changes_only_what_a_patch_sends() -> None:
     assert changed.speaks_first is True
 
 
-async def test_the_service_deletes_and_then_cannot_find_a_gem() -> None:
+async def test_the_service_deletes_a_gem_and_keeps_it_apart() -> None:
     service = _service()
     made = await service.create_gem(GemsModels.V1.Input.CreateGem(name="Gem Two"))
+    other = await service.create_gem(GemsModels.V1.Input.CreateGem(name="Gem Three"))
+    assert made.deleted_at is None
 
     await service.delete_gem(made.id)
 
+    # Read as it was, with when it was deleted. Nothing changes it, nor deletes it again.
+    read = await service.get_gem(made.id)
+    assert read.deleted_at is not None
+    assert read.model_dump(exclude={"deleted_at"}) == made.model_dump(exclude={"deleted_at"})
+    assert await service.list_gems() == [other]
+    assert await service.list_deleted_gems() == [read]
     with pytest.raises(NotFoundError):
-        await service.get_gem(made.id)
+        await service.update_gem(made.id, GemsModels.V1.Input.UpdateGem(name="Gem Four"))
+    with pytest.raises(NotFoundError):
+        await service.delete_gem(made.id)
     with pytest.raises(NotFoundError):
         await service.get_gem("not-an-id")
 

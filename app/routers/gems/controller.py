@@ -23,8 +23,20 @@ async def list_gems(service: GemsServiceRegistry.V1) -> list[GemsModels.V1.Outpu
     return await service.list_gems()
 
 
+# Declared before `/{gem_id}`, so it is not taken for a gem's id.
+@router.get("/deleted")
+async def list_deleted_gems(service: GemsServiceRegistry.V1) -> list[GemsModels.V1.Output.Gem]:
+    """Every deleted gem, the most recently deleted first. A worker is not one.
+
+    A deleted gem is kept, with its log: its routes that read still answer, and those
+    that change or run it answer as for a gem that is not there.
+    """
+    return await service.list_deleted_gems()
+
+
 @router.get("/{gem_id}")
 async def get_gem(gem_id: str, service: GemsServiceRegistry.V1) -> GemsModels.V1.Output.Gem:
+    """One gem, or a deleted one, with `deleted_at`."""
     return await service.get_gem(gem_id)
 
 
@@ -116,5 +128,8 @@ async def update_gem(
 
 @router.delete("/{gem_id}", status_code=204)
 async def delete_gem(gem_id: str, service: GemsServiceRegistry.V1) -> Response:
+    """Delete the gem, and its workers: nothing runs them any more. Each is kept, with
+    its log, and marked `deleted_at`. 404 for one that is not there, or deleted already.
+    """
     await service.delete_gem(gem_id)
     return Response(status_code=204)
