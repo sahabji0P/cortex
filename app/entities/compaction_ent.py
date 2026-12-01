@@ -195,8 +195,11 @@ class CompactionEntityClass:
                 self._release(key, holding)
 
     async def context(self, gem_id: str) -> Context:
-        """Where the gem's context stands. Raises `NotFoundError` if there is no such gem."""
-        gem = await self._gems.get(gem_id)
+        """Where the gem's context stands. Raises `NotFoundError` if there is no such gem.
+
+        A deleted gem's too: it is only read, and nothing is run.
+        """
+        gem = await self._gems.get(gem_id, or_deleted=True)
         found = ObjectId(gem_id)
         # What has just been added is on its way to the database: it is waited for.
         await self._conversations.log.written(found)

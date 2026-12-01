@@ -454,8 +454,8 @@ class ChatEntityClass:
         # From here on their placeholders are stored, so their results have to be taken
         # when they come, whatever fails next.
         if await self._conversations.gone(gem.id):
-            # The gem was deleted while its reply was being written. Its conversation
-            # went with it, so what was just added goes too, and so do its calls.
+            # The gem was deleted while its reply was being written. What it added stays
+            # in its log, but nothing will tell its calls' results: they are stopped.
             late.forget(conversation.left_running)
         if failure is not None:
             said = f"reply failed: {failure}"
@@ -603,7 +603,7 @@ class ChatEntityClass:
             # Taken at once, so that whatever happens next they are not taken again.
             results = kept.late.take()
             if not await self._gems.exists(key):
-                # The gem went, and its conversation with it: they are dropped.
+                # The gem was deleted: nothing is told to it any more.
                 kept.events.take()
                 return
             gem_oid = ObjectId(key)

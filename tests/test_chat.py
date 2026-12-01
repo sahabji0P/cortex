@@ -293,7 +293,7 @@ async def test_every_shape_of_item_is_stored_as_it_was_given() -> None:
     assert [item.data.item for item in await store.load(gem_id)] == items
 
 
-async def test_deleting_a_gem_deletes_its_conversation() -> None:
+async def test_deleting_a_gem_keeps_its_conversation() -> None:
     docdb, adapter = _docdb()
     gems, store = GemEntityClass(adapter), ConversationStoreClass(adapter)
     gem, other = await gems.create(name="Gem One"), await gems.create(name="Gem Two")
@@ -302,9 +302,9 @@ async def test_deleting_a_gem_deletes_its_conversation() -> None:
 
     await gems.delete(str(gem.id))
 
-    assert await store.load(gem.id) == []
+    assert len(await store.load(gem.id)) == 2
     assert len(await store.load(other.id)) == 1
-    assert len(_stored_items(docdb)) == 1
+    assert len(_stored_items(docdb)) == 3
 
 
 # ---- chat over the standing socket, with the model and the search faked
@@ -1113,7 +1113,7 @@ async def test_the_history_of_a_gem_that_is_not_there_is_a_404(gem_id: str) -> N
         await GemsServiceV1Class(setup.gems, setup.conversations).get_chat(gem_id)
 
 
-async def test_a_deleted_gem_has_no_history() -> None:
+async def test_a_deleted_gem_keeps_its_history() -> None:
     setup = await _chat(_said("Hi."))
     socket, linked = await _open(setup.service())
     socket.send(setup.gem.id, "hello")
@@ -1122,9 +1122,12 @@ async def test_a_deleted_gem_has_no_history() -> None:
 
     await setup.gems.delete(str(setup.gem.id))
 
-    assert _stored_items(setup.docdb) == []
-    with pytest.raises(NotFoundError):
-        await GemsServiceV1Class(setup.gems, setup.conversations).get_chat(str(setup.gem.id))
+    assert await setup.stored() == [
+        TIME_LINE,
+        {"role": "user", "content": "hello"},
+        {"role": "assistant", "content": "Hi."},
+    ]
+    assert await setup.shown() == [("user", "hello"), ("gem", "Hi.")]
 
 
 async def test_a_changed_darbar_text_applies_from_the_next_message() -> None:
@@ -1212,7 +1215,7 @@ async def test_a_write_that_stops_part_way_leaves_nothing_half_stored() -> None:
     await _close(socket, linked)
 
 
-async def test_a_gem_deleted_while_its_reply_is_written_leaves_no_conversation() -> None:
+async def test_a_gem_deleted_while_its_reply_is_written_keeps_the_reply_to_its_end() -> None:
     held = asyncio.Event()
     setup = await _chat([_delta("Once upon "), held, _delta("a time."), _completed()])
     socket, linked = await _open(setup.service())
@@ -1223,7 +1226,15 @@ async def test_a_gem_deleted_while_its_reply_is_written_leaves_no_conversation()
     held.set()
     await socket.until("chat.done")
 
-    assert _stored_items(setup.docdb) == []
+    # The reply is written down to its end: what it said, what it cost, how it ended.
+    assert await setup.stored() == [
+        TIME_LINE,
+        {"role": "user", "content": "a story"},
+        {"role": "assistant", "content": "Once upon a time."},
+    ]
+    kinds = [d["kind"] for d in setup.docdb.collections["GemLog"]]
+    assert "request.done" in kinds
+    assert kinds[-1] == "turn.closed"
     await _close(socket, linked)
 
 
@@ -2098,11 +2109,13 @@ async def test_a_deleted_gems_late_result_is_dropped() -> None:
     socket, linked = await _open(setup.service())
     await _cut_while_searching(setup, socket)
 
+    stored = await setup.stored()
     await setup.gems.delete(str(setup.gem.id))
     searches.gates[_WEATHER].set()
     await _settle()
 
-    assert _stored_items(setup.docdb) == []
+    # Its result is not told: nothing more is added to what the gem remembers.
+    assert await setup.stored() == stored
     assert ("chat.result", _WEATHER) not in socket.chat()
     assert len(setup.llm.requests) == 2
     await _close(socket, linked)
@@ -2317,11 +2330,11 @@ class _FlakyGems:
     def when_deleted(self, told: Any) -> None:
         self._gems.when_deleted(told)
 
-    async def exists(self, gem_id: str) -> bool:
+    async def exists(self, gem_id: str, *, or_deleted: bool = False) -> bool:
         if self.fails:
             self.fails -= 1
             raise ConnectionError("the database blinked")
-        return await self._gems.exists(gem_id)
+        return await self._gems.exists(gem_id, or_deleted=or_deleted)
 
 
 async def test_a_search_left_running_is_kept_track_of_even_if_the_next_step_fails() -> None:
@@ -2432,7 +2445,8 @@ async def test_a_search_running_when_its_gem_is_deleted_is_stopped() -> None:
     await _settle()
 
     assert searches.cancelled == [_WEATHER]
-    assert _stored_items(setup.docdb) == []
+    # What the reply added is kept, its search's placeholder with it.
+    assert (await setup.stored())[1] == {"role": "user", "content": "weather?"}
     assert setup.conversations._kept == {}
 
 

@@ -790,35 +790,35 @@ async def test_a_write_that_stops_part_way_leaves_no_call_without_its_result() -
     assert _kinds(docdb) == ["tool.called", "tool.result"]
 
 
-async def test_nothing_is_written_of_a_gem_that_is_gone() -> None:
-    docdb, conversations, gem_id, recording = await _recording()
-    recording.turn("user")
-    await conversations.log.written()
-
-    assert await conversations.gone(gem_id)
-    recording.turn("user")
-    recording.remember(_user("hello"))
-    await conversations.stored(gem_id)
-
-    assert _log(docdb) == []
-
-
-async def test_deleting_a_gem_ends_its_log_for_whatever_was_still_running() -> None:
+async def test_deleting_a_gem_keeps_its_log_and_what_was_running_is_written_to_its_end() -> None:
     docdb, _, conversations = await _conversations()
     gems = conversations._gems
     gem = await gems.create(name="Gem One")
     await conversations.load(gem.id)
     recording = conversations.recording(gem.id, "chat")
     turn = recording.turn("user")
+    recording.remember(_user("hello"))
     await conversations.log.written()
 
     await gems.delete(str(gem.id))
-    # A tool call that outlived the gem ends now, and a reply adds what it was writing.
-    turn.sent([], False)
-    recording.remember(_user("too late"))
+    # A reply under way when its gem is deleted ends as it would have: what it costs
+    # and how it ended are in the log, which is kept.
+    request = turn.sent([{"role": "user", "content": "hello"}], False)
+    request.done("Hi.", [], None)
+    turn.closed(finished=True, kept=None)
     await conversations.stored(gem.id)
+    await conversations.log.written()
 
-    assert _log(docdb) == []
+    assert await conversations.gone(gem.id)
+    assert _kinds(docdb) == [
+        "turn.opened",
+        "user.said",
+        "request.sent",
+        "request.done",
+        "turn.closed",
+    ]
+    shown = await conversations.messages(str(gem.id))
+    assert [message.text for message in shown] == ["hello"]
 
 
 async def test_a_conversation_made_with_no_log_writes_nothing_down() -> None:
@@ -1161,9 +1161,6 @@ async def test_a_reset_says_which_events_came_before_it() -> None:
     assert reset == before.seq + 1
     assert log.reset_since(gem_id, before.seq)
     assert not log.reset_since(gem_id, after.seq)
-    # A gem whose log is gone has nothing to come.
-    log.drop(gem_id)
-    assert log.reset_since(gem_id, after.seq)
 
 
 async def test_a_turn_can_be_opened_by_an_event() -> None:

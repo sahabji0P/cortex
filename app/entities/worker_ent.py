@@ -397,9 +397,13 @@ class WorkerEntityClass:
             ),
         ]
 
-    async def list_for(self, boss_id: str) -> list[WorkerState]:
-        """The gem's workers, the newest first, each as it stands now."""
-        return [await self._state(worker) for worker in await self._gems.workers_of(boss_id)]
+    async def list_for(self, boss_id: str, *, or_deleted: bool = False) -> list[WorkerState]:
+        """The gem's workers, the newest first, each as it stands now.
+
+        Those not deleted, unless `or_deleted`: a deleted gem's, deleted with it.
+        """
+        workers = await self._gems.workers_of(boss_id, or_deleted=or_deleted)
+        return [await self._state(worker) for worker in workers]
 
     async def resume(self) -> None:
         """Tell each boss of a task lost to a restart, once, and close its turn.

@@ -248,7 +248,6 @@ class _Gem:
         # given up (see `give_up`). Nothing remembered up to it is held to be tried
         # again, whatever becomes of a write that was on its way at that moment.
         self.given_up = -1
-        self.dropped = False
         # The number of the latest reset written down in this process, or -1.
         self.reset = -1
 
@@ -322,14 +321,6 @@ class LogEntityClass:
         kept.next = first + count
         return range(first, first + count)
 
-    def drop(self, gem_id: ObjectId) -> None:
-        """Keep nothing of a gem whose log is gone. What is not written yet never is."""
-        kept = self._gems.pop(gem_id, None)
-        if kept is not None:
-            kept.dropped = True
-            kept.pending = []
-            kept.unstored = []
-
     def recording(self, gem_id: ObjectId, mode: Mode) -> "Recording":
         """What one conversation with the gem, in `mode`, writes down. The log must be open."""
         return Recording(self, gem_id, mode)
@@ -340,8 +331,7 @@ class LogEntityClass:
         """Write down one thing that happened, and return its number. It never raises, and
         never waits.
 
-        Nothing is written of a gem whose log is not open (one that was deleted): its
-        number is then None.
+        Nothing is written of a gem whose log is not open: its number is then None.
         """
         try:
             if gem_id not in self._gems:
@@ -362,7 +352,7 @@ class LogEntityClass:
 
         It is numbered now, so the log has it in the order the model is sent it, and
         written behind the caller's back (see `stored`). Nothing is remembered of a gem
-        whose log is not open: one that was deleted, and its conversation with it.
+        whose log is not open.
         """
         if gem_id not in self._gems:
             return
@@ -454,7 +444,7 @@ class LogEntityClass:
         return None if kept is None else kept.next - 1
 
     def reset_since(self, gem_id: ObjectId, seq: int) -> bool:
-        """Whether the gem was reset after entry `seq`, in this process, or its log is gone."""
+        """Whether the gem was reset after entry `seq` in this process, or its log is not open."""
         kept = self._gems.get(gem_id)
         return kept is None or kept.reset > seq
 
@@ -591,11 +581,6 @@ class LogEntityClass:
                 logger.warning(
                     "%d entries of gem %s's log could not be written", len(batch), gem_id
                 )
-            if kept.dropped:
-                # The gem was deleted while this was being written: it goes too.
-                kept.unstored = []
-                with contextlib.suppress(Exception):
-                    await self._store.forget(gem_id)
 
     def _tell(self, gem_id: ObjectId, entry: dict[str, Any]) -> None:
         for listener in list(self._listeners):

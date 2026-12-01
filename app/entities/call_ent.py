@@ -178,7 +178,7 @@ class OpenCall:
                 kept.events.lost()
             raise
         if await self._conversations.gone(self._gem_id):
-            # The gem was deleted during the call, and its conversation with it.
+            # The gem was deleted during the call: nothing will tell its calls' results.
             self._conversations.gem(self._key).late.forget(conversation.left_running)
 
     async def _store(self) -> None:
