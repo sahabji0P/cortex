@@ -313,6 +313,7 @@ class WatchEntityClass:
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         self._docdb = docdb
+        self._gems = gems
         self._log = log
         self._sink = sink
         self._mcp_events = mcp_events
@@ -490,6 +491,9 @@ class WatchEntityClass:
 
     async def _watch(self, gem_id: ObjectId, given: Mapping[str, Any]) -> str:
         """Make the watch a `watch` call asks for, and say what it is."""
+        if not await self._gems.exists(str(gem_id)):
+            # A reply that runs on after its gem was deleted makes no watch.
+            raise ValueError("No watch was made: you have been deleted")
         about = given.get("about")
         if not isinstance(about, str) or not about.strip():
             raise ValueError("Say what the watch is for, in `about`")

@@ -99,6 +99,9 @@ LOST = "lost when the backend restarted"
 # deleted it. THE OWNER HAS NOT RULED ON THIS WORDING.
 _RESET = "It was reset before it finished."
 _DELETED = "It was deleted before it finished."
+# The result of a `send_worker` call made by a gem deleted while its reply ran on. THE
+# OWNER HAS NOT RULED ON THIS WORDING.
+_BOSS_DELETED = "No task was sent: you have been deleted."
 
 # What a look at a worker shows at most: the end of its text, in characters, its latest
 # tool calls, and the characters of each one's arguments.
@@ -437,6 +440,9 @@ class WorkerEntityClass:
             raise RuntimeError("no task can be run here")
         key = str(boss.id)
         async with self._lock(key):
+            if not await self._gems.is_gem(key):
+                # A reply that runs on after its gem was deleted makes no worker.
+                return _BOSS_DELETED
             worker = await self._gems.worker_named(key, name)
             if worker is not None and str(worker.id) in self._working:
                 return (

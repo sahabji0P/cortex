@@ -249,3 +249,26 @@ async def test_a_worker_deleted_while_it_works_has_its_task_written_down_as_cut(
     assert await world.conversations.messages(str(worker.id)) != []
     [came] = [e for e in await world.log(world.boss.id) if e["kind"] == "event.came"]
     assert (came["name"], came["data"]) == ("worker.failed", "It was deleted before it finished.")
+
+
+async def test_a_reply_that_runs_on_after_its_gem_is_deleted_makes_no_worker() -> None:
+    gate = asyncio.Event()
+    world = await _world(
+        boss=[[gate, *_send_worker("Find the train times.")], _said("Could not.")],
+        worker=[],
+    )
+    world.chat.send(str(world.boss.id), "Trains?", world.client.deliver)
+    await _until(lambda: len(world.boss_model.requests) == 1)
+
+    await _service(world).delete_gem(str(world.boss.id))
+    gate.set()
+    await _until(lambda: len(world.boss_model.requests) == 2)
+    await _quiet(world, world.boss.id)
+
+    assert await world.gems.workers_of(str(world.boss.id), or_deleted=True) == []
+    [result] = [
+        item
+        for item in world.boss_model.requests[1]["input"]
+        if item.get("type") == "function_call_output"
+    ]
+    assert result["output"] == "No task was sent: you have been deleted."

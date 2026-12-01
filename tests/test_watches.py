@@ -1437,6 +1437,15 @@ async def test_a_watch_the_gem_cannot_have_is_refused_in_words(
     assert setup.stored() == []
 
 
+async def test_a_gem_deleted_while_its_reply_runs_on_makes_no_watch(setup: _Setup) -> None:
+    await setup.gems.delete(str(setup.one.id))
+
+    made = await _call(setup, "watch", about="Nag.", source="timer", every_minutes=60)
+
+    assert made == ("watch failed: No watch was made: you have been deleted", True)
+    assert setup.stored() == []
+
+
 async def test_a_gem_lists_its_watches(setup: _Setup) -> None:
     assert await _call(setup, "watches") == ("You watch nothing now.", False)
     timer = await setup.watches.add_timer(setup.one.id, "Check the inbox.", 5)
