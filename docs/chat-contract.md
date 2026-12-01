@@ -72,6 +72,19 @@ gets `chat.text` and `chat.tool` frames in the order they happen, then exactly o
 `chat.done`, `chat.cut` or `chat.error`. After a
 `chat.cut`, the frames that follow for that gem belong to the new message.
 
+That order is the only one promised: the frames of one gem's reply, and of one call,
+come in order. Anything else can come between a `chat.send` and its last frame, and
+between any two frames of a reply. Some frames are sent to every open socket, whatever
+it asked for: `connection.changed`, `context.changed`, `watch.changed`, `worker.changed`,
+`log.entry` for a log the socket watches, a reply an event wakes a gem with (from its
+`chat.event`), and a worker's task (from its `chat.task`). Others are this socket's but
+another gem's: a reply to a message it sent another gem, a reply about a late result
+(from its `chat.result`), or a call's frames. So a client routes every frame by its
+`type`, and by its `gem` where it has one (`connection.changed` has `id`, a call's frames
+have none: they are the socket's one call), and never takes the next frame for the
+answer to what it sent. An `error` names what it answers (`answers`, `gem`) from version
+10.
+
 A `chat.send` is not the only thing that starts frames for a gem. A search still running
 when its reply is cut carries on. When it finishes, at the next moment no reply is being
 written to that gem, the gem tells the user what it found in a reply of its own, with no
