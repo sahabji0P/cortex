@@ -533,7 +533,7 @@ async def test_a_reply_is_streamed_stored_and_shown() -> None:
     socket.send(setup.gem.id, "hello")
     await socket.until("chat.done")
 
-    assert socket.frames[0] == {"type": "link.ready", "version": 9}
+    assert socket.frames[0] == {"type": "link.ready", "version": 10}
     assert socket.frames[1:] == [
         {"type": "chat.text", "gem": str(setup.gem.id), "text": "Hi "},
         {"type": "chat.text", "gem": str(setup.gem.id), "text": "there."},
@@ -895,19 +895,36 @@ async def test_a_reply_that_cannot_be_stored_ends_in_chat_error() -> None:
 
 
 @pytest.mark.parametrize(
-    "frame",
+    ("frame", "named"),
     [
-        "not json",
-        json.dumps({"type": "chat.shout", "gem": "x", "text": "hi"}),
-        json.dumps({"type": "chat.send", "gem": "x"}),
-        json.dumps({"type": "chat.send", "gem": "x", "text": "   "}),
-        json.dumps({"type": "chat.send", "gem": "x", "text": "a" * 20_001}),
-        json.dumps({"text": "hi"}),
-        json.dumps(["chat.send"]),
+        ("not json", {}),
+        (
+            json.dumps({"type": "chat.shout", "gem": "x", "text": "hi"}),
+            {"answers": "chat.shout", "gem": "x"},
+        ),
+        (json.dumps({"type": "chat.send", "gem": "x"}), {"answers": "chat.send", "gem": "x"}),
+        (
+            json.dumps({"type": "chat.send", "gem": "x", "text": "   "}),
+            {"answers": "chat.send", "gem": "x"},
+        ),
+        # Blank as Python's `str.strip()` has it, which strips U+001C to U+001F too.
+        (
+            json.dumps({"type": "chat.send", "gem": "x", "text": "\x1c\x1d\x1e\x1f\n"}),
+            {"answers": "chat.send", "gem": "x"},
+        ),
+        (
+            json.dumps({"type": "chat.send", "gem": "x", "text": "a" * 20_001}),
+            {"answers": "chat.send", "gem": "x"},
+        ),
+        (json.dumps({"type": "chat.send", "text": "hi"}), {"answers": "chat.send"}),
+        (json.dumps({"type": "chat.send", "gem": 7, "text": " "}), {"answers": "chat.send"}),
+        (json.dumps({"text": "hi", "gem": "x"}), {"gem": "x"}),
+        (json.dumps({"type": 7, "gem": "x"}), {"gem": "x"}),
+        (json.dumps(["chat.send"]), {}),
     ],
 )
 async def test_a_frame_that_cannot_be_read_gets_error_and_the_socket_stays_open(
-    frame: str,
+    frame: str, named: dict[str, str]
 ) -> None:
     # A binary frame is mic audio for a call, and is dropped without an answer when
     # there is none: that is in `test_link_call.py`.
@@ -919,8 +936,11 @@ async def test_a_frame_that_cannot_be_read_gets_error_and_the_socket_stays_open(
     socket.send(setup.gem.id, "hello")
     await socket.until("chat.done")
 
-    assert socket.frames[1]["type"] == "error"
-    assert socket.frames[1]["text"]
+    error = socket.frames[1]
+    assert error["type"] == "error"
+    assert error["text"]
+    # What it answers, and the gem, where the frame lets them be read: left out if not.
+    assert {key: value for key, value in error.items() if key not in ("type", "text")} == named
     assert not linked.done()
     assert setup.llm.requests[0]["input"] == [TIME_LINE, {"role": "user", "content": "hello"}]
     await _close(socket, linked)

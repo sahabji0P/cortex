@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import json
 import logging
 from collections.abc import Awaitable, Callable
 from functools import cache
@@ -179,7 +180,7 @@ class LinkServiceV1Class:
                         call.hear(audio)
                     continue
                 if (text := message.get("text")) is None:
-                    await send(LinkModels.V1.Output.Error(text="a frame must be JSON text"))
+                    await send(_error("a frame must be JSON text", None))
                     continue
                 if (frame := await _read(LinkModels.V1.Input.Frame, text, send)) is None:
                     continue
@@ -194,7 +195,7 @@ class LinkServiceV1Class:
                 elif kind == "call.start":
                     if busy():
                         # The running call carries on.
-                        await send(LinkModels.V1.Output.Error(text=_CALL_ALREADY_OPEN))
+                        await send(_error(_CALL_ALREADY_OPEN, text))
                         continue
                     try:
                         start = LinkModels.V1.Input.CallStart.model_validate_json(text)
@@ -226,7 +227,7 @@ class LinkServiceV1Class:
                     else:
                         watched.discard(which)
                 else:
-                    await send(LinkModels.V1.Output.Error(text=f"unknown frame type: {kind}"))
+                    await send(_error(f"unknown frame type: {kind}", text))
         finally:
             if self.connections is not None:
                 self.connections.ignore(connection_changed)
@@ -514,8 +515,24 @@ async def _read[M: BaseModel](
         first = exc.errors()[0]
         where = ".".join(str(part) for part in first["loc"])
         reason = f"the frame could not be read: {first['msg']}" + (f" ({where})" if where else "")
-        await send(LinkModels.V1.Output.Error(text=reason))
+        await send(_error(reason, text))
         return None
+
+
+def _error(reason: str, frame: str | None) -> LinkModels.V1.Output.Error:
+    """The `error` that answers `frame`: it names the frame's type and its gem, as far as
+    they can be read, so the client can tell what was refused, and for which gem."""
+    try:
+        read: object = json.loads(frame) if frame is not None else None
+    except ValueError:
+        read = None
+    fields = cast("dict[str, object]", read) if isinstance(read, dict) else {}
+    answers, gem = fields.get("type"), fields.get("gem")
+    return LinkModels.V1.Output.Error(
+        text=reason,
+        answers=answers if isinstance(answers, str) else None,
+        gem=gem if isinstance(gem, str) else None,
+    )
 
 
 # Cached, so every socket gets the one service, and with it the one chat entity that
