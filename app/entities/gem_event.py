@@ -102,8 +102,9 @@ class EventSink(Protocol):
         """An event has come in. Returns once it is safely kept, before the gem answers it.
 
         Returns True if it was kept now, False if it was passed over as one already kept
-        (the same watch and `event_id`, delivered again). Raises if it could not be kept:
-        the source may then try again.
+        (the same watch and `event_id`, delivered again), or as a worker's its gem was
+        reset after sending (`since`). Raises if it could not be kept: the source may
+        then try again.
         """
         ...
 
