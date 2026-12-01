@@ -19,7 +19,7 @@ a change here needs a matching change there:
 | --- | --- | --- |
 | The standing socket `/v1/link` (`app/routers/link`; its frames in `docs/chat-contract.md`) | `src/link.rs`, `src/chat.rs`, `src/voice.rs`, `src/audio.rs` | Written chat, and calls: `call.start` and its settings, the call's audio and how it is played, `call.playback`, and the frames a call ends with |
 | `VoiceEvent` in `app/entities/voice_ent.py` | `src/protocol.rs` | A call's events, sent on the link with `call.` put before their type |
-| `/v1/gems` (`app/routers/gems`, `GemConfig` in `app/entities/gem_ent.py`) | `src/gem_routes.rs` | The gems and their configs |
+| `/v1/gems` (`app/routers/gems`, `GemConfig` in `app/entities/gem_ent.py`) | `src/gem_routes.rs` | The gems and their configs, and the deleted gems (`GET /v1/gems/deleted`, `deleted_at`), which are kept with their logs |
 | `GET /v1/gems/{id}/chat`, `POST /v1/gems/{id}/reset` | `src/chat.rs` | A gem's conversation so far, a call's turns and the events it was told included, and resetting the gem so it starts again |
 | `POST /v1/gems/{id}/compact`, `GET /v1/gems/{id}/context` (`app/entities/compaction_ent.py`), and the frame `context.changed` on the link | Its "Compact" pill (the app's pull request follows this one) | Compacting a gem's conversation, only when the user asks (a worker's also when its gem asks, or past 150,000 estimated tokens, and the log says who asked), and where its context stands: its estimated size, when its cache expires, when to offer a compaction, and what keeping the conversation and compacting it would cost |
 | `GET /v1/gems/{id}/log`, `GET /v1/gems/{id}/log/{seq}`, `GET /v1/gems/{id}/log/{seq}/sent`, and the frames `log.watch`, `log.unwatch` and `log.entry` on the link (the entries are written down in `app/entities/gem_log.py`) | `src/trajectory.rs`, `src/log_store.rs`, and Home's figures in `src/ui/stats.rs` | A gem's log: every turn, every request to the model with its tokens and cost, every tool call, each try of a web search with the service that ran it (so every fallback) and its cost, every change of model, instructions or tools, and what the gem remembers, as entries of one shape in the order they happened |
@@ -104,9 +104,14 @@ What that means in practice:
   from the tokens, and for a web search from the searches too, and its own price table
   (`app/entities/prices.py`), which is kept by hand. A cost is null when it is not known,
   never zero. A request through the proxy is costed as one with the API key. The app's figures are sums of
-  what it has read of each gem's log: the backend keeps no totals yet. The two costs a
+  what it has read of each gem's log, a deleted gem's too: the backend keeps no totals yet. The two costs a
   gem's context gives (keeping its conversation, or compacting it) are estimates of what
   is to come, from the same table, and null in the same way.
+- **A deleted gem is kept.** `DELETE /v1/gems/{id}` stops it for good and sets its
+  `deleted_at`, and its workers' the same way. Its config and its log stay, and only the
+  routes that read a gem see it: everything that changes or runs it answers as for a gem
+  that is not there, and its name is free. `docs/chat-contract.md` ("A deleted gem")
+  says which is which. Nothing brings one back yet.
 - **A gem can have workers.** A worker is a gem config with `boss` set, made by its gem's
   `send_worker`, never by the app. It never talks to the user: no calls, no watches, no
   workers, and a `chat.send` to it is refused. Its task streams like a reply an event
