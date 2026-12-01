@@ -125,8 +125,13 @@ any of these: this backend has one user for now. What the app reads from them is
 A deleted gem is kept, so what it did and what it cost are never lost
 ([`gem_ent.py`](../app/entities/gem_ent.py)):
 
-- **A delete only sets `deleted_at`**, on the gem and on each of its workers. Their
-  configs and their logs stay as they are.
+- **A delete only sets `deleted_at`**, on the gem and on each of its workers, to one
+  time: the workers deleted with it are those whose `deleted_at` is not before the
+  gem's. Their configs and their logs stay as they are. The delete holds the gem's lock,
+  as making a worker or a watch for it does, so none is made for it as it is deleted.
+- **A config the code cannot read** can be deleted all the same. `GET /v1/gems/deleted`
+  leaves it out, with a warning in the log, and its `/workers` lists all its deleted
+  workers, since its time cannot be read to tell them apart.
 - **Nothing runs it any more.** It is taken out of every connection that names it, its
   watches end, its workers that work are stopped, and nothing wakes it. A reply or a
   call under way runs to its end, and is written down.

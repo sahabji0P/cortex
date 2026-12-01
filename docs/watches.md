@@ -222,7 +222,10 @@ watch is answered 409.
   removed by the user.
 - **Deleting a gem** removes its watches with it, and writes nothing in its log, which
   is kept (see [the contract](chat-contract.md#a-deleted-gem)). A reply of it that runs
-  on after the delete makes no watch: `watch` answers that it was deleted.
+  on after the delete makes no watch: `watch` answers that it was deleted. A watch is
+  stored and started under the gem's lock, which the delete holds, with the gem checked
+  again under it: a delete that lands while the connections are asked what the gem may
+  watch leaves no watch behind.
 
 ## The gem's tools
 
