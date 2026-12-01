@@ -1446,6 +1446,69 @@ async def test_a_gem_deleted_while_its_reply_runs_on_makes_no_watch(setup: _Setu
     assert setup.stored() == []
 
 
+async def _settle() -> None:
+    """Let every task that is ready run, and the ones they start."""
+    for _ in range(10):
+        await asyncio.sleep(0)
+
+
+async def test_a_gem_deleted_while_its_event_watch_is_being_made_keeps_no_watch(
+    setup: _Setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The gem is deleted, its watches with it, while the connections are asked what it
+    # may watch: the watch made after that is the one a delete would leave behind.
+    setup.mcp.open[setup.one.id] = [_OPENED]
+    kinds = setup.mcp.kinds_for
+
+    async def kinds_for(gem_id: ObjectId) -> list[McpEventKind]:
+        await setup.gems.delete(str(gem_id))
+        await _settle()
+        return await kinds(gem_id)
+
+    monkeypatch.setattr(setup.mcp, "kinds_for", kinds_for)
+
+    made = await _call(
+        setup,
+        "watch",
+        about="Triage.",
+        source="event",
+        connection="issue_tracker",
+        event="issue.opened",
+        arguments={},
+    )
+    await _settle()
+
+    assert made == ("watch failed: No watch was made: you have been deleted", True)
+    assert setup.stored() == []
+    assert setup.mcp.running == {}
+
+
+async def test_a_gem_deleted_as_its_watch_is_stored_keeps_no_watch(
+    setup: _Setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The delete comes in after the gem was last checked, while its watch is stored.
+    insert = setup.adapter.insert
+    deleting: list[asyncio.Task[None]] = []
+
+    async def insert_as_deleted(data: Any) -> Any:
+        if isinstance(data, Watch):
+            deleting.append(asyncio.create_task(setup.gems.delete(str(data.gem_id))))
+            await _settle()
+        return await insert(data)
+
+    monkeypatch.setattr(setup.adapter, "insert", insert_as_deleted)
+
+    made = await _call(setup, "watch", about="Nag.", source="timer", every_minutes=60)
+    await asyncio.wait_for(deleting[0], 1)
+    await _settle()
+
+    # Made before the delete, and removed with its gem.
+    assert made[1] is False
+    assert setup.stored() == []
+    assert await setup.watches.list_for(setup.one.id) == []
+    await _until(lambda: not setup.watches._running)
+
+
 async def test_a_gem_lists_its_watches(setup: _Setup) -> None:
     assert await _call(setup, "watches") == ("You watch nothing now.", False)
     timer = await setup.watches.add_timer(setup.one.id, "Check the inbox.", 5)

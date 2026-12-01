@@ -89,6 +89,8 @@ _FUSED = (
 )
 # What the gem is told when the user removes one of its watches from the app.
 _ENDED = "The user removed this watch."
+# The result of a `watch` call made by a gem deleted while its reply ran on.
+_GEM_DELETED = "No watch was made: you have been deleted"
 # A plain webhook that refuses this many posts for their signature in a row, with none
 # taken between them, is failing, and says why. The gem is told once, not once a post:
 # anyone with the address could otherwise fill its log.
@@ -491,9 +493,16 @@ class WatchEntityClass:
 
     async def _watch(self, gem_id: ObjectId, given: Mapping[str, Any]) -> str:
         """Make the watch a `watch` call asks for, and say what it is."""
-        if not await self._gems.exists(str(gem_id)):
+        try:
+            return await self._make(gem_id, given)
+        except NotFoundError as err:
             # A reply that runs on after its gem was deleted makes no watch.
-            raise ValueError("No watch was made: you have been deleted")
+            raise ValueError(_GEM_DELETED) from err
+
+    async def _make(self, gem_id: ObjectId, given: Mapping[str, Any]) -> str:
+        """Make the watch, and say what it is. `NotFoundError` if the gem is deleted."""
+        if not await self._gems.exists(str(gem_id)):
+            raise NotFoundError("Gem")
         about = given.get("about")
         if not isinstance(about, str) or not about.strip():
             raise ValueError("Say what the watch is for, in `about`")
@@ -575,13 +584,19 @@ class WatchEntityClass:
         return "taken"
 
     async def _add(self, watch: Watch) -> Watch:
-        await self._docdb.insert(watch)
-        await self._note(
-            watch.gem_id,
-            "watch.added",
-            {"watch": str(watch.id), "source": watch.source, "about": watch.about},
-        )
-        self._run(watch)
+        """Store the watch and start it, under its gem's lock, which a delete holds too:
+        either the delete finds the watch, or the watch finds its gem deleted."""
+        async with self._gems.lock(str(watch.gem_id)):
+            if not await self._gems.exists(str(watch.gem_id)):
+                # A reply that runs on after its gem was deleted makes no watch.
+                raise NotFoundError("Gem")
+            await self._docdb.insert(watch)
+            await self._note(
+                watch.gem_id,
+                "watch.added",
+                {"watch": str(watch.id), "source": watch.source, "about": watch.about},
+            )
+            self._run(watch)
         self._tell(watch)
         return watch
 
