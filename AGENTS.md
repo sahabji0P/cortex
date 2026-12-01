@@ -145,7 +145,7 @@ Each fact has one home. Write it there, and link to it from anywhere else: never
 | `README.md` | What Cortex is, how to run it, the settings, the routes in one line each, and the index of the docs. Kept short: no behaviour in detail |
 | `docs/architecture.md` | The layers and what each file holds, the loop, one conversation, and what a gem remembers |
 | `docs/observability.md` | A gem's log: what it records and answers, what it promises, how to read it, what it does not show yet. Its kinds and fields are the contract's |
-| `docs/gems.md` | A gem's config and its versions, the instructions and how they are put together, the Darbar text, the gem routes |
+| `docs/gems.md` | A gem's config and its versions, the instructions and how they are put together, the Darbar text, the gem routes, and backing up and moving gems |
 | `docs/models.md` | The models, how the providers differ, the ChatGPT proxy, and cost |
 | `docs/connections.md` | How the backend keeps, checks and runs connections, and signs in to them |
 | `docs/workers.md` | What a worker is, its gem's tools for it, how a task runs, is compacted, is stopped and is told back, and what a reset, a delete and a restart do |

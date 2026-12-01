@@ -164,7 +164,7 @@ FastAPI also serves its own schema at `/docs` while the backend runs.
 | --- | --- |
 | [docs/architecture.md](docs/architecture.md) | How the code is layered, the loop, one conversation, and what a gem remembers |
 | [docs/observability.md](docs/observability.md) | A gem's log: what it records, what it answers, what it promises, and how to read or watch it |
-| [docs/gems.md](docs/gems.md) | A gem's config, its versions, and what a gem is told (the Darbar text and its instructions) |
+| [docs/gems.md](docs/gems.md) | A gem's config, its versions, what a gem is told (the Darbar text and its instructions), and backing up and moving gems |
 | [docs/models.md](docs/models.md) | The models, how the two providers differ, the ChatGPT proxy, and cost |
 | [docs/connections.md](docs/connections.md) | MCP tool servers: permissions, the copy of their tools, deferred tools, browser sign-in, and watching their events |
 | [docs/watches.md](docs/watches.md) | What wakes a gem: MCP events, webhooks and timers, how each runs, and the fuse against a gem waking itself in a loop |
@@ -185,7 +185,7 @@ app/
   routers/      HTTP and WebSocket endpoints, one folder each
   main.py       the FastAPI app
 tests/          the test suite, with stand-ins for every outside service
-scripts/        checks run by hand against real models
+scripts/        checks against real models, and tools, run by hand
 docs/           the documents above
 ```
 
@@ -209,6 +209,10 @@ uv run python -m scripts.voice_pipeline_check "6 Luna"   # a call's model and pi
 It fakes speech, so each scenario can say how much of a reply was heard, and
 prints PASS or CHECK for each behaviour: context, search, cut replies, late results,
 cancelling, noise, a sentence split in two, another language, failures and spoken style.
+
+To back up gems with their conversations, or move them to another database or machine,
+run `uv run python -m scripts.gems export --out gems.json` and `... import gems.json`
+([Gems](docs/gems.md#backing-up-and-moving-gems)).
 
 ## Contributing
 
