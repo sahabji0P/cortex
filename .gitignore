@@ -18,3 +18,5 @@ __pycache__/
 # One-off local tooling that reproduces another repo's secret-cache decryption;
 # keep it out of history.
 scripts/extract_vertex_key.py
+
+.coverage

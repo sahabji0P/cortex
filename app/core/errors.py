@@ -15,16 +15,6 @@ class NotFoundError(AppError):
         super().__init__(404, "not_found", f"{resource} not found")
 
 
-class UnauthorizedError(AppError):
-    def __init__(self, message: str = "Not authenticated") -> None:
-        super().__init__(401, "unauthorized", message)
-
-
-class ForbiddenError(AppError):
-    def __init__(self, message: str = "Access denied") -> None:
-        super().__init__(403, "forbidden", message)
-
-
 class ConflictError(AppError):
     def __init__(self, message: str) -> None:
         super().__init__(409, "conflict", message)
