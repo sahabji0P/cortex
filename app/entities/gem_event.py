@@ -144,9 +144,9 @@ class McpWatch:
     cursor: str | None = None
 
 
-# Is told each MCP event of a watch: its name, its data as text, its own id, when it
-# happened (None if the server does not say), and the cursor after it, which the watch
-# keeps so that it resumes from there.
+# Is told each MCP event of a watch: its name, its data as text (whole: the watch cuts
+# it for the model), its own id, when it happened (None if the server does not say), and
+# the cursor after it, which the watch keeps so that it resumes from there.
 type OnMcpEvent = Callable[[str, str, str | None, datetime | None, str | None], Awaitable[None]]
 
 
