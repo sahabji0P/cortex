@@ -125,6 +125,8 @@ class _DocDB:
         def same(found: Any, wanted: Any) -> bool:
             if isinstance(wanted, dict) and set(wanted) == {"$in"}:
                 return found in wanted["$in"]
+            if isinstance(wanted, dict) and set(wanted) == {"$ne"}:
+                return found != wanted["$ne"]
             if isinstance(wanted, dict) and set(wanted) <= {"$gte", "$lt"}:
                 # As in Mongo, a document without the field, or with none, is not found.
                 return (
