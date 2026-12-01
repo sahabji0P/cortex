@@ -45,7 +45,7 @@ a `type`. Binary frames are a call's audio.
 
 | `type` | Fields | Meaning |
 | --- | --- | --- |
-| `chat.send` | `gem` (a gem's id), `text`, `time_zone` (optional) | A message to that gem. `time_zone` is the user's, an IANA name such as `Asia/Kolkata` (see [The time](#the-time)). If a reply to that gem is still being written, that reply is cut first (see `chat.cut`). If the gem is in a call, it gets `chat.error`. So does a message to a worker ("a worker takes tasks only from its gem"), and its task is not cut |
+| `chat.send` | `gem` (a gem's id), `text`, `time_zone` (optional) | A message to that gem. `text` must not be blank, and is at most 20,000 characters: either gets `error` (see [Blank](#blank)). `time_zone` is the user's, an IANA name such as `Asia/Kolkata` (see [The time](#the-time)). If a reply to that gem is still being written, that reply is cut first (see `chat.cut`). If the gem is in a call, it gets `chat.error`. So does a message to a worker ("a worker takes tasks only from its gem"), and its task is not cut |
 | `log.watch`, `log.unwatch` | `gem` (a gem's id, a worker's, or left out) | Start, or stop, being sent a gem's log as it is written down (see [A gem's log](#a-gems-log)). A worker's log is watched as a gem's is |
 
 ### The backend sends
@@ -110,6 +110,15 @@ How the app tells such a reply from the reply to a message: it always begins wit
 `chat.cut` or `chat.error` belongs to it, even if the app has sent a message in the
 meantime. That message's own frames follow that last frame. A `chat.result` or a
 `chat.event` is never sent in the middle of a reply.
+
+### Blank
+
+A message is blank when nothing is left of its `text` once whitespace is stripped from
+both ends as Python's `str.strip()` does. That counts every character Unicode calls
+whitespace, and U+001C to U+001F (the separators) too; a zero-width space (U+200B) is
+not whitespace, so a message of one is not blank. A blank message gets `error`, with
+`answers` `chat.send`, and is not kept. A message that is not blank is kept as it was
+sent, its whitespace included.
 
 ### Events
 
