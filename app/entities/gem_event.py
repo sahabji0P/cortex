@@ -89,6 +89,10 @@ class GemEvent:
     # For a worker's: the worker's id, and the turn of its log that answered.
     worker: str | None = None
     worker_turn: int | None = None
+    # For a worker's: the latest entry of its boss's log when the task was sent. It is
+    # not kept if its boss has been reset since, or is being reset: the boss knows
+    # nothing of the task. Not written down.
+    since: int | None = None
 
 
 class EventSink(Protocol):
@@ -98,8 +102,9 @@ class EventSink(Protocol):
         """An event has come in. Returns once it is safely kept, before the gem answers it.
 
         Returns True if it was kept now, False if it was passed over as one already kept
-        (the same watch and `event_id`, delivered again). Raises if it could not be kept:
-        the source may then try again.
+        (the same watch and `event_id`, delivered again), or as a worker's its gem was
+        reset after sending (`since`). Raises if it could not be kept: the source may
+        then try again.
         """
         ...
 

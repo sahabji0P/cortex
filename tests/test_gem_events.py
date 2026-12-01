@@ -673,6 +673,23 @@ async def test_a_workers_answer_wakes_its_gem_in_a_tag_that_names_the_worker() -
     assert all("worker" not in e for e in await _log(world) if e.get("source") == "webhook")
 
 
+async def test_a_workers_answer_to_a_task_sent_before_its_gems_reset_is_passed_over() -> None:
+    world = await _world(_said("The reader found it."))
+    sink = _sink(world)
+    await world.conversations.reset(str(world.gem.id))
+    [reset] = await _log(world)
+
+    # Sent before the reset: nothing is written of it, and the gem is not woken.
+    assert await sink.arrived(replace(_worker_event(world), since=reset["seq"] - 1)) is False
+    assert [e["kind"] for e in await _log(world)] == ["gem.reset"]
+    assert await world.store.pending_events(world.gem.id) == []
+    # Sent after it: it is kept, and wakes the gem.
+    assert await sink.arrived(replace(_worker_event(world), since=reset["seq"])) is True
+    await _quiet(world)
+    assert [e["kind"] for e in await _log(world)][:2] == ["gem.reset", "event.came"]
+    assert len(_requests(world)) == 1
+
+
 async def test_a_worker_that_failed_is_told_with_why_and_kept_once_by_its_own_id() -> None:
     world = await _world(_said("The reader could not do it."))
     sink = _sink(world)

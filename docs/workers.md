@@ -112,7 +112,7 @@ in a call (see [the architecture](architecture.md#one-conversation)).
 | It answered | `worker.done`, with the worker's last message, cut to 20,000 characters |
 | Its model failed, or its turn could not be stored, or no reply could be made | `worker.failed`, with why |
 | The user reset or deleted the worker meanwhile | `worker.failed`, "It was reset before it finished." or "It was deleted before it finished." |
-| Its boss stopped it, or its boss was reset | Nothing |
+| Its boss stopped it, or its boss was reset after it sent the task: even once the worker's answer was written, while it was stored or on its way to the boss | Nothing |
 | The backend restarted while it ran | `worker.failed`, "lost when the backend restarted", once, after startup |
 
 The tag the boss is told names its worker, in a plain line of its own, not the words a
