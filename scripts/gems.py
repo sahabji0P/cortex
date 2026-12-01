@@ -53,6 +53,23 @@ class Refused(Exception):
         self.problems = list(problems)
 
 
+class NotTakenOut(Exception):
+    """An import stopped part-way, and what it had written could not all be taken out.
+
+    `owners` are the ids of the file's gems and workers: of each, the config and the log
+    entries may be in the database, and nothing else of them was there before.
+    """
+
+    def __init__(self, owners: Sequence[ObjectId]) -> None:
+        listed = ", ".join(str(owner) for owner in owners)
+        super().__init__(
+            "The import stopped part-way, and what it wrote could not all be taken out. "
+            f"Delete the configs (Gems, by _id) and the log entries (GemLog, by gem_id) "
+            f"of: {listed}"
+        )
+        self.owners = list(owners)
+
+
 def dumps(data: Document) -> str:
     """An export as its file holds it: the header in plain JSON, the gems in Extended JSON."""
     gems = json.loads(json_util.dumps(data["gems"], json_options=_JSON))
@@ -164,14 +181,25 @@ async def import_gems(docdb: DocDBAdapterClass, data: Document, *, dry_run: bool
             await docdb.insert_documents(LogEntry, batch)
         await docdb.insert_documents(GemConfig, workers)
         await docdb.insert_documents(GemConfig, gems)
-    except Exception:
-        # Nothing here was in the database before: what is there of it now is this
-        # import's, and is taken out again.
+    except BaseException:
+        # Failed, or interrupted (Ctrl-C cancels the task): nothing here was in the
+        # database before, so what is there of it now is this import's, and is taken out
+        # again. Left there, it would make the same import refuse to run again.
+        await _take_out(docdb, owners, entry_ids)
+        raise
+    return lines
+
+
+async def _take_out(
+    docdb: DocDBAdapterClass, owners: Sequence[ObjectId], entry_ids: Sequence[ObjectId]
+) -> None:
+    """Take out what an import wrote. Raises `NotTakenOut` if it cannot."""
+    try:
         for batch in _batches(entry_ids):
             await docdb.delete_many(LogEntry, {"_id": {"$in": batch}})
         await docdb.delete_many(GemConfig, {"_id": {"$in": owners}})
-        raise
-    return lines
+    except BaseException as err:
+        raise NotTakenOut(owners) from err
 
 
 def _read(data: Document) -> tuple[list[Document], list[Document], list[Document]]:
@@ -296,6 +324,9 @@ async def _main(argv: Sequence[str]) -> int:
         print("Refused, nothing done:", file=sys.stderr)
         for problem in refused.problems:
             print(f"  {problem}", file=sys.stderr)
+        return 1
+    except NotTakenOut as left:
+        print(f"{left} (in {args.db})", file=sys.stderr)
         return 1
     finally:
         await docdb.close()

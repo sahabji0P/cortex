@@ -6,6 +6,7 @@ A document is compared by its BSON, so a type that changed on the way (a 64-bit 
 read back as 32, say) shows as a difference.
 """
 
+import asyncio
 from collections.abc import Iterable, Mapping, MutableMapping, Sequence
 from datetime import datetime
 from typing import Any, Literal, cast
@@ -17,7 +18,15 @@ from bson.int64 import Int64
 from pydantic import BaseModel
 
 from app.adapters.docdb_adp import DocDBAdapterClass
-from scripts.gems import FORMAT, Refused, dumps, export_gems, import_gems, loads
+from scripts.gems import (
+    FORMAT,
+    NotTakenOut,
+    Refused,
+    dumps,
+    export_gems,
+    import_gems,
+    loads,
+)
 
 
 def _name(collection: type[BaseModel]) -> str:
@@ -25,11 +34,14 @@ def _name(collection: type[BaseModel]) -> str:
 
 
 class _DocDB:
-    """The adapter's raw methods, faked. `breaks_after` fails a write after that many."""
+    """The adapter's raw methods, faked. `breaks_after` fails a write after that many,
+    with `breaks_with`; `deletes_break` fails every delete."""
 
     def __init__(self) -> None:
         self.collections: dict[str, list[dict[str, Any]]] = {}
         self.breaks_after: int | None = None
+        self.breaks_with: BaseException = ConnectionError("the database went away part-way")
+        self.deletes_break = False
         self._written = 0
 
     def _all(self, collection: type[BaseModel]) -> list[dict[str, Any]]:
@@ -61,7 +73,8 @@ class _DocDB:
     ) -> None:
         for document in documents:
             if self.breaks_after is not None and self._written == self.breaks_after:
-                raise ConnectionError("the database went away part-way")
+                self.breaks_after = None
+                raise self.breaks_with
             self._all(collection).append(dict(document))
             self._written += 1
 
@@ -71,6 +84,8 @@ class _DocDB:
     async def delete_many(
         self, collection: type[BaseModel], filters: MutableMapping[str, Any]
     ) -> int:
+        if self.deletes_break:
+            raise ConnectionError("the database went away")
         kept = [d for d in self._all(collection) if not self._matches(d, filters)]
         deleted = len(self._all(collection)) - len(kept)
         self.collections[_name(collection)] = kept
@@ -242,6 +257,38 @@ async def test_a_write_that_fails_part_way_is_taken_out_again(breaks_after: int)
         await import_gems(_db(target), data, dry_run=False)
 
     assert all(documents == [] for documents in target.collections.values())
+
+
+async def test_an_import_interrupted_part_way_is_taken_out_again_and_can_be_run_again() -> None:
+    # Ctrl-C cancels the script's task: a CancelledError, which is not an Exception.
+    world = _World()
+    data = await _export(world, [])
+    target = _DocDB()
+    target.breaks_after = 7
+    target.breaks_with = asyncio.CancelledError()
+
+    with pytest.raises(asyncio.CancelledError):
+        await import_gems(_db(target), data, dry_run=False)
+
+    assert all(documents == [] for documents in target.collections.values())
+    assert len(await import_gems(_db(target), data, dry_run=False)) == 3
+    assert len(target.collections["Gems"]) == 5
+
+
+async def test_an_import_that_cannot_be_taken_out_says_what_is_left() -> None:
+    world = _World()
+    data = await _export(world, [str(world.boss["_id"])])
+    target = _DocDB()
+    target.breaks_after = 7
+    target.deletes_break = True
+
+    with pytest.raises(NotTakenOut) as left:
+        await import_gems(_db(target), data, dry_run=False)
+
+    # Every gem and worker of the file: its config, and its log entries, may be there.
+    assert left.value.owners == [world.boss["_id"], *(w["_id"] for w in world.workers)]
+    assert str(world.boss["_id"]) in str(left.value)
+    assert isinstance(left.value.__cause__, ConnectionError)
 
 
 async def test_a_file_that_is_not_an_export_is_refused() -> None:
