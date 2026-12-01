@@ -10,8 +10,10 @@ unless `--db` names another on the same server:
     uv run python -m scripts.gems import gems.json --db other
 
 A gem comes with its workers and every entry of their logs, exactly as stored and with
-their ids. What is copied and what is not, what an import refuses, and what a backend
-running on the database sees: docs/gems.md, "Backing up and moving gems".
+their ids. Every gem means the deleted ones too, with their `deleted_at`: a backup keeps
+everything, and a deleted gem is imported deleted. What is copied and what is not, what
+an import refuses, and what a backend running on the database sees: docs/gems.md,
+"Backing up and moving gems".
 """
 
 import argparse
@@ -276,18 +278,23 @@ async def _main(argv: Sequence[str]) -> int:
         help="write gems to a file",
         description=(
             "Write the gems named, or every gem, with their workers and all their logs. "
-            "Ids must be gems': a worker comes with its gem. Connections and watches are "
-            "not exported. Export a gem while it is quiet."
+            "Every gem includes the deleted ones, with their deleted_at, and their "
+            "workers: a backup keeps everything. Ids must be gems': a worker comes with "
+            "its gem. Connections and watches are not exported. Export a gem while it is "
+            "quiet."
         ),
     )
-    exporting.add_argument("ids", nargs="*", metavar="GEM_ID", help="gems only; none = all")
+    exporting.add_argument(
+        "ids", nargs="*", metavar="GEM_ID", help="gems only; none = all, deleted ones too"
+    )
     exporting.add_argument("--out", required=True, type=Path, help="a file that does not exist")
     importing = commands.add_parser(
         "import",
         help="load gems from a file",
         description=(
             "Write the file's gems, workers and logs, all or nothing: nothing is written if "
-            "any of them is in the database already. A backend running on the database "
+            "any of them is in the database already, a deleted gem too. A deleted gem comes "
+            "in deleted. A backend running on the database "
             "need not stop, but reads the events waiting for a gem, and tells a gem of a "
             "worker's lost task, only when it starts. See docs/gems.md."
         ),
