@@ -98,7 +98,9 @@ class LinkModels:
                 # gem's watch that is added, removed or changes state is told
                 # (`watch.changed`).
                 # 8: a gem whose context changed is told (`context.changed`).
-                version: Literal[8] = 8
+                # 9: a gem's workers: their tasks stream (`chat.task`), and a change to
+                # one is told (`worker.changed`).
+                version: Literal[9] = 9
 
             class LogEntry(BaseModel):
                 """One entry of a gem's log, as it is written down, for a socket that watches it.
@@ -136,6 +138,18 @@ class LinkModels:
                 type: Literal["watch.changed"] = "watch.changed"
                 gem: str
                 watch: str
+
+            class WorkerChanged(BaseModel):
+                """One of a gem's workers was made, started a task, ended one, was
+                compacted, reset, saved or deleted: read them again.
+
+                Sent to every socket. Read the gem's workers again
+                (`GET /v1/gems/{gem}/workers`): a deleted one is no longer there.
+                """
+
+                type: Literal["worker.changed"] = "worker.changed"
+                gem: str
+                worker: str
 
             class ContextChanged(BaseModel):
                 """What a gem would be sent next has changed: read its context again

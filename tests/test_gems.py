@@ -7,10 +7,11 @@ from bson import ObjectId
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ValidationError
 
-from app.core.errors import NotFoundError
+from app.core.errors import ConflictError, NotFoundError
 from app.entities.gem_ent import (
     DEFAULT_GEM_INSTRUCTIONS,
     GEM_CONFIG_VERSION,
+    WORKER_INSTRUCTIONS,
     GemConfig,
     GemEntityClass,
     GemVersionError,
@@ -54,8 +55,14 @@ class _DocDBFake:
         filters: MutableMapping[str, Any],
         sort: Iterable[tuple[str, Literal[-1, 1]]] | None = None,
     ) -> list[T]:
-        assert filters == {}
-        documents = list(self.documents.values())
+        # Every gem, or a gem's workers, or the gems that are not workers: as in Mongo,
+        # a config without a boss is one whose boss is None.
+        assert set(filters) <= {"boss"}, filters
+        documents = [
+            document
+            for document in self.documents.values()
+            if "boss" not in filters or document.get("boss") == filters["boss"]
+        ]
         for field, direction in reversed(list(sort or [])):
             documents.sort(key=lambda document: document[field], reverse=direction == -1)
         return [collection.model_validate(document) for document in documents]
@@ -397,6 +404,122 @@ def test_a_version_2_config_has_the_default_instructions_after_its_own(
     assert gem.instructions == instructions
 
 
+def test_a_version_3_config_is_a_gem_and_no_worker() -> None:
+    gem = GemConfig.model_validate(_stored(version=3, instructions="A patient tutor."))
+
+    assert gem.version == GEM_CONFIG_VERSION
+    assert gem.boss is None
+    assert gem.instructions == "A patient tutor."
+
+
+# ---- workers
+
+
+async def test_a_worker_is_made_with_its_bosss_model_and_tools_and_the_worker_instructions() -> (
+    None
+):
+    gems, docdb = _gems()
+    boss = await gems.create(name="Gem Two", model="Opus 5.5", tools=["web_search"])
+
+    worker = await gems.create_worker(boss, "  researcher ")
+
+    assert worker.name == "researcher"
+    assert worker.boss == str(boss.id)
+    assert worker.instructions == WORKER_INSTRUCTIONS
+    assert (worker.model, worker.tools) == ("Opus 5.5", ["web_search"])
+    assert docdb.documents[worker.id]["boss"] == str(boss.id)
+    assert await gems.get(str(worker.id)) == worker
+
+
+async def test_the_gem_list_holds_gems_and_a_gems_workers_are_listed_newest_first() -> None:
+    gems, docdb = _gems()
+    boss = await gems.create(name="Gem Two")
+    other = await gems.create(name="Gem Three")
+    first = await gems.create_worker(boss, "reader")
+    docdb.documents[first.id]["created_at"] = datetime(2026, 11, 1, tzinfo=UTC)
+    second = await gems.create_worker(boss, "writer")
+    await gems.create_worker(other, "reader")
+
+    assert [gem.id for gem in await gems.list_all()] == [boss.id, other.id]
+    assert [worker.id for worker in await gems.workers_of(str(boss.id))] == [second.id, first.id]
+    assert await gems.workers_of(str(first.id)) == []
+    assert await gems.workers_of("not-an-id") == []
+    assert len(await gems.all_workers()) == 3
+
+
+async def test_a_workers_name_is_its_own_among_its_bosss_workers_whatever_its_case() -> None:
+    gems, _ = _gems()
+    boss = await gems.create(name="Gem Two")
+    other = await gems.create(name="Gem Three")
+    reader = await gems.create_worker(boss, "Reader")
+
+    with pytest.raises(ConflictError, match="has a worker called reader already"):
+        await gems.create_worker(boss, "reader")
+    # Another gem's worker may have the same name, and so may a gem.
+    await gems.create_worker(other, "Reader")
+    await gems.create(name="Reader")
+    assert await gems.worker_named(str(boss.id), "READER") == reader
+    assert await gems.worker_named(str(boss.id), "writer") is None
+
+
+async def test_a_worker_has_no_workers_and_a_name_that_is_not_one_is_refused() -> None:
+    gems, _ = _gems()
+    boss = await gems.create(name="Gem Two")
+    worker = await gems.create_worker(boss, "reader")
+
+    with pytest.raises(ConflictError, match="no workers of its own"):
+        await gems.create_worker(worker, "helper")
+    with pytest.raises(ValidationError):
+        await gems.create_worker(boss, "  ")
+    with pytest.raises(ValidationError):
+        await gems.create_worker(boss, "x" * 101)
+
+
+async def test_a_workers_boss_cannot_be_changed_and_its_name_stays_its_own() -> None:
+    gems, _ = _gems()
+    boss = await gems.create(name="Gem Two")
+    other = await gems.create(name="Gem Three")
+    reader = await gems.create_worker(boss, "reader")
+    await gems.create_worker(boss, "writer")
+    told: list[tuple[str, str]] = []
+    gems.when_worker_changed(lambda boss_id, worker_id: told.append((boss_id, worker_id)))
+
+    with pytest.raises(ValueError, match="cannot be changed"):
+        await gems.update(str(reader.id), {"boss": str(other.id)})
+    with pytest.raises(ConflictError, match="called writer already"):
+        await gems.update(str(reader.id), {"name": "Writer"})
+    changed = await gems.update(str(reader.id), {"name": "Reader", "description": "Reads."})
+
+    assert (changed.name, changed.boss) == ("Reader", str(boss.id))
+    # Its boss's other workers hear of a save; a gem's own save is no worker's.
+    await gems.update(str(boss.id), {"name": "Gem Four"})
+    assert told == [(str(boss.id), str(reader.id))]
+    # A patch that names a boss leaves it out: only the gem's own fields are changed.
+    patch = GemsModels.V1.Input.UpdateGem.model_validate({"boss": str(other.id), "name": "R"})
+    assert patch.changes() == {"name": "R"}
+
+
+async def test_deleting_a_gem_deletes_its_workers_and_deleting_a_worker_tells_its_boss() -> None:
+    gems, docdb = _gems()
+    boss = await gems.create(name="Gem Two")
+    reader = await gems.create_worker(boss, "reader")
+    writer = await gems.create_worker(boss, "writer")
+    deleted: list[ObjectId] = []
+    told: list[tuple[str, str]] = []
+    gems.when_deleted(deleted.append)
+    gems.when_worker_changed(lambda boss_id, worker_id: told.append((boss_id, worker_id)))
+
+    await gems.delete(str(writer.id))
+    assert deleted == [writer.id]
+    assert told == [(str(boss.id), str(writer.id))]
+
+    await gems.delete(str(boss.id))
+    # Its workers first, each as a gem is, then the gem. Nobody's worker changed.
+    assert deleted == [writer.id, reader.id, boss.id]
+    assert told == [(str(boss.id), str(writer.id))]
+    assert docdb.documents == {}
+
+
 async def test_a_gem_has_no_say_in_when_it_is_compacted() -> None:
     # Only the user compacts a gem. A config or a patch that names a setting for it, as
     # an app built for one may send, loads and changes the rest all the same.
@@ -406,7 +529,7 @@ async def test_a_gem_has_no_say_in_when_it_is_compacted() -> None:
     patch = GemsModels.V1.Input.UpdateGem.model_validate({"compaction": "never", "name": "Two"})
     changed = await service.update_gem(made.id, patch)
 
-    assert GEM_CONFIG_VERSION == 3
+    assert GEM_CONFIG_VERSION == 4
     assert "compaction" not in changed.model_dump()
     assert changed.name == "Two"
     assert "compaction" not in GemConfig.model_validate(_stored(compaction="never")).model_dump()
@@ -546,6 +669,8 @@ def test_the_routes_are_the_ones_a_client_expects() -> None:
         ("GET", "/v1/gems/{gem_id}/log", None),
         ("GET", "/v1/gems/{gem_id}/log/{seq}", None),
         ("GET", "/v1/gems/{gem_id}/log/{seq}/sent", None),
+        # Its workers, each with what it does now.
+        ("GET", "/v1/gems/{gem_id}/workers", None),
         ("PATCH", "/v1/gems/{gem_id}", None),
         ("DELETE", "/v1/gems/{gem_id}", 204),
     }

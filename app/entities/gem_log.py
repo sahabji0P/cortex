@@ -24,11 +24,16 @@ unless it says otherwise:
 - `watch.added`, `watch.removed`  the gem made a watch, or it was removed (`by` the
                      `gem` or the `user`). No turn. Written by `watch_ent.py`.
 - `turn.opened`      a reply was asked for. `by` says by what: the `user`, the `gem`
-                     speaking first, a `background_result` that is to be told, or an
-                     `event` that came in. `mode` is `call` or `chat`. A turn that
-                     tells results or events says which in `cause` (see `Cause`). An
-                     older log also has `compaction`: a compaction was once a turn of
-                     its own.
+                     speaking first, a `background_result` that is to be told, an
+                     `event` that came in, or for a worker its `boss`, which sent it a
+                     task. `mode` is `call` or `chat`. A turn that tells results or
+                     events, and a worker's task, says which in `cause` (see `Cause`).
+                     An older log also has `compaction`: a compaction was once a turn
+                     of its own.
+- `worker.sent`      the gem sent one of its workers a task (see `worker_ent.py`):
+                     the `worker`'s id, its `name`, the `call_id` of the `send_worker`
+                     call, the `context` asked for, the `task`, and `worker_turn`, the
+                     number of the task's turn in the worker's log. No turn.
 - `compaction.started`  a compaction began (see `compaction.py`). No turn: a compaction
                      is no reply, and takes no turn number. Its number is the
                      compaction's id, which its other entries name (`compaction`): its
@@ -175,26 +180,34 @@ MUST_STORE: tuple[str, ...] = (*REMEMBERED, COLD)
 type Listener = Callable[[str, dict[str, Any]], Coroutine[Any, Any, None]]
 
 # What opened a turn.
-type OpenedBy = Literal["user", "gem", "background_result", "event"]
+type OpenedBy = Literal["user", "gem", "background_result", "event", "boss"]
 
 
 @dataclass(frozen=True, slots=True)
 class Cause:
-    """What a turn with nothing new from the user tells: the results and events that opened it."""
+    """What opened a turn with nothing new from the user: the results and events it
+    tells, or for a worker's task, the boss's call that sent it."""
 
     # The `seq` of the `event.came` of each event told.
     events: tuple[int, ...] = ()
     # The `call_id` of each call whose late result is told: the call the model made,
     # which its stub `delivers`, not the stub's own.
     calls: tuple[str, ...] = ()
+    # For a worker's task: its boss's id, the `call_id` of the boss's `send_worker`
+    # call, and the `seq` of the boss's `worker.sent` (None if it was not written down).
+    gem: str | None = None
+    call_id: str | None = None
+    sent: int | None = None
 
-    def shown(self) -> dict[str, list[int] | list[str]]:
+    def shown(self) -> dict[str, Any]:
         """As `turn.opened` holds it: only what there is."""
-        shown: dict[str, list[int] | list[str]] = {}
+        shown: dict[str, Any] = {}
         if self.events:
             shown["events"] = list(self.events)
         if self.calls:
             shown["calls"] = list(self.calls)
+        if self.gem is not None:
+            shown |= {"gem": self.gem, "call_id": self.call_id, "sent": self.sent}
         return shown
 
 
@@ -476,6 +489,7 @@ class LogEntityClass:
         return dropped
 
     def turn_number(self, gem_id: ObjectId) -> int | None:
+        """Take the gem's next turn number. None if its log is not open."""
         kept = self._gems.get(gem_id)
         if kept is None:
             return None
@@ -705,10 +719,15 @@ class Recording:
         if self._log is not None and self._gem_id is not None:
             self._log.remember(self._gem_id, added, self.mode)
 
-    def turn(self, by: OpenedBy, cause: Cause | None = None) -> "TurnRecord":
-        """A reply is asked for: open its turn. `cause` is what it tells, if it is woken."""
-        number = None
-        if self._log is not None and self._gem_id is not None:
+    def turn(
+        self, by: OpenedBy, cause: Cause | None = None, *, number: int | None = None
+    ) -> "TurnRecord":
+        """A reply is asked for: open its turn. `cause` is what opened it, if it says.
+
+        `number` is the turn's number, if it was taken before (`turn_number`), as for a
+        worker's task, whose boss writes it down first.
+        """
+        if number is None and self._log is not None and self._gem_id is not None:
             number = self._log.turn_number(self._gem_id)
         record = TurnRecord(self, number)
         data: dict[str, Any] = {"by": by, "mode": self.mode}

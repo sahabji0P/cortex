@@ -1194,3 +1194,29 @@ async def test_a_woken_turn_says_what_opened_it() -> None:
         {"by": "background_result", "mode": "chat"},
         {"by": "user", "mode": "chat"},
     ]
+
+
+async def test_a_workers_task_opens_a_turn_numbered_before_and_names_its_bosss_call() -> None:
+    docdb, conversations, gem_id, recording = await _recording()
+
+    # The number is taken first, so the boss can write it down before the turn opens.
+    assert conversations.log.turn_number(gem_id) == 1
+    recording.turn("boss", Cause(gem="b1", call_id="call_9", sent=12), number=1)
+    # Once taken, it is not given again.
+    recording.turn("boss", Cause(gem="b1", call_id="call_10"))
+    await conversations.log.written()
+
+    assert [(d["turn"], d["data"]) for d in _log(docdb)] == [
+        (
+            1,
+            {"by": "boss", "mode": "chat", "cause": {"gem": "b1", "call_id": "call_9", "sent": 12}},
+        ),
+        (
+            2,
+            {
+                "by": "boss",
+                "mode": "chat",
+                "cause": {"gem": "b1", "call_id": "call_10", "sent": None},
+            },
+        ),
+    ]

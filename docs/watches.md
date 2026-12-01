@@ -231,7 +231,9 @@ watch is answered 409.
 | `watches` | Lists the gem's watches, with their state |
 | `watchable` | Lists the MCP events the gem may watch, with the arguments each takes |
 
-They are the same for every gem, every time, so the start of a request does not move.
+They are the same for every gem, every time, so the start of a request does not move. A
+worker has none: it has no watches (see [Workers](workers.md)). Its answers come to its
+gem through the same sink as a watch's events, from source `worker`.
 `watch` is not strict, since what it needs differs by source and an event's arguments
 are the event's own; the others take an id or nothing. A refusal is told to the gem in
 words it can act on.

@@ -1151,10 +1151,10 @@ class ConnectionEntityClass:
 
     async def _gem_ids(self, gems: Sequence[str]) -> list[str]:
         # Refused rather than quietly dropped, so a client never sends one list and
-        # gets back another.
+        # gets back another. A worker is not one: it uses what its boss may use.
         ids: list[str] = []
         for gem in gems:
-            if not ObjectId.is_valid(gem) or not await self._gems.exists(gem):
+            if not await self._gems.is_gem(gem):
                 raise InvalidError(f"There is no gem with the id {gem}")
             if (found := str(ObjectId(gem))) not in ids:
                 ids.append(found)

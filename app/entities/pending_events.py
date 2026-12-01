@@ -50,9 +50,11 @@ class PendingEvent:
 def came_fields(event: GemEvent) -> dict[str, Any]:
     """What the `event.came` entry of an event holds: everything known of it.
 
-    When it happened is `happened_at`: every entry's own `at` is when it was written.
+    When it happened is `happened_at`: every entry's own `at` is when it was written. A
+    worker's also names the worker and the turn that answered (`worker`, `worker_turn`),
+    and no watch.
     """
-    return {
+    fields: dict[str, Any] = {
         "watch_id": event.watch_id,
         "source": event.source,
         "name": event.name,
@@ -61,6 +63,9 @@ def came_fields(event: GemEvent) -> dict[str, Any]:
         "happened_at": stamp(event.at),
         "event_id": event.event_id,
     }
+    if event.worker is not None:
+        fields |= {"worker": event.worker, "worker_turn": event.worker_turn}
+    return fields
 
 
 def pending(entry: LogEntry) -> PendingEvent:

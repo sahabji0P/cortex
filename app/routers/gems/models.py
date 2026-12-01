@@ -72,14 +72,38 @@ class GemsModels:
                 tools: list[str]
                 voice: str | None
                 speech_speed: float
+                # For a worker, the id of the gem it works for. Null for a gem.
+                boss: str | None
                 created_at: datetime
                 updated_at: datetime
+
+            class Worker(BaseModel):
+                """One of a gem's workers, as it stands now.
+
+                `task` is its latest task as its boss wrote it, and `started_at` and
+                `ended_at` are of that task (`ended_at` null while it works): all three
+                null for a worker that has had none. `last_active_at` is when its log
+                last had anything written. `context_tokens` is the estimate
+                `GET /v1/gems/{id}/context` gives: null in this version. `turns` is how
+                many tasks it has had since it was last reset.
+                """
+
+                id: str
+                name: str
+                state: Literal["idle", "working"]
+                task: str | None
+                started_at: datetime | None
+                ended_at: datetime | None
+                last_active_at: datetime | None
+                context_tokens: int | None
+                turns: int
+                created_at: datetime
 
             class ChatMessage(BaseModel):
                 # `tool`: the gem used a tool. `text` is what its `chat.tool` frame said.
                 # `event`: an event one of the gem's watches caught. `text` is what its
-                # `chat.event` frame said.
-                role: Literal["user", "gem", "tool", "event"]
+                # `chat.event` frame said. `boss`: for a worker, a task its boss sent it.
+                role: Literal["user", "boss", "gem", "tool", "event"]
                 # A reply that was cut ends in "…".
                 text: str
                 at: datetime

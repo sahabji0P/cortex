@@ -27,6 +27,10 @@ whoever asked is told of the reset (`when_reset`), as the gem's watches are.
 Whoever asks is told each time a gem is let go after a reply, a call, a reset or a
 compaction (`when_settled`): what the gem would be sent next has changed.
 
+The user's time zone, as the app last sent it with a message or a call to the gem, is
+kept in memory (`time_zone`): a task the gem sends one of its workers gives the time in
+it. A restart forgets it: the time is then given in UTC until the app sends it again.
+
 Every reply in writing, and every call when it starts, checks first whether the
 conversation starts cold, and is sent it as the latest cold start has it sent (`sent`,
 see `cold_start.py`), and as the compaction in force has it sent: what came before its
@@ -86,9 +90,10 @@ class Message:
     """One message of a gem's conversation, as it is shown.
 
     An event the gem was told is a message of its own, `event`: it is not the user's.
+    Nor is a task a worker's boss sent it, `boss`.
     """
 
-    role: Literal["user", "gem", "tool", "event"]
+    role: Literal["user", "boss", "gem", "tool", "event"]
     text: str
     at: datetime
 
@@ -198,6 +203,8 @@ class ConversationEntityClass:
         self._resets: list[Callable[[ObjectId], Awaitable[None]]] = []
         # Told the key of each gem that is let go, and after what.
         self._settled: list[Callable[[str, Settled], None]] = []
+        # The user's time zone, as the app last sent it to each gem, by `gem_key`.
+        self._zones: dict[str, str] = {}
 
     def tell_results_with(self, quiet: Callable[[str], None]) -> None:
         """Who tells a gem's late results: `quiet` is given the gem's key when one comes in.
@@ -225,6 +232,15 @@ class ConversationEntityClass:
         """The gem is let go after `after`: tell whoever asked."""
         for told in self._settled:
             told(key, after)
+
+    def told_time_zone(self, key: str, zone: str | None) -> None:
+        """The app sent the user's time zone with a message or a call to the gem."""
+        if zone is not None:
+            self._zones[key] = zone
+
+    def time_zone(self, key: str) -> str | None:
+        """The user's time zone as the app last sent it to the gem, or None."""
+        return self._zones.get(key)
 
     def wake(self, key: str) -> None:
         """Tell the gem's late results and events that wait, if nothing holds it."""
@@ -321,7 +337,8 @@ class ConversationEntityClass:
                 shown.append(Message("event", stored.data.shown or "", stored.at))
             elif "role" in item:
                 if item["role"] == "user":
-                    shown.append(Message("user", item["content"], stored.at))
+                    by = "boss" if stored.data.source == "boss" else "user"
+                    shown.append(Message(by, item["content"], stored.at))
                 elif item["role"] == "assistant":
                     shown.append(Message("gem", item["content"], stored.at))
             # Stubs and cancels are stored with nothing to show.
@@ -593,7 +610,8 @@ class ConversationEntityClass:
         return lost
 
     def _forget_events(self, gem_id: ObjectId) -> None:
-        """A deleted gem's events go with its log: none is told."""
+        """A deleted gem's events go with its log: none is told. Its time zone goes too."""
+        self._zones.pop(str(gem_id), None)
         kept = self._kept.get(str(gem_id))
         if kept is not None:
             kept.events.take()

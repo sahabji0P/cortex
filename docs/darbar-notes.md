@@ -8,6 +8,7 @@ Things that came up while planning. One line each, as a reminder. Started 2026-1
 - Darbar: the common place, where gems meet and talk. Also the part every gem is told.
 - Home: a gem's own private place (its computer and files).
 - Bhandar: a gem's library of files.
+- Worker: a gem that does tasks for one gem in the background. That gem is its boss. Never "sub-agent".
 - Samvaad (proposed): the one ongoing conversation with a gem, by call or by chat.
 - Gyan Kosh (proposed): memory.
 - Granth (proposed): a long document a gem writes, kept in its Bhandar.
@@ -142,6 +143,16 @@ Things that came up while planning. One line each, as a reminder. Started 2026-1
 - The app shows a webhook's address and secret only when asked, from a route of its own. Never in the list.
 - Removing a watch does not remove the webhook at the sender: the gem does it if it has the tool, else the user.
 
+### Workers (decided 2026-11-30, see workers.md)
+
+- A worker is a gem config with a boss. Its log, cache, compaction and cost are a gem's.
+- One boss each. No calls, no watches, no workers, and it never talks to the user yet.
+- It keeps its context. Its boss picks continue, fresh or compact for each task.
+- The boss sees only the answer, as an event. The user sees everything.
+- At most 4 of a gem's workers work at once.
+- Built: send_worker, stop_worker, the answer as an event, the workers route, worker.changed.
+- Next: compact for a task, compacting a worker by itself past 150,000 tokens, workers(), worker_activity(), context_tokens.
+
 ### Watches: not ruled yet (the owner's to decide)
 
 - The fuse: a watch with more than 60 events in an hour is paused. Against a gem waking itself in a loop.
@@ -175,7 +186,8 @@ Things that came up while planning. One line each, as a reminder. Started 2026-1
 - Homes and the Darbar are part of the memory design too: what is private to a gem, what is common.
 - Proactivity beyond watches: a gem calling you first. Waking on an event is decided (see Watches).
 - Gem to gem samvaad, and several gems in one call.
-- Workers: a worker returns to its parent gem. A shared worker that is triggered is a new idea.
+- Workers several gems share, that a trigger starts: a new idea, after the first workers.
+- Talking to a worker yourself, or handing a conversation to one: a later pull request.
 - Vault: secrets per gem, and shared ones. The model never sees a secret.
 - Vault: a gem without a secret asks the gem that has it to do the job. The secret is not handed over.
 - Permissions: allow, ask or block, per gem and tool. Built so far: which gems, per connection and per tool. No "ask".
@@ -248,3 +260,5 @@ Things that came up while planning. One line each, as a reminder. Started 2026-1
 - Does a gem search again for a deferred tool it has not loaded? Seen once: Haiku 5.5 loaded only `read_notes`, then said it could not add notes.
 - A connection's result is cut at 20,000 characters. Is that the right number?
 - Cold start: short results are kept. Keep that guard, or expire every result?
+- Workers: does a gem wait for its worker's answer, or ask again? Is its last message a good answer?
+- Workers: the worker instructions, the answer's tag and the stop result are drafts, not ruled on.

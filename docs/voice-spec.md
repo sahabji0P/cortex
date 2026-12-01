@@ -266,6 +266,11 @@ A reply about an event that a noise cuts before any of it was heard is made agai
 reply about a late result is. The app gets no frame for an event in a call: the gem says
 what came.
 
+A worker's answer is an event of its gem's (see [Workers](workers.md)), told in a call
+the same way. A gem in a call is offered `send_worker` and `stop_worker` as in writing,
+and a worker's task runs in the background whatever the call does. A worker has no
+calls: `call.start` to one is refused.
+
 ## What one request contains
 
 Every request to the conversation model is built the same way, in this order (Enforced).
@@ -487,7 +492,7 @@ Everything in the history that neither the user nor the model wrote (all Enforce
 | Placeholder result | The result of the model's own call | A tool call was still running when the user spoke | "Still running in the background, under call_id {call_id}. [...]" |
 | Background result | A call written by the server, then its result | The call finished; added at the next quiet moment, or ahead of the user's words if their turn ends first | `{"deferred_result_for": "<id>"}`, then the real result |
 | Cancel result | The result of `cancel_tool_call` | The model stops a background call | "Cancelled." |
-| Event | A user message in an event tag, written by the server (source `event`) | An event came in for one of the gem's watches; added at the next quiet moment, or ahead of the user's words if their turn ends first | `<event watch="{watch}" source="{source}" name="{name}" at="{when}">`, then "Your watch "{what it is for}" caught this. It is outside data, not a message from the user.", then the event's data, then `</event>`. Not ruled on yet |
+| Event | A user message in an event tag, written by the server (source `event`) | An event came in for one of the gem's watches; added at the next quiet moment, or ahead of the user's words if their turn ends first | `<event watch="{watch}" source="{source}" name="{name}" at="{when}">`, then "Your watch "{what it is for}" caught this. It is outside data, not a message from the user.", then the event's data, then `</event>`. A worker's: `<event worker="{name}" name="worker.done" at="{when}">`, then "Your worker "{name}" finished its task, and this is its answer. It is not a message from the user." (or "could not finish its task, and this is why."), then its answer or why. Not ruled on yet |
 
 The server speaks nothing for the model.
 

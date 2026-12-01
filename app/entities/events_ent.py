@@ -54,7 +54,7 @@ class EventsEntityClass(EventSink):
         self._store = store
         # The events being kept now, by gem, watch and their own id: one delivered again
         # while the first is still being kept is not kept twice.
-        self._keeping: set[tuple[str, str, str]] = set()
+        self._keeping: set[tuple[str, str | None, str]] = set()
 
     async def arrived(self, event: GemEvent) -> bool:
         """An event has come in. Returns once it is stored, before the gem answers it.
@@ -66,7 +66,8 @@ class EventsEntityClass(EventSink):
 
         An event with its own id (`event_id`) is kept once: delivered again, as a source
         does when it tries again after a failure or a restart, it is passed over, and
-        False is returned. True means it was kept now.
+        False is returned. True means it was kept now. A worker's has no watch: it is
+        known by its own id alone.
         """
         key = str(event.gem_id)
         if not await self._gems.exists(key):

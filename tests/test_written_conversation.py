@@ -17,7 +17,7 @@ from app.entities.late_results import LateResults
 from app.entities.loop import ToolCall
 from app.entities.model import Item, ToolSpec, model_for
 from app.entities.tools import Tool, Toolbox
-from app.entities.written_ent import WrittenConversation, WrittenEvent
+from app.entities.written_ent import STOPPED, WrittenConversation, WrittenEvent
 
 
 def _delta(text: str) -> SimpleNamespace:
@@ -269,6 +269,28 @@ async def test_a_tool_still_running_at_a_cut_is_left_running_with_the_placeholde
     assert [entry.item for entry in conversation.added][3]["output"] == _PLACEHOLDER_OF_CALL_1
     # What it stands for is handed back with it, for whoever stores it.
     assert conversation.added[3].mark == "placeholder"
+
+
+async def test_a_reply_that_is_stopped_stops_its_tool_calls_with_it() -> None:
+    call = _call("Pune weather")
+    llm = _LLM([_delta("Let me look."), _starts(call), _completed(call)])
+    look_up = _LookUp(gate=asyncio.Event())
+    conversation = _conversation(llm, look_up)
+
+    async with asyncio.timeout(2), contextlib.aclosing(conversation.send("weather?")) as stream:
+        async for event in stream:
+            if event.type == "tool.call":
+                conversation.stop()
+        assert event.type == "cut"
+
+    # Nothing is left running, and no placeholder promises a result.
+    assert look_up.ended == ["cancelled"]
+    assert conversation.left_running == []
+    result = conversation.added[3]
+    assert result.item == {"type": "function_call_output", "call_id": "call_1", "output": STOPPED}
+    assert result.mark is None
+    # Written out, so a change of wording shows. THE OWNER HAS NOT RULED ON IT.
+    assert STOPPED == "Stopped before it finished: the task was stopped."
 
 
 async def test_a_tool_that_finished_before_the_cut_is_not_handed_back() -> None:

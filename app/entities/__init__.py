@@ -13,6 +13,7 @@ from app.entities.mcp_events_ent import McpEventsEntityClass
 from app.entities.providers_ent import ProviderEntityClass
 from app.entities.voice_ent import VoiceEntityClass
 from app.entities.watch_ent import Watch, WatchEntityClass
+from app.entities.worker_ent import WorkerEntityClass
 
 
 class EntitiesRegistry:
@@ -21,6 +22,10 @@ class EntitiesRegistry:
         """Initialize application entities."""
         # The gem list is shown in the order the gems were made.
         await adapter.DocDB.create_index(GemConfig, [("created_at", 1)], name="gems_created")
+        # A gem's workers are listed, the newest first.
+        await adapter.DocDB.create_index(
+            GemConfig, [("boss", 1), ("created_at", -1)], name="gems_workers"
+        )
         # A gem's log is read in order, whole or in pages, and no two entries share a
         # number. What the gem remembers is read from it by kind, in that same order.
         await adapter.DocDB.create_index(
@@ -70,6 +75,14 @@ class EntitiesRegistry:
         cls.Events = EventsEntityClass(
             gems=cls.Gems, conversations=cls.Conversations, store=cls.ConversationStore
         )
+        # A gem's workers. Their answers come in through the same sink as events, and
+        # chat runs their tasks, so it comes after.
+        cls.Workers = WorkerEntityClass(
+            gems=cls.Gems,
+            conversations=cls.Conversations,
+            store=cls.ConversationStore,
+            sink=cls.Events,
+        )
         # Run from the app's start (`start`) until it stops (`close`).
         cls.Watches = WatchEntityClass(
             docdb=adapter.DocDB,
@@ -89,6 +102,7 @@ class EntitiesRegistry:
             search=adapter.Parallel,
             connections=cls.Connections,
             watches=cls.Watches,
+            workers=cls.Workers,
         )
         # A gem's conversation is compacted as a reply in writing would be sent it.
         cls.Compaction = CompactionEntityClass(
@@ -112,14 +126,17 @@ class EntitiesRegistry:
             conversations=cls.Conversations,
             connections=cls.Connections,
             watches=cls.Watches,
+            workers=cls.Workers,
         )
         # A reset gem forgets what its watches were for, so they end with the reset.
         cls.Conversations.when_reset(cls.Watches.end_for)
 
     @classmethod
     async def resume(cls) -> None:
-        """Take up what was left waiting when the app last stopped: a gem's events."""
+        """Take up what was left waiting when the app last stopped: a gem's events, and
+        the tasks of its workers that a restart lost, which it is told of."""
         await cls.Events.resume()
+        await cls.Workers.resume()
 
 
 __all__ = ["EntitiesRegistry"]
