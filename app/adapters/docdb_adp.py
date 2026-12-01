@@ -1,4 +1,4 @@
-from collections.abc import Iterable, MutableMapping, Sequence
+from collections.abc import Iterable, Mapping, MutableMapping, Sequence
 from typing import Any, Literal, TypeVar
 
 from pydantic import BaseModel
@@ -29,9 +29,10 @@ class DocDBAdapterClass:
         )
         self._db: AsyncDatabase[Any] | None = None
 
-    async def initialize(self) -> None:
+    async def initialize(self, db_name: str | None = None) -> None:
+        """Connect to the configured database, or to the one named."""
         await self._client.aconnect()
-        self._db = self._client.get_database(settings.mongodb_db_name)
+        self._db = self._client.get_database(db_name or settings.mongodb_db_name)
 
     async def close(self) -> None:
         await self._client.aclose()
@@ -65,6 +66,26 @@ class DocDBAdapterClass:
             cursor = cursor.limit(limit)
         docs = await cursor.to_list(length=None)
         return [collection.model_validate(doc) for doc in docs]
+
+    async def documents(
+        self,
+        collection: type[BaseModel],
+        *,
+        filters: MutableMapping[str, Any],
+        sort: Iterable[tuple[str, Literal[-1, 1]]] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Documents exactly as they are stored, not read by their model: to copy them whole."""
+        cursor = self.db.get_collection(_collection_name(collection)).find(_translate_id(filters))
+        if sort:
+            cursor = cursor.sort([("_id" if f == "id" else f, d) for f, d in sort])
+        return await cursor.to_list(length=None)
+
+    async def insert_documents(
+        self, collection: type[BaseModel], documents: Sequence[Mapping[str, Any]]
+    ) -> None:
+        """Insert documents exactly as given, in order, in one request."""
+        if documents:
+            await self.db.get_collection(_collection_name(collection)).insert_many(documents)
 
     async def insert(self, data: _T) -> _T:
         await self.db.get_collection(_collection_name(data.__class__)).insert_one(
