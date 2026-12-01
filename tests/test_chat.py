@@ -921,6 +921,8 @@ async def test_a_reply_that_cannot_be_stored_ends_in_chat_error() -> None:
         (json.dumps({"text": "hi", "gem": "x"}), {"gem": "x"}),
         (json.dumps({"type": 7, "gem": "x"}), {"gem": "x"}),
         (json.dumps(["chat.send"]), {}),
+        # Nested too deep to be read: Python's own reader gives up with a RecursionError.
+        ("[" * 100_000, {}),
     ],
 )
 async def test_a_frame_that_cannot_be_read_gets_error_and_the_socket_stays_open(

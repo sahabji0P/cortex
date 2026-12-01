@@ -524,7 +524,9 @@ def _error(reason: str, frame: str | None) -> LinkModels.V1.Output.Error:
     they can be read, so the client can tell what was refused, and for which gem."""
     try:
         read: object = json.loads(frame) if frame is not None else None
-    except ValueError:
+    except (ValueError, RecursionError):
+        # Not JSON, or nested too deep for Python's reader (the frame's own model gives
+        # up on it with a ValidationError): the error goes out without the fields.
         read = None
     fields = cast("dict[str, object]", read) if isinstance(read, dict) else {}
     answers, gem = fields.get("type"), fields.get("gem")
