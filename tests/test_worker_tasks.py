@@ -639,3 +639,57 @@ async def test_a_look_at_a_worker_mid_tool_mid_text_and_idle_changes_nothing() -
         "The 9:10 and the 9:40.",
     ]
     assert world.client.of(worker.id)[-1] == ("chat.done", "Let me look. The 9:10 and the 9:40.")
+
+
+async def _answered(world: _World) -> None:
+    """Wait until every task has run and its boss has been told, or not."""
+    await _until(lambda: not world.workers._chores)
+
+
+@pytest.mark.parametrize("how", ["stop", "reset"])
+async def test_a_task_stopped_while_its_answer_is_stored_is_told_by_no_event(
+    how: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = await _world(
+        boss=[_send_worker("Find the train times."), _said("Asked.")],
+        worker=[_said("The 9:10.")],
+    )
+    boss = world.boss.id
+    stored = world.conversations.stored
+    holding, gate = asyncio.Event(), asyncio.Event()
+
+    async def held(gem_id: ObjectId) -> None:
+        # The worker's answer is written, and is being stored.
+        if gem_id != boss and world.worker_model.requests:
+            holding.set()
+            await gate.wait()
+        await stored(gem_id)
+
+    monkeypatch.setattr(world.conversations, "stored", held)
+    world.chat.send(str(boss), "Trains?", world.client.deliver)
+    await _until(holding.is_set)
+    await _quiet(world, boss)
+    worker = await world.worker()
+
+    # Its boss stops it, or is reset, with nothing left of its turn to cut.
+    if how == "stop":
+        stopping = asyncio.create_task(
+            world.tools().run("stop_worker", json.dumps({"worker": "reader"}), show=print)
+        )
+        running = world.workers._working[str(worker.id)]
+        await _until(lambda: running.stopped)
+    else:
+        await world.conversations.reset(str(boss))
+    gate.set()
+    if how == "stop":
+        assert await stopping == "Stopped reader. What it did so far stays with it."
+    await _answered(world)
+    await _quiet(world, boss, worker.id)
+
+    worker_log = await world.log(worker.id)
+    assert [e["outcome"] for e in worker_log if e["kind"] == "turn.closed"] == ["finished"]
+    boss_log = await world.log(boss)
+    assert ("gem.reset" in [e["kind"] for e in boss_log]) == (how == "reset")
+    assert not [e for e in boss_log if e["kind"] == "event.came"]
+    assert await world.store.pending_events(boss) == []
+    assert len(world.boss_model.requests) == 2

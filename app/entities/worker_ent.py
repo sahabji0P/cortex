@@ -541,13 +541,14 @@ class WorkerEntityClass:
 
     async def _answer(self, running: _Running, task: Task, worked: Worked) -> None:
         """Tell the boss its worker's answer, or why it has none. A task stopped by its
-        boss, or by its boss's reset, is told by no event."""
+        boss, or by its boss's reset, is told by no event: even one that was stopped
+        when its answer was already written, while it was stored."""
+        if running.stopped:
+            return
         if worked.outcome == "done":
             name, data = "worker.done", worked.text
         elif worked.outcome == "failed":
             name, data = "worker.failed", worked.text
-        elif running.stopped:
-            return
         else:
             name, data = "worker.failed", running.why or _RESET
         await self._tell_boss(task.boss.id, task.worker, name, data, worked.turn)
