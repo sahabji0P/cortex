@@ -226,3 +226,26 @@ async def test_a_restart_takes_up_nothing_of_a_deleted_gem() -> None:
     assert (await conversations.log_page(str(worker.id)))[0] == worker_log
     assert (await conversations.log_page(str(before.boss.id)))[0] == boss_log
     gate.set()
+
+
+async def test_a_worker_deleted_while_it_works_has_its_task_written_down_as_cut() -> None:
+    gate = asyncio.Event()
+    world = await _world(
+        boss=[_send_worker("Find the train times."), _said("Asked."), _said("It was deleted.")],
+        worker=[[_delta("Looking"), gate]],
+    )
+    world.chat.send(str(world.boss.id), "Trains?", world.client.deliver)
+    await _until(lambda: len(world.worker_model.requests) == 1)
+    worker = await world.worker()
+
+    await _service(world).delete_gem(str(worker.id))
+    await _until(lambda: len(world.boss_model.requests) == 3)
+    await _quiet(world, world.boss.id, worker.id)
+    await world.conversations.log.written()
+
+    # Its log is kept, its turn closed: what it had written so far stays with it.
+    closed = [e for e in await world.log(worker.id) if e["kind"] == "turn.closed"]
+    assert [(e["turn"], e["outcome"]) for e in closed] == [(1, "cut")]
+    assert await world.conversations.messages(str(worker.id)) != []
+    [came] = [e for e in await world.log(world.boss.id) if e["kind"] == "event.came"]
+    assert (came["name"], came["data"]) == ("worker.failed", "It was deleted before it finished.")
