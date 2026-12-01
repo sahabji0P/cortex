@@ -1547,3 +1547,108 @@ async def test_every_socket_is_told_when_a_gems_context_changes(
     assert watching.chat() == []
     await _close(watching, linked)
     await _close(setup.socket, setup.linked)
+
+
+async def _told_after(
+    setup: Any, send: Any, *, last: str, count: int = 1
+) -> tuple[list[str], list[dict[str, Any]]]:
+    """Send with `send` on a socket that hears of contexts, until `count` frames of type
+    `last` have come. Returns whom the context entity told, and the socket's frames."""
+    setup.compactions = await _compactions(setup)
+    told, listener = _listening(setup.compactions)
+    socket, linked = await _open(
+        LinkServiceV1Class(setup.chat, setup.service().call, compactions=setup.compactions)
+    )
+    send(socket)
+    await socket.until(last, count)
+    await _quiet(setup.compactions)
+    setup.compactions.ignore(listener)
+    frames = list(socket.frames)
+    await _close(socket, linked)
+    return told, frames
+
+
+@pytest.mark.parametrize(
+    "refused",
+    ["missing", "not an id", "unreadable", "no key", "in a call", "a worker", "blank"],
+)
+async def test_no_context_changed_follows_a_message_refused_before_it_was_taken_up(
+    refused: str,
+) -> None:
+    setup = await _chat(model="Haiku 5.5" if refused == "no key" else "6 Luna")
+    gem_id = str(setup.gem.id)
+    if refused == "missing":
+        gem_id = str(ObjectId())
+    elif refused == "not an id":
+        gem_id = "not-an-id"
+    elif refused == "unreadable":
+        [document] = setup.docdb.collections["Gems"]
+        document["version"] = 99
+    elif refused == "in a call":
+        setup.conversations.gem(gem_id).call = cast("Any", SimpleNamespace())
+    elif refused == "a worker":
+        gem_id = str((await setup.gems.create_worker(setup.gem, "Helper")).id)
+    text = " \x1c\x1d\x1e\x1f\n" if refused == "blank" else "hello"
+
+    told, frames = await _told_after(
+        setup,
+        lambda socket: socket.send(gem_id, text),
+        last="error" if refused == "blank" else "chat.error",
+    )
+
+    assert told == []
+    assert [f for f in frames if f["type"] == "context.changed"] == []
+    assert setup.llm.requests == []
+
+
+async def test_context_changed_follows_a_reply_done_cut_or_failed_once_taken_up() -> None:
+    pause = asyncio.Event()
+    setup = await _chat(
+        _said("One."),
+        [_delta("Cut "), pause],
+        _said("Three."),
+        [_delta("Half "), SimpleNamespace(type="error", message="boom")],
+    )
+    gem_id = str(setup.gem.id)
+
+    # Each is answered in turn: the second is cut by the third, and the fourth fails
+    # part-way, after its message was stored.
+    async def go(socket: Any) -> None:
+        socket.send(gem_id, "message 1")
+        await socket.until("chat.done")
+        socket.send(gem_id, "message 2")
+        await socket.until("chat.text", 2)
+        socket.send(gem_id, "message 3")
+        await socket.until("chat.done", 2)
+        socket.send(gem_id, "message 4")
+
+    started: list[asyncio.Task[None]] = []
+    told, frames = await _told_after(
+        setup, lambda socket: started.append(asyncio.create_task(go(socket))), last="chat.error"
+    )
+    await asyncio.gather(*started)
+
+    assert [f["type"] for f in frames if f["type"] in ("chat.done", "chat.cut", "chat.error")] == [
+        "chat.done",
+        "chat.cut",
+        "chat.done",
+        "chat.error",
+    ]
+    assert told == [gem_id] * 4
+    assert [f for f in frames if f["type"] == "context.changed"] == [
+        {"type": "context.changed", "gem": gem_id}
+    ] * 4
+
+
+async def test_context_changed_follows_a_reply_that_could_not_be_stored() -> None:
+    # What the gem would be sent next may have changed: the reply began, and a part of
+    # it may be stored.
+    setup = await _chat(_said("Hi."))
+    setup.docdb.breaks_after = 0
+    gem_id = str(setup.gem.id)
+
+    told, _ = await _told_after(
+        setup, lambda socket: socket.send(gem_id, "hello"), last="chat.error"
+    )
+
+    assert told == [gem_id]
