@@ -63,7 +63,7 @@ __all__ = [
 ]
 
 # The version of the config's shape. Raise it when a field is added, renamed or changed.
-GEM_CONFIG_VERSION = 4
+GEM_CONFIG_VERSION = 5
 
 # The models a gem can be answered by: the same names a call accepts.
 type GemModelName = ModelName
@@ -200,11 +200,17 @@ def _version_3_to_4(document: dict[str, Any]) -> dict[str, Any]:
     return {"boss": None, **document}
 
 
+def _version_4_to_5(document: dict[str, Any]) -> dict[str, Any]:
+    """Version 5 added `deleted_at`: a config stored before it is of a gem not deleted."""
+    return {"deleted_at": None, **document}
+
+
 # One step per version: the step under key N takes a document from version N to N + 1.
 _UPGRADES: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     1: _version_1_to_2,
     2: _version_2_to_3,
     3: _version_3_to_4,
+    4: _version_4_to_5,
 }
 
 
@@ -261,6 +267,8 @@ class GemConfig(BaseModel):
     speech_speed: GemSpeechSpeed = 1.0
     # For a worker, the id of the gem it works for. None for a gem. Never changed.
     boss: str | None = None
+    # When the gem was deleted, and kept. None for a gem that is not deleted.
+    deleted_at: UtcDatetime | None = None
     created_at: UtcDatetime
     updated_at: UtcDatetime
 

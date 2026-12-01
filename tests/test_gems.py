@@ -412,6 +412,18 @@ def test_a_version_3_config_is_a_gem_and_no_worker() -> None:
     assert gem.instructions == "A patient tutor."
 
 
+def test_a_version_4_config_is_of_a_gem_not_deleted() -> None:
+    document = _stored(version=4, instructions="A patient tutor.")
+
+    upgraded = upgrade_gem_document(document)
+    gem = GemConfig.model_validate(document)
+
+    assert upgraded == {**document, "version": 5, "deleted_at": None}
+    assert gem.version == GEM_CONFIG_VERSION
+    assert gem.deleted_at is None
+    assert gem.instructions == "A patient tutor."
+
+
 # ---- workers
 
 
@@ -529,7 +541,7 @@ async def test_a_gem_has_no_say_in_when_it_is_compacted() -> None:
     patch = GemsModels.V1.Input.UpdateGem.model_validate({"compaction": "never", "name": "Two"})
     changed = await service.update_gem(made.id, patch)
 
-    assert GEM_CONFIG_VERSION == 4
+    assert GEM_CONFIG_VERSION == 5
     assert "compaction" not in changed.model_dump()
     assert changed.name == "Two"
     assert "compaction" not in GemConfig.model_validate(_stored(compaction="never")).model_dump()
