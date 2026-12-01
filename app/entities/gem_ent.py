@@ -21,6 +21,7 @@ it (`or_deleted`); everything else takes it for a gem that is not there, and its
 free again.
 """
 
+import asyncio
 import logging
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
@@ -344,6 +345,15 @@ class GemEntityClass:
         self._deleting: list[Callable[[ObjectId], None]] = []
         # Told the boss's id and the worker's of each worker saved or deleted.
         self._workers_changed: list[Callable[[str, str], None]] = []
+        # One for each gem, by its id: see `lock`.
+        self._locks: dict[str, asyncio.Lock] = {}
+
+    def lock(self, gem_id: str) -> asyncio.Lock:
+        """The gem's lock. A delete holds it, and so does whatever makes a worker or a
+        watch for the gem, from its check that the gem is there until it is made: so
+        either the delete finds it, or it finds the gem deleted. A worker's is its boss's.
+        """
+        return self._locks.setdefault(gem_id, asyncio.Lock())
 
     def when_deleted(self, told: Callable[[ObjectId], None]) -> None:
         """Tell `told` each gem that is deleted, so nothing runs it, nor keeps it in memory.
@@ -575,15 +585,17 @@ class GemEntityClass:
         found = _gem_id(gem_id)
         # Read first, as the gem is: whose worker it is, whether or not it can be read.
         boss = await self._boss_of(found)
-        workers = await self.workers_of(str(found))
-        # One time for the gem and its workers: those deleted with it are told apart by it.
-        now = datetime.now(UTC)
-        if not await self._mark_deleted(found, now):
-            raise NotFoundError("Gem")
-        for worker in workers:
-            if await self._mark_deleted(worker.id, now):
-                self._told_deleted(worker.id)
-        self._told_deleted(found)
+        async with self.lock(boss or str(found)):
+            workers = await self.workers_of(str(found))
+            # One time for the gem and its workers: those deleted with it are told apart
+            # by it.
+            now = datetime.now(UTC)
+            if not await self._mark_deleted(found, now):
+                raise NotFoundError("Gem")
+            for worker in workers:
+                if await self._mark_deleted(worker.id, now):
+                    self._told_deleted(worker.id)
+            self._told_deleted(found)
         if boss is not None:
             for told in self._workers_changed:
                 told(boss, str(found))

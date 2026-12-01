@@ -334,8 +334,6 @@ class WorkerEntityClass:
         self._compactions: Compactions | None = None
         # Each worker that works now, by its id.
         self._working: dict[str, _Running] = {}
-        # One for each boss: what its workers are, and which work, is decided under it.
-        self._locks: dict[str, asyncio.Lock] = {}
         self._listeners: set[Listener] = set()
         # Running a task, and telling listeners, run on their own.
         self._chores: set[asyncio.Task[None]] = set()
@@ -441,7 +439,9 @@ class WorkerEntityClass:
         if self._run is None:
             raise RuntimeError("no task can be run here")
         key = str(boss.id)
-        async with self._lock(key):
+        # The boss's lock, which its delete holds too: a worker is made and its task
+        # started for a boss that is still a gem, and then its delete finds the worker.
+        async with self._gems.lock(key):
             if not await self._gems.is_gem(key):
                 # A reply that runs on after its gem was deleted makes no worker.
                 return _BOSS_DELETED
@@ -743,9 +743,6 @@ class WorkerEntityClass:
         """Tell every listener that one of the boss's workers changed, without waiting."""
         for listener in list(self._listeners):
             self._chore(_quietly(listener, boss, worker))
-
-    def _lock(self, boss: str) -> asyncio.Lock:
-        return self._locks.setdefault(boss, asyncio.Lock())
 
     def _chore(self, work: Coroutine[Any, Any, None]) -> None:
         chore = asyncio.create_task(work)
