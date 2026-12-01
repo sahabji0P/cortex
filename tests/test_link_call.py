@@ -299,7 +299,7 @@ async def test_a_call_carries_audio_and_events_both_ways_and_ends_on_call_end() 
 
     assert conversation.audio == [b"\x01\x02", b"\x03\x04"]
     assert socket.frames == [
-        {"type": "link.ready", "version": 9},
+        {"type": "link.ready", "version": 10},
         {"type": "call.ready"},
         {"type": "call.user.final", "text": "hello"},
         b"\x05\x06",
@@ -584,7 +584,12 @@ async def test_a_call_start_while_a_call_is_open_or_opening_gets_error_and_the_c
     await _eventually(lambda: conversation.audio == [b"\x01"])
 
     assert [first for first, _, _ in setup.voice.asked] == [None]
-    assert socket.frame("error")["text"] == "a call is already open"
+    assert socket.frame("error") == {
+        "type": "error",
+        "text": "a call is already open",
+        "answers": "call.start",
+        "gem": str(setup.gem.id),
+    }
     assert conversation.closed == 0
     await _close(socket, linked)
 

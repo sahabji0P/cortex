@@ -100,7 +100,8 @@ class LinkModels:
                 # 8: a gem whose context changed is told (`context.changed`).
                 # 9: a gem's workers: their tasks stream (`chat.task`), and a change to
                 # one is told (`worker.changed`).
-                version: Literal[9] = 9
+                # 10: an `error` names the frame it answers (`answers`) and its gem.
+                version: Literal[10] = 10
 
             class LogEntry(BaseModel):
                 """One entry of a gem's log, as it is written down, for a socket that watches it.
@@ -210,7 +211,16 @@ class LinkModels:
                 text: str
 
             class Error(BaseModel):
-                """A frame the backend could not read. The socket stays open."""
+                """A frame the backend could not read, or refused before any gem was
+                involved. The socket stays open.
+
+                `answers` is the `type` of the frame it answers, and `gem` the gem's id
+                as that frame spelled it, each when it could be read: left out otherwise.
+                """
 
                 type: Literal["error"] = "error"
                 text: str
+                answers: str | None = Field(
+                    default=None, exclude_if=lambda answers: answers is None
+                )
+                gem: str | None = Field(default=None, exclude_if=lambda gem: gem is None)

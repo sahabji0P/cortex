@@ -125,6 +125,10 @@ class ChatTurn:
         self.worked: Worked | None = None
         # The task answering it. Kept so it is not lost while it runs.
         self.task: asyncio.Task[None] | None = None
+        # Set once the turn is taken up: from then on it may add to the gem's
+        # conversation, so what the gem would be sent next may have changed. A turn
+        # refused before that changes nothing.
+        self.taken_up = False
         # For a reply with no message: the client it is being written for. A reply to a
         # message is cut by whoever sent it. This one nobody asked for, so it is cut
         # when that client is known to have gone (see `ChatEntityClass.left`).
@@ -301,6 +305,7 @@ class ChatEntityClass:
             # them to the next.
             kept = self._conversations.gem(key)
             results = [] if turn.was_cut else kept.late.take()
+            turn.taken_up = True
             history, _ = await self._load(ready.gem.id, results, events=not turn.was_cut)
             await self._write(
                 turn, key, ready, history, text, at, gem_id, deliver, time_zone=time_zone
@@ -348,6 +353,7 @@ class ChatEntityClass:
                 worked = Worked("failed", ready, None)
                 await _teller(key, deliver)("chat.error", ready)
                 return
+            turn.taken_up = True
             history, _ = await self._load(ready.gem.id, [], events=False)
             worked = await self._write(
                 turn,
@@ -533,14 +539,20 @@ class ChatEntityClass:
         return gem_toolbox(gem.tools, self._search, late.tool, history, connected, native)
 
     def _release(self, turn: ChatTurn, key: str) -> None:
-        """A reply is stored and its last frame sent: free the gem's slot."""
+        """A reply is stored and its last frame sent: free the gem's slot.
+
+        Whoever asked is told the gem settled only if the turn was taken up: one refused
+        before that, as for a gem that is not there or a model with no key, stored
+        nothing.
+        """
         turn.over.set()
         kept = self._conversations.gem(key)
         if kept.writer is turn:
             kept.writer = None
         # Results that came in while it was written are told now.
         self._tell_when_quiet(key)
-        self._conversations.settled(key, "reply")
+        if turn.taken_up:
+            self._conversations.settled(key, "reply")
         self._conversations.let_go(key)
 
     def joined(self, deliver: Deliver) -> None:
@@ -607,6 +619,7 @@ class ChatEntityClass:
                 kept.events.take()
                 return
             gem_oid = ObjectId(key)
+            turn.taken_up = True
             history, events = await self._load(gem_oid, results, events=True)
             if await self._conversations.gone(gem_oid):
                 return  # deleted while they were stored

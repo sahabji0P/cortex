@@ -10,7 +10,7 @@ router = APIRouter(prefix="/v1/link", tags=["link"])
 async def link(websocket: WebSocket, service: LinkServiceRegistry.V1) -> None:
     """The app's standing socket. It carries written chat with the gems, and calls.
 
-    The server sends `{"type": "link.ready", "version": 7}` once it is open.
+    The server sends `{"type": "link.ready", "version": 10}` once it is open.
 
     Chat: send `{"type": "chat.send", "gem": <id>, "text": ...}` to write to a gem: a
     reply still being written to that gem is cut first. The reply comes as `chat.text`
@@ -29,7 +29,8 @@ async def link(websocket: WebSocket, service: LinkServiceRegistry.V1) -> None:
     `call.failed`; or, if it never opened, `call.refused` or `call.failed`, or
     `call.ended` if it was hung up while it opened.
 
-    A frame that cannot be read gets `{"type": "error", "text": ...}`, and the socket
-    stays open. See `docs/chat-contract.md`.
+    A frame that cannot be read gets `{"type": "error", "text": ...}`, with the frame's
+    `type` as `answers` and its `gem` where they can be read, and the socket stays open.
+    See `docs/chat-contract.md`.
     """
     await service.link(websocket)
