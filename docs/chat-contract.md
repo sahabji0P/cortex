@@ -553,7 +553,7 @@ Every other kind is something that happened. No model is ever sent them.
 | `watch.added` | `watch`, `source`, `about` | The gem made a watch (see [Watches](#watches)). `watch` is its id, `source` is `mcp`, `webhook` or `timer`, and `about` what it is for, in the gem's words. No turn. Never its address or secret |
 | `watch.removed` | `watch`, `by` | A watch was removed: `by` is `gem` (with its `unwatch` tool) or `user` (in the app, or when the gem was reset). No turn. A deleted gem's watches go with its log, and write nothing |
 | `gem.reset` | none | The user reset the gem (see [`POST /v1/gems/{gem_id}/reset`](#post-v1gemsgem_idreset)). No turn. The gem knows nothing from before it: its conversation is the remembered entries after the latest one |
-| `turn.opened` | `by`, `mode` | A reply was asked for. `by` is `user`, `gem` (the gem speaks first in a call) `background_result` (results of calls that went on in the background are to be told, with nothing new from the user) or `event` (events that came in are to be told, with nothing new from the user; when results and events are told together, `event`). `mode` is `call` or `chat`. An older log may also hold `by` `compaction`: a compaction written as a turn of its own (see [A compaction](#a-compaction)) |
+| `turn.opened` | `by`, `mode`, `cause` | A reply was asked for. `by` is `user`, `gem` (the gem speaks first in a call) `background_result` (results of calls that went on in the background are to be told, with nothing new from the user) or `event` (events that came in are to be told, with nothing new from the user; when results and events are told together, `event`). `mode` is `call` or `chat`. `cause` says which ones opened it: `events`, the `seq` of the `event.came` of each event told, and `calls`, the `call_id` of each call whose result is told (the call its stub `delivers`, not the stub's own). Each is there only when it has one: told together, both are. In a call, a reply made again because the first was cut off unheard names what the first told, and any that came in since; its `by` is picked from what came in since alone, so `cause` can hold `events` under `by` `background_result`: read every key it has, whatever `by` says. A turn `by` `user` or `gem` has no `cause`, whatever it tells. An older log may also hold `by` `compaction`: a compaction written as a turn of its own (see [A compaction](#a-compaction)) |
 | `cache.cold` | `reason`, `before` | The conversation starts cold: from here on, long tool results before `before` are sent expired (see [A cold start](#a-cold-start)). `reason` is `settings` (the model, the instructions or the tools changed), `compaction` (the conversation was compacted since the last request that is not a compaction's own) or `quiet` (the provider's cache is taken to have gone). `before` is the `seq` of the last `request.sent` before it. No turn. Written just after the `settings.changed` it follows, if any: in writing before the reply's `turn.opened`, in a call before the call's first line. A `settings` one may follow none, when the change was written inside a compaction |
 | `event.came` | `watch_id`, `source`, `name`, `about`, `data`, `happened_at`, `event_id` | An event came in for one of the gem's watches (see [An event](#an-event)). No turn. `watch_id` is the watch that caught it. `source` is where it came from: `mcp`, `webhook` or `timer` (not who wrote it, as on what the gem remembers). `name` is what happened, as its source names it, or `watch.failing`, `watch.paused`, `watch.recovered` or `watch.ended` when it is the watch's own: its state changed, or the user removed it (see [Watches](#watches)). `about` is what the watch is for, in the gem's words. `data` is what happened, as text, cut to 20,000 characters (empty for a timer and for `watch.recovered`). `happened_at` is when it happened, by its source, or when it came in. `event_id` is the source's own id for it, or null: an event whose watch and `event_id` are already written down is not written again, so a source that delivers it again does not wake the gem twice. Like a `gem.reset`, it is never lost: it is stored before the event counts as come in |
 | `compaction.started` | none | A compaction began (see [A compaction](#a-compaction)). No turn. Its `seq` is the compaction's id, which its other entries name in `compaction` |
@@ -806,10 +806,12 @@ next turn, as an `event.received` whose `delivers` is that entry's `seq`:
 - **In writing, woken by it**: the `event.received` entries have no turn, and are stored
   before the `turn.opened` (`by` `event`) of the reply that tells them, after any
   background results told with them, and after a `chat-line` if a call came before.
+  That `turn.opened` names each event in `cause.events`, by its `event.came`.
 - **In writing, with a message**: before the turn's `user.said`, with no turn, and the
   turn is `by` `user`.
 - **In a call**: in the turn that tells them, after its `turn.opened` and ahead of what
-  the user said in it, or in a turn `by` `event` when the call was quiet.
+  the user said in it, or in a turn `by` `event` when the call was quiet, which names
+  them in `cause.events` as in writing.
 
 Events that came in while a turn ran are all told in the next one. The events waiting are
 the `event.came` entries since the latest `gem.reset` that no `event.received`
@@ -851,7 +853,8 @@ late it is written. A client can draw it as a lane of its own.
     In a call they carry the turn of the reply that tells them, after its `turn.opened`
     and ahead of what the user said in that turn. In writing they are stored before that
     reply's `turn.opened`, with no turn, and no reply may follow them: when no socket is
-    there to be told, or a new message came first.
+    there to be told, or a new message came first. A reply woken to tell it names the
+    call in its `turn.opened`'s `cause.calls`.
   - **cancelled**: the gem stopped it with `cancel_tool_call`, or the backend did, as
     when what the reply or call added could not be stored. If it was still running, its
     `tool.done` has `outcome` `cancelled` and no `result`. If it had ended already, its
@@ -900,7 +903,7 @@ A search cut in writing, which ends later and is told in a reply of its own, as 
 | 17 | `tool.done` | 1 | `call_1`, `outcome` `done`, `background` true, `result` |
 | 18 | `tool.called` | null | `source` `background-result`, `delivers` `call_1` |
 | 19 | `tool.result` | null | `source` `background-result`, `delivers` `call_1`, the same result |
-| 20 | `turn.opened` | 3 | `by` `background_result` |
+| 20 | `turn.opened` | 3 | `by` `background_result`, `cause` `{"calls": ["call_1"]}` |
 | 21 | `request.sent` | 3 | `request` 3, `count` 8 |
 | 22 | `request.done` | 3 | |
 | 23 | `gem.said` | 3 | what it found |

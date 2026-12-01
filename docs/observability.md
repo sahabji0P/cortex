@@ -25,6 +25,7 @@ it. Every kind of entry and its fields are in
 - **How did a reply end?** `finished`, `cut` or `failed`, with the error.
 - **What became of a tool call?** Started, then done; or sent to the background when its
   reply was cut, then done, then delivered to the gem, cancelled, or lost to a restart.
+  The turn a delivered result opens names the call in `cause`.
 - **Who ran a web search?** Each try is a `search.ran`, written as it ends: the service
   (`openai`, OpenAI's own built-in search, or `parallel`), the model that ran OpenAI's,
   how it went and why it failed, how long it took, and how many sources it gave. A
@@ -37,7 +38,8 @@ it. Every kind of entry and its fields are in
 - **What woke the gem?** An event a watch caught is written down as it comes in
   (`event.came`), with all that is known of it, and again when the gem is told it
   (`event.received`, which names the first by its `seq`). The turn it woke opens `by`
-  `event`. One written down and never told is still waiting.
+  `event`, and names it by that `seq` in `cause`. One written down and never told is
+  still waiting.
 - **When was the conversation summed up, and what did that cost?** A compaction is no
   turn: it runs from `compaction.started`, whose `seq` is its id, to `compaction.ended`
   (`done`, `failed` or `cut`), and every entry between that is its own names it
@@ -88,7 +90,7 @@ seq turn kind               of note
  20  1   tool.done          call_1, done in the background, with its result
  21  -   tool.called        a stub that delivers call_1's result
  22  -   tool.result        the result
- 23  3   turn.opened        by background_result
+ 23  3   turn.opened        by background_result, cause call_1
  24  3   request.sent       request 3, sent 9 items
  25  3   request.done       "It is sunny in Pune."
  26  3   gem.said           "It is sunny in Pune."

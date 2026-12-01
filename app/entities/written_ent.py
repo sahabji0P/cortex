@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal
 
-from app.entities.gem_log import Recording, TurnRecord
+from app.entities.gem_log import Cause, Recording, TurnRecord
 from app.entities.history import (
     Added,
     Mode,
@@ -178,12 +178,13 @@ class WrittenConversation:
         *,
         at: datetime | None = None,
         woken_by: Literal["background_result", "event"] = "background_result",
+        cause: Cause | None = None,
     ) -> AsyncGenerator[WrittenEvent]:
         """Send a message and yield its reply as it is written, ending with `done` or `cut`.
 
         With `text` None, no message is sent: the reply is written from the history as it
         stands, as when a late search result is to be told, or an event. `woken_by` says
-        which, for the gem's log.
+        which, and `cause` which ones, for the gem's log.
 
         The message joins the history as it is sent, after a line that gives the time
         if one is due. `at` is when it was sent, if not now. Nothing happens until the
@@ -206,7 +207,7 @@ class WrittenConversation:
                 self._add(time_line(self._time.zone, at))
                 self._time = TimeTold(self._time.zone, at)
         # A reply with no message is written to tell a late result, or an event.
-        turn = self._record.turn(woken_by if text is None else "user")
+        turn = self._record.turn(woken_by, cause) if text is None else self._record.turn("user")
         if text is not None:
             # Final as it stands, so it joins the history now, whatever the reply does.
             self._add(said(text, at, turn.number))

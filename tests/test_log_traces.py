@@ -352,6 +352,9 @@ async def test_a_search_left_running_at_a_cut_ends_later_and_its_result_is_told(
     assert ended["seconds"] >= 0
     delivered = [e for e in _remembered(log) if e.get("delivers")]
     assert [e["delivers"] for e in delivered] == [call_id, call_id]
+    # The turn that tells it names the call it delivers, not the stub's own id.
+    opened = _of(log, "turn.opened")
+    assert [turn.get("cause") for turn in opened] == [None, None, {"calls": [call_id]}]
     # It ended in the background, so its result is written where it ended, and again
     # where the gem was given it: the one thing the log holds twice.
     assert delivered[1]["item"]["output"] == ended["result"]
@@ -778,6 +781,8 @@ async def test_a_search_that_goes_to_the_background_in_a_call_is_told_with_the_n
     assert delivered[1]["item"]["output"] == ended["result"]
     second = [e["kind"] for e in log if e["turn"] == 2]
     assert second[:4] == ["turn.opened", "tool.called", "tool.result", "user.said"]
+    # The user opened that turn, though it tells the result: it names no cause.
+    assert all("cause" not in turn for turn in _shown(log, "turn.opened"))
     await _sent_is_what_the_model_was_given(world.conversations, world.gem.id, world.llm.requests)
 
 
@@ -811,6 +816,8 @@ async def test_a_result_that_comes_when_nothing_is_said_is_told_in_a_turn_of_its
         (2, "user"),
         (3, "background_result"),
     ]
+    # Only the turn the result opened names it, by the call the model made.
+    assert [turn.get("cause") for turn in opened] == [None, None, {"calls": ["call_1"]}]
     assert [(e["kind"], e["turn"]) for e in log if e["kind"] in _LIFE] == [
         ("tool.started", 1),
         ("tool.backgrounded", 1),
