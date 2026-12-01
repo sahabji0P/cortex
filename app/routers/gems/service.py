@@ -134,6 +134,9 @@ class GemsServiceV1Class:
 
     async def reset_gem(self, gem_id: str) -> None:
         await self.conversations.reset(gem_id)
+        if self._connections is not None:
+            # It knows nothing of a call a connection refused before: no sign-in wakes it.
+            await self._connections.forget_refusals(gem_key(gem_id))
 
     async def compact_gem(self, gem_id: str) -> GemsModels.V1.Output.Compacted:
         compacted = await self.compactions.compact(gem_id)

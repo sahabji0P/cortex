@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Response
 from fastapi.responses import HTMLResponse
 
-from app.entities.connection_ent import SIGN_IN_CALLBACK_PATH
+from app.entities.connection_ent import SIGN_IN_CALLBACK_PATH, SIGN_IN_START_PATH
 from app.routers.connections.models import ConnectionsModels
 from app.routers.connections.service import ConnectionsServiceRegistry
 
@@ -61,6 +61,15 @@ async def begin_sign_in(
     in without one. A 502 if the server's sign-in cannot be found or used.
     """
     return await service.begin_sign_in(connection_id)
+
+
+# The link a gem gives the user to sign in with: opened in the browser, it begins a new
+# sign-in and sends the browser on to the server's, so it never runs out. A page says
+# why not, or that the connection is signed in to already.
+@router.get(SIGN_IN_START_PATH.removeprefix(router.prefix), response_class=HTMLResponse)
+async def start_sign_in(connection_id: str, service: ConnectionsServiceRegistry.V1) -> Response:
+    """Send the browser to the server's sign-in, or a page saying why not."""
+    return await service.start_sign_in(connection_id)
 
 
 # Where the user's browser comes back after a sign-in. It is a route on this backend,

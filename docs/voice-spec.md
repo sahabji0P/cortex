@@ -72,7 +72,10 @@ mic ─▶ speech to text ─▶ conversation ─▶ model ─▶ text to speech
   change. A call of one, when the pass cannot be renewed, gets
   "This tool needs the user to sign in to {connection name} again." (or "... to sign in
   to {connection name}." if it was never signed in) as its result within seconds,
-  never waiting on the user, so the gem can tell the user why.
+  never waiting on the user, so the gem can tell the user why. The result carries a
+  link to sign in, and says that in a call the link is not read out: the gem tells the
+  user to sign in from Connections in Cortex. When the user has signed in, the gem is
+  told `connection.signed_in` as an event, at the next moment the call is quiet.
 - **A line says the user has called.** (Enforced) The instructions are the same in a
   call and in writing, so a line in the history is what tells the model the conversation
   is spoken. Every call opens with it, whatever the stored conversation ends in: a call

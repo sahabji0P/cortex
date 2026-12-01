@@ -4,9 +4,10 @@ conversation.
 
 A gem can watch things (see `gem_event.py`). Whatever the source, an event that comes in
 is handed here (`arrived`), and this is the `EventSink` every source hands its events
-to. It is written down in the gem's log at once (`event.came`), and only once it is
-stored is the source told it is kept. Then it waits for the gem (see
-`pending_events.py`):
+to. So does a gem's worker, for its answers, and a connection, for a sign-in told to
+the gems whose calls it refused. It is written down in the gem's log at once
+(`event.came`), and only once it is stored is the source told it is kept. Then it waits
+for the gem (see `pending_events.py`):
 
 - It never cuts a reply and is never an interruption. It waits for the gem's next turn,
   and goes in ahead of what the user says.
@@ -66,9 +67,10 @@ class EventsEntityClass(EventSink):
 
         An event with its own id (`event_id`) is kept once: delivered again, as a source
         does when it tries again after a failure or a restart, it is passed over, and
-        False is returned. True means it was kept now. A worker's has no watch: it is
-        known by its own id alone. A worker's whose boss was reset after it sent the task
-        (`since`), or is being reset, is passed over too, and nothing is written of it.
+        False is returned. True means it was kept now. One that is no watch's (a worker's,
+        a connection's sign-in) is known by its own id alone. A worker's whose boss was
+        reset after it sent the task (`since`), or is being reset, is passed over too, and
+        nothing is written of it.
         """
         key = str(event.gem_id)
         if not await self._gems.exists(key):

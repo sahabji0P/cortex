@@ -1182,6 +1182,7 @@ def test_the_routes_are_the_ones_a_client_expects() -> None:
         ("/v1/connections/{connection_id}", "PATCH"),
         ("/v1/connections/{connection_id}/refresh", "POST"),
         ("/v1/connections/{connection_id}/sign-in", "POST"),
+        ("/v1/connections/{connection_id}/sign-in/start", "GET"),
     ]
 
 
