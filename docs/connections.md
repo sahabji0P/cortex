@@ -276,7 +276,8 @@ A server may serve events: things that happen, which a gem can watch for (MCP ev
 [SEP-3415](https://modelcontextprotocol.io/seps/3415-events-extension), the extension
 `io.modelcontextprotocol/events`, protocol revision 2026-07-28). The code is
 [`app/entities/mcp_events_ent.py`](../app/entities/mcp_events_ent.py); the watches that
-use it, and how an event reaches a gem, are in [the notes](darbar-notes.md).
+use it are in [Watches](watches.md), and how an event reaches a gem in
+[Architecture](architecture.md#one-conversation).
 
 **The copy.** Every client this backend opens says it understands the extension. A
 server that says it has it is asked `events/list` right after its tools, on the same

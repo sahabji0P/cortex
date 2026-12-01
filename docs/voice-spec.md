@@ -314,12 +314,10 @@ words in the call (and with a tool result before it, if the written part ended i
   model call, and allow one exception only where a test says a request starts cold.
 - **Nothing changes after being sent, until the cache is gone.** (Enforced) Everything
   is added the moment it is final, before the request that carries it, and nothing
-  stored is ever rewritten. A call checks once, as it opens, whether it starts cold: the
-  gem's last request was sent longer ago than its provider keeps a cache (see
-  [Caching](models.md#caching)), or the model, the instructions or the
-  tools changed since the gem's last request that is not a compaction's own. If it does, the cache is gone anyway, so long tool results that were
-  sent before are sent expired, for the whole call, and the log says `cache.cold`.
-  Some results are never expired ([which](chat-contract.md#a-cold-start)).
+  stored is ever rewritten. A call checks once, as it opens, whether it starts cold
+  ([when, and which results are never expired](chat-contract.md#a-cold-start)). If it
+  does, the cache is gone anyway, so long tool results that were sent before are sent
+  expired, for the whole call, and the log says `cache.cold`.
   Never during a call: from its first request on, each starts with the whole of the one
   before. The same check is made for each reply in writing (see
   [the contract](chat-contract.md#a-cold-start)).
@@ -349,15 +347,10 @@ words in the call (and with a tool result before it, if the written part ended i
   (Enforced) Everything a call sent the model is stored, so the history only grows
   across a call too, unless the call failed because it could not be stored.
 - **What happens in a call is written down, and changes nothing of it.** (Enforced) The
-  call's opening and close, each reply's turn, each request with how many items it was
-  sent, its tokens and its cost, and each tool call from its start to its end are
-  written to the gem's log as they happen, beside what the gem remembers (see
-  [Observability](observability.md)).
-  The model is sent the same with the log as without it: a test sends a scripted reply
-  both ways and compares the requests. Writing an entry never waits on the database, so
-  it adds nothing to the wait for a reply's first word. A reply's turn closes in the log
-  when the reply is settled, which is when the user next speaks, a background result
-  is told, or the call ends: not when its audio stops.
+  call's opening and close, each reply's turn, each request and each tool call are
+  written to the gem's log as they happen, and the log keeps its promises in a call
+  too: it adds nothing to the wait for a reply's first word, and the model is sent the
+  same without it ([Observability](observability.md#what-it-promises)).
 
 ## The instructions
 
@@ -601,15 +594,11 @@ measurements, not guarantees. All but scenario 17 and the deferred tools were ru
 - **One instruction text for a call and for writing has no recorded live run.** Whether
   a gem keeps to its call rules in a call and its writing rules in writing is to be
   tried out.
-- **A request the provider's library retries is not seen.** Both libraries retry a
-  request that fails before its reply starts, up to twice, by themselves. The log shows
-  one request, and its wait for the first word includes the tries before. Each try is
-  to become a request of its own in the log.
-- **Listening and speaking are not in the log.** Speech-to-text and text-to-speech have
-  their own times and their own cost, and neither is written down yet. A reply cut
-  while the model was still producing has no token count: the count is read when a
-  reply finishes. Anthropic says what it read at the start of a reply, which could be
-  kept; whether OpenAI says anything before the end is to be checked.
+- **The log does not show all of a call yet**
+  ([what it leaves out](observability.md#what-it-does-not-show-yet)): listening and
+  speaking above all. For a reply cut while the model was still producing, Anthropic
+  says what it read at the start of the reply, which could be kept; whether OpenAI says
+  anything before the end is to be checked.
 - **A sound before the greeting's first word.** If a turn with no words cuts the
   greeting before the model has written anything, the greeting is not made again and
   the call stays silent until the user speaks. Found while writing this, by running it.
@@ -647,25 +636,8 @@ measurements, not guarantees. All but scenario 17 and the deferred tools were ru
 
 ## Where the code is
 
-- `app/entities/voice_ent.py`: the conversation, the history, interruption, and when a
-  late result is told.
-- `app/entities/late_results.py`: tool calls that outlive their reply, the same for a
-  call and for chat.
-- `app/entities/pending_events.py`: events that wait to be told, the same for a call and
-  for chat. `app/entities/events_ent.py`: where they come in.
-- `app/entities/voice_speech.py`: speaking, working out what was heard, and timing the
-  words the client shows.
-- `app/entities/model.py`: the two providers behind one interface.
-- `app/entities/call_ent.py`: opening a call, and storing what it adds.
-- `app/entities/conversation_ent.py`: what is kept of each gem's one conversation: its
-  writer, its calls running in the background, and loading and adding to what is
-  stored.
-- `app/entities/history.py`: what joins the history and when: the user's words, the
-  lines where the mode changes, and what is kept beside each item.
-- `app/entities/gem_log.py`: the gem's log, where each item is written the moment it is
-  added.
-- `app/routers/link/`: the standing socket, which carries the call.
-- `app/routers/voice/`: the model list.
-- `tests/test_voice_conversation.py` and `tests/test_model.py`: the tests for what
-  goes into the history and how it is sent to each provider.
-  `tests/test_one_conversation.py`: a call and chat on one stored conversation.
+What each file holds is in [the architecture](architecture.md#where-the-code-is): a
+call's conversation is `voice_ent.py`, speaking it `voice_speech.py`, and opening it
+`call_ent.py`. The tests for what goes into the history and how it is sent to each
+provider are `tests/test_voice_conversation.py` and `tests/test_model.py`, and
+`tests/test_one_conversation.py` holds a call and chat on one stored conversation.

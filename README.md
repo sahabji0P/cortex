@@ -57,16 +57,10 @@ The app keeps one WebSocket open to `/v1/link`. Calls and written chat both go o
 In writing there is no speech: the same loop runs, and the reply is streamed as text.
 Plain HTTP routes save and load gems, connections and settings.
 
-Three rules hold for what a gem remembers, in a call and in writing:
-
-1. **It holds what was delivered**: what the user heard, or was sent, not what the
-   model generated. A cut reply is kept as far as it got, ending in "…".
-2. **Every tool call keeps a valid result**, even when the reply that made it is cut.
-3. **Nothing the model was sent is changed afterwards**, so a prompt cache stays valid.
-   Only once the cache is gone anyway (a cold start) are old long tool results sent
-   expired; what is stored never changes.
-
-[Architecture](docs/architecture.md) explains these in full.
+What a gem remembers follows the same rules in a call and in writing: it holds what was
+delivered, not what the model generated, every tool call keeps a valid result, and
+nothing the model was sent is changed afterwards, so a prompt cache stays valid.
+[Architecture](docs/architecture.md#what-a-gem-remembers) says them in full.
 
 ## Observability
 
@@ -102,14 +96,9 @@ seq turn kind               of note
 - **Tokens and cost** for every request and every try of a web search, from a price
   table kept in the repo. Unknown is null, never zero.
 - **Live**: send `log.watch` on the socket and each entry arrives as it is written.
-- **Free for the reply**: writing the log never holds a reply up and never fails one,
-  and the model is sent the same with it or without it.
-- **Which service ran each web search**, and every fallback: one `search.ran` per try.
-- **Not yet in it**: speech-to-text and speech, with their cost, and the retries a
-  provider's library makes on its own.
 
 [Observability](docs/observability.md) has the whole trace, the promises the log keeps,
-and how to read it.
+what it does not show yet, and how to read it.
 
 ## Getting started
 
@@ -183,12 +172,10 @@ FastAPI also serves its own schema at `/docs` while the backend runs.
 
 ## Project layout
 
-Imports go one way only: `config ← core ← adapters ← entities ← routers ← main`.
-
 ```text
 app/
   config.py     settings, read from the environment
-  core/         errors, times, webhook signatures
+  core/         errors, times, webhook secrets and signatures
   adapters/     one file per outside service, and the only place an SDK is called
   entities/     the logic: the loop, calls, chat, gems, connections, the log
   routers/      HTTP and WebSocket endpoints, one folder each
@@ -198,7 +185,8 @@ scripts/        checks run by hand against real models
 docs/           the documents above
 ```
 
-[Architecture](docs/architecture.md#where-the-code-is) says what each file holds.
+[Architecture](docs/architecture.md#layers) says how the layers import each other, and
+[what each file holds](docs/architecture.md#where-the-code-is).
 
 ## Development
 
@@ -220,11 +208,6 @@ cancelling, noise, a sentence split in two, another language, failures and spoke
 
 ## Contributing
 
-Read [AGENTS.md](AGENTS.md) first. In short:
-
-- The app mirrors this backend's routes and frames by hand. A change to a route, a frame
-  or a field is a change to the contract: update [the contract](docs/chat-contract.md)
-  and say so in the pull request.
-- Commit in small steps, from the bottom layer up. Each commit passes `uv run pytest`
-  and `uv run ruff check app tests` on its own.
-- The repository is public: no transcripts, records or real instructions in commits.
+Read [AGENTS.md](AGENTS.md) first: what the app mirrors by hand, so what a change to
+the contract needs, which document owns what, and how to commit. The repository is
+public: no transcripts, records or real instructions in commits.

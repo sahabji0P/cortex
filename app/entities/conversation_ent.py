@@ -444,17 +444,13 @@ class ConversationEntityClass:
         return entries, await self._settings(found, upto=first)
 
     async def log_sent(self, gem_id: str, seq: int) -> dict[str, Any]:
-        """Everything the request written down as entry `seq` was sent.
+        """Everything the request written down as entry `seq` was sent, with the model,
+        instructions and tools in force, rebuilt from the log (see docs/observability.md,
+        "A request holds a count, not a copy").
 
-        Its items are what the gem remembered by then: every remembered entry before
-        the request's own since the gem was last reset, in order, as the latest cold
-        start and the latest compaction before it had them sent (see `cold_start.py` and
-        `compaction.py`). With them come the model, instructions and tools in force. A
-        compaction's own request was sent one more line of ours, the one that marks where
-        the conversation ends, and our instructions in place of the gem's, and the tools only where
-        the history needed them (see `model.tools_declared`). `exact` is False if the
-        items do not come to the count the request wrote down: an entry before it was
-        lost. Raises `NotFoundError` if `seq` is not a request of this gem.
+        `exact` is False if the items do not come to the count the request wrote down:
+        an entry before it was lost. Raises `NotFoundError` if `seq` is not a request of
+        this gem.
         """
         if not await self._gems.exists(gem_id):
             raise NotFoundError("Gem")

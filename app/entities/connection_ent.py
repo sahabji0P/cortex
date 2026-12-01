@@ -1,56 +1,14 @@
 """
 Connections: the tool servers gems can use, and which gem may use which.
 
-A connection is one MCP server the user has added: where it is, the headers that let
-this backend in, and a copy of the tools it listed when it was last asked, with the
-icons it stated then and the kinds of event it serves (MCP events, SEP-3415). They are
-kept in the `Connections` collection.
-
-The copy is what a gem is offered, never the server's list of the moment. So the tools
-a model is told of are the ones the user was shown: a server cannot change a tool's
-description, or add a tool, behind the user's back. The copy changes only when the
-connection is made, when its address or headers change, and when the user asks for it
-to be checked again. It also keeps the tool list the same from one request to the next,
-which a prompt cache needs, and costs no request to the server when a reply starts.
-The kinds of event are copied with the tools, at the same moments, for the same reason:
-a gem watches only what the user was shown.
-
-Who may use a connection is said on the connection, in two steps:
-
-- `gems`: the gems it is open to, `"all"` or a list of ids. A new connection is open to
-  none until the user says which.
-- a limit on one tool: the gems that tool is open to. It can only narrow: a tool is
-  offered to a gem when the connection is open to the gem and, if the tool has a limit,
-  the limit names the gem too. A limit that names no gem turns the tool off.
-
-That is checked twice. When a reply or a call starts, it decides which tools the gem is
-told of. When a tool is called, the connection is read again: a call of a tool that has
-since been closed to the gem is answered with why not, and a changed address or header
-is the one used. So closing a connection to a gem holds from that moment, even in a
-call that is already open.
-
-A server can let us in by a fixed header the user gives, or by a sign-in in the user's
-browser (OAuth), which gives a pass. A sign-in is tried only for a connection with no
-`Authorization` header of its own, when its server answers 401 and publishes how to
-sign in. Then the connection is kept, with no tools, until the user signs in. A server
-that lists its tools to anyone and asks only when one is called is kept with its tools,
-and its sign-in is found at the first call it refuses:
-
-1. `begin_sign_in` finds the server's sign-in, registers this backend with it if need
-   be, and gives the address the app opens in the browser. What it needs to finish is
-   held in memory for 10 minutes, under a random `state` that is used once.
-2. The browser comes back to this backend (`finish_sign_in`): the code it brings is
-   swapped for a pass, the pass is kept, and the server is asked for its tools.
-
-A pass that runs out is renewed without the user, when the server gave a refresh token:
-just before it runs out, or when the server answers 401. One renewal at a time for a
-connection. A pass that cannot be renewed is dropped the moment the server refuses it,
-and the connection then needs a sign-in. Whoever listens (the app's sockets) is told at
-once, and the gem is answered in words, so it can tell the user. A tool call never
-waits on a browser.
-
-The pass, its refresh token and the registration are kept in the database as they are
-given, like the headers. None of it ever goes to a client, a frame, the model or a log.
+A connection is one MCP server the user has added, kept in the `Connections` collection
+with a copy of the tools and kinds of event it listed when last asked. A gem is offered
+that copy, never the server's list of the moment: a model is told of the tools the user
+was shown, and the list stays the same from one request to the next, for the prompt
+cache. Who may use a connection is said on it, and checked when a reply or a call
+starts and again at each tool call. A server lets us in by a header, or by a sign-in in
+the browser (`begin_sign_in`, `finish_sign_in`) whose pass is renewed without the user
+and never leaves this backend. All of it in full: docs/connections.md.
 """
 
 import asyncio

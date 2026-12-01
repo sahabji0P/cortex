@@ -1,15 +1,12 @@
 """
 What joins a gem's history, by the same rules in a call and in writing.
 
-Everything is added to the history once it is final, and nothing in the history is
-changed afterwards. (At a cold start, old long tool results are sent expired, and stay
-stored as they were: see `cold_start.py`.) What the user says is final when they have
-said it, so it is added then, as an item of its own (`said`). If no reply has got
-through to it when they speak again (the reply was cut before it left anything, or it
-failed), what they say next is one more user item after it, and the next reply answers
-both. In a call, speech
-recognition often splits one sentence in two: the two halves are then two items in a
-row, and the model reads them together.
+Everything is added to the history once it is final, and nothing in it is changed
+afterwards (see docs/architecture.md, "What a gem remembers"). What the user says is
+added when they have said it, as an item of its own (`said`): said again before a reply
+got through, it is one more user item, and the next reply answers both. In a call,
+speech recognition often splits one sentence in two, and the model reads the halves
+together.
 
 Late results (see `late_results.py`) are added after everything else, as stub calls
 with their results (`told`). When the user's turn ends while results wait, they are
@@ -23,20 +20,11 @@ for the gem's next turn, and goes in ahead of what the user says.
 Each item is added with what is kept beside it (`Added`): when it was added, what a
 tool call showed, and what a call's result stands for.
 
-The conversation is one, whether the user calls the gem or writes to it. A line of ours
-says when a call starts and when it ends (`mode_line`): before the first turn of every
-call, and before the first written turn that follows a call. An empty conversation
-counts as written. Nothing is written when a call ends: the line is written when the
-next turn needs it, and a call that follows a call is marked by its own opening line.
-A line of ours is final when it is written, like everything else, so it is stored then:
-a call in which nothing was said leaves the line that opened it.
-
-Another line of ours gives the date and the time, in the user's time zone as the app
-sends it, or in UTC (`time_line`). It is not in the instructions, which stay the same
-from day to day so a prompt cache holds. It goes after the line that opens a call, and
-in writing before a message when none has been written yet, the last is more than ten
-minutes old, or the date has changed since (`time_due`). A reply with no message gets
-none.
+A line of ours says when a call starts and when it ends (`mode_line`), and another gives
+the date and the time (`time_line`, `time_due`), outside the instructions so a prompt
+cache holds. Both are written only when the next turn needs them, and stored like
+everything else. When each is written: docs/chat-contract.md ("The time") and the
+table in docs/voice-spec.md ("What the server writes into the history").
 """
 
 import html

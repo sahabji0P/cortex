@@ -86,22 +86,14 @@ What that means in practice:
   message when it is sent, whatever becomes of its reply, so one whose reply never got
   through is a user message of its own, and the next one follows it.
 - **A gem has a log, and it is the base for anything that looks at what a gem did.**
-  Everything that happens with a gem is written down in one list, in order, each thing
-  once, as the kind of entry it is. Six kinds (`user.said`, `note.written`,
-  `gem.said`, `tool.called`, `tool.result`, `event.received`) are what the gem
-  remembers, and its conversation is those entries, since the latest `gem.reset`:
-  `docs/chat-contract.md` says every kind and its fields.
+  Six kinds of entry are what the gem remembers, and its conversation is those entries
+  since the latest `gem.reset`: `docs/chat-contract.md` says every kind and its fields.
   A new thing a gem does (a new step of the loop, a new paid service) is a new kind of
   entry there, written through `gem_log.py`, and never a store of its own. Adding a
-  kind, or a field of one, is a change to the contract. Writing what happened never
-  holds a reply up and never fails one. What the gem remembers must be stored: a reply
-  or a call that cannot store it fails. So must a `cache.cold` and a
-  `context.compacted`, which decide what the model is sent. Nothing in the log but what
-  the gem remembers is ever sent to a model, with two exceptions, both text of ours: the
-  `summary` of the compaction in force, sent later in place of the remembered entries
-  before its `through`, and in a compaction's own request, our compaction instructions
-  (`INSTRUCTIONS`), which hold the whole job, and the line that marks where the
-  conversation ends (`END`), sent last. That line asks nothing and is never the user's.
+  kind, or a field of one, is a change to the contract. Keep to what the log promises
+  (`docs/observability.md`): writing what happened never fails a reply, what must be
+  stored is, and nothing in the log but what the gem remembers is sent to a model,
+  except the text of ours that `docs/architecture.md` (rule 4) names.
 - **Cost comes from the log.** No provider reports a cost, so the backend works it out
   from the tokens, and for a web search from the searches too, and its own price table
   (`app/entities/prices.py`), which is kept by hand. A cost is null when it is not known,

@@ -1,37 +1,18 @@
 """
 Chat entity: written chat with the gems, one reply at a time for each gem.
 
-The database is the truth, not the connection. For every message:
-
-1. the gem's config, the Darbar text and the gem's conversation so far are loaded from
-   the database,
-2. the instructions are built from the config and the Darbar text as they are now,
-3. one reply is made by the shared loop (see `written_ent.py`), delivered as it is
-   written,
-4. what the user wrote and what was delivered of the reply are added to the database.
-
-What is kept in memory of a gem's conversation is in `conversation_ent.py`: the reply
-in progress, so that a new message can cut it, and the tool calls still running, so that
-their results can be told. So a changed
-gem applies from the next message, two windows on one gem cannot drift apart, and a
-dropped connection loses nothing.
-
-A gem has one conversation, whether the user calls it or writes to it: a reply in
-writing is made from everything stored, a call's turns included. While a call holds the
-gem, nothing is written to it: a message is answered with `chat.error`. The first
-written turn after a call opens with a line that says the call has ended (see
-`history.py`).
+The database is the truth, not the connection: every reply is made by the shared loop
+(see `written_ent.py`) from the gem's config, the Darbar text and its conversation as
+they are stored now, and what was delivered is added back (see docs/architecture.md,
+"One conversation"). What is kept in memory, the reply in progress and the calls still
+running, is in `conversation_ent.py`. While a call holds the gem, a message gets
+`chat.error`.
 
 A tool call outlives a reply that is cut, as in a call, and by the same code (see
-`late_results.py`). Its call is stored with the placeholder as its result, and the new
-message is answered. When the call finishes, at the next moment no reply is being
-written to that gem, its result is added to the stored conversation as a stub call
-followed by the result, and the gem tells the user about it in a reply of its own, sent
-to the socket that sent the latest message to it. If a message is waiting to be answered
-then, the result is added ahead of that message instead, and the reply to the message
-tells it, as in a call (see `history.py`). Which stub delivered which call is read
-from the stub's arguments, and which results are placeholders and which cancels stopped
-a call, from the marks stored with them.
+`late_results.py`): once no reply is being written to the gem, its result is told in a
+reply of its own, sent to the socket of the latest message, or goes in ahead of a
+message waiting. Stubs, placeholders and cancels are read by their arguments and
+marks, never by their wording.
 
 An event that came in for one of the gem's watches (see `pending_events.py`) is told the
 same way, after the late results waiting with it, with one difference: nobody has to be

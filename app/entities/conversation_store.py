@@ -1,52 +1,14 @@
 """
 Conversation store entity: each gem's log, kept in the `GemLog` collection.
 
-A gem has one log, whether the user calls it or writes to it. Every entry of it has the
-same shape: its number in the log (`seq`), when it was written (`at`), what it is
-(`kind`), the turn it belongs to if it belongs to one (`turn`), and what is known of it
-(`data`). The log is only ever added to.
-
-What an entry is, is said by its kind. Some kinds are what the gem remembers
-(`REMEMBERED`): each holds one item exactly as a model is sent it, in `data.item`. The
-gem's conversation is those entries since it was last reset, in the order of their
-numbers, and nothing else: every reply in writing, and every call, starts from them.
-That is what makes the database the truth.
-
-- `user.said`     what the user said, typed or spoken
-- `note.written`  a line of ours: a call started or ended, the gem is to greet
-- `gem.said`      the gem's own text, as it was delivered
-- `tool.called`   a tool call: the gem's own, or a stub of ours that carries a result
-- `tool.result`   a call's result, as the gem was given it: the result itself, the
-                  placeholder of a call that went on in the background, or what a stub
-                  carries (`delivers` says for which call)
-- `event.received`  an event a watch of the gem's caught, as the gem is told it: a user
-                  message in an event tag, outside data and not the user's words
-                  (`delivers` says which `event.came` it tells)
-
-Every other kind is something that happened: a turn opened, a request was sent, a tool
-finished. Those are never sent to a model. They are there to be looked at (see
-`gem_log.py`, which says each kind).
-
-Each thing is written once, as the kind of entry it is. What the user said is not also
-written as something that happened: the entry that remembers it is the record of it.
-
-A gem can be reset (`gem.reset`): it starts again, knowing nothing from before. Nothing
-is taken out of the log: the conversation is what the gem remembers after the latest
-such entry.
-
-A conversation can start cold (`cache.cold`, see `cold_start.py`): from then on, long
-tool results before its line are sent expired. What is stored stays as it was.
-
-A conversation can be compacted (`context.compacted`, see `compaction.py`): from then on,
-what the gem remembers before its line is sent as its summary. The latest since the gem
-was last reset is in force (`compacted`). What is stored stays as it was.
-
-An event that comes in is written down at once (`event.came`), before the gem is told it,
-and it waits until an `event.received` delivers it. The events waiting are those since
-the latest reset that no `event.received` delivers yet (`pending_events`).
-
-What is kept in memory is in `conversation_ent.py` and `gem_log.py`. A gem's log goes
-when the gem does (see `GemEntityClass.delete`).
+The log is only ever added to, every entry in one shape (`LogEntry`). The kinds a gem
+remembers (`REMEMBERED`) hold each item exactly as a model is sent it, and the gem's
+conversation is those entries since the latest `gem.reset`, in order, and nothing else:
+every reply and every call starts from them, which is what makes the database the truth.
+A `cache.cold` or a `context.compacted` changes how what came before it is sent, never
+what is stored. Every kind and its fields are in docs/chat-contract.md ("A gem's log"),
+and what the log promises in docs/observability.md. A gem's log goes with the gem (see
+`GemEntityClass.delete`).
 """
 
 import contextlib
@@ -264,7 +226,7 @@ class ConversationStoreClass:
             for kind in ("request.sent", COLD, COMPACTED)
         ]
         sent, started_cold, compacted = (found[0] if found else None for found in latest)
-        cached = await self.last_request(gem_id, before=before)
+        cached = await self._last_request(gem_id, seq)
         return Cache(
             sent=None if sent is None else sent.seq,
             cached=None if cached is None else cached.seq,
@@ -308,7 +270,10 @@ class ConversationStoreClass:
 
         With `before`, the last one before that entry.
         """
-        seq = await self._since(gem_id, before)
+        return await self._last_request(gem_id, await self._since(gem_id, before))
+
+    async def _last_request(self, gem_id: ObjectId, seq: dict[str, int]) -> LogEntry | None:
+        """`last_request`, among the entries numbered in `seq` (see `_since`)."""
         while True:
             found = await self._docdb.get_many(
                 LogEntry,
