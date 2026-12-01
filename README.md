@@ -208,14 +208,13 @@ uv run ruff check app tests   # lint
 uv run pyright                # types
 ```
 
-Two checks run against real models and cost money. They need the model's key in `.env`:
+One check runs against real models and costs money. It needs the model's key in `.env`:
 
 ```bash
 uv run python -m scripts.voice_pipeline_check "6 Luna"   # a call's model and pipeline, with real web search (needs PARALLEL_API_KEY)
-uv run python -m scripts.deferred_tools_check "6 Luna"   # deferred tools: the search, the loading, and the prompt cache
 ```
 
-The first fakes speech, so each scenario can say how much of a reply was heard, and
+It fakes speech, so each scenario can say how much of a reply was heard, and
 prints PASS or CHECK for each behaviour: context, search, cut replies, late results,
 cancelling, noise, a sentence split in two, another language, failures and spoken style.
 
