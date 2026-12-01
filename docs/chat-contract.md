@@ -54,7 +54,7 @@ a `type`. Binary frames are a call's audio.
 | --- | --- | --- |
 | `link.ready` | `version` (10) | Sent once, as soon as the socket is open. Version 2 carries calls. Version 3: a search carries on after a cut, and its result is told later. Version 4: a call's reply comes as words timed to its audio (`call.assistant.word`), and `call.assistant.delta` is gone. Version 5: `connection.changed`. Version 6: a gem's log can be watched (see [A gem's log](#a-gems-log)). Version 7: an event a gem watches for can wake it (`chat.event`), and `watch.changed`. Version 8: `context.changed`. Version 9: a gem's workers: their tasks stream (`chat.task`), and `worker.changed`. Version 10: an `error` names the frame it answers (`answers`) and its gem (`gem`) |
 | `connection.changed` | `id` (a connection's id) | A connection's sign-in has changed: it needs a sign-in now, or one was just finished. Sent to every open socket. Read the connection again (`GET /v1/connections/{id}`) for its `sign_in` and its tools |
-| `context.changed` | `gem` (a gem's id) | What the gem would be sent next may have changed: after a reply, a call, a compaction (done, or failed once begun: it may have written a `settings.changed`) or a reset of it. Sent to every open socket. Read its context again (`GET /v1/gems/{gem}/context`, see [Compaction](#compaction)) |
+| `context.changed` | `gem` (a gem's id) | What the gem would be sent next may have changed: after a reply the backend took up (done, cut or failed, even one that could not be stored), a call, a compaction (done, or failed once begun: it may have written a `settings.changed`) or a reset of it. A message refused before it was taken up (see [What is kept of a message](#what-is-kept-of-a-message)), or answered with `error`, changes nothing and gets none. Sent to every open socket. Read its context again (`GET /v1/gems/{gem}/context`, see [Compaction](#compaction)) |
 | `watch.changed` | `gem`, `watch` (their ids) | One of a gem's watches was added, removed, or changed as the app shows it (its state, delivery, refused posts or signing). Sent to every open socket. Read the gem's watches again (`GET /v1/gems/{gem}/watches`): a removed one is not there (see [Watches](#watches)) |
 | `worker.changed` | `gem`, `worker` (their ids) | One of the gem's workers was made, started a task, ended one (answered, failed or stopped), was compacted, reset, saved or deleted. Sent to every open socket. Read the gem's workers again (`GET /v1/gems/{gem}/workers`): a deleted one is not there (see [Workers](#workers)) |
 | `chat.task` | `gem` (a worker's id), `boss` (its gem's id), `text` | A worker's gem sent it a task, and the worker's reply follows, as a reply an event wakes does (see [Workers](#workers)). `text` is the task, whole. The only frame with `boss` |
@@ -132,6 +132,8 @@ ahead of what the user says.
 A reply's text comes in stretches. What a gem writes before it uses a tool is one
 stretch, and what it writes after is another: start a new line after a `chat.tool`. The
 history keeps each stretch as a message of its own.
+
+### What is kept of a message
 
 A message joins the gem's conversation as soon as the backend takes it up, as it was
 sent, whatever then becomes of its reply. What is kept of a message, once its
