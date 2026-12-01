@@ -94,6 +94,49 @@ change, in [`app/entities/darbar_ent.py`](../app/entities/darbar_ent.py).
   its end, so a change reaches the next call, never one already open. A written reply
   reads it each time, so a change applies from the next message.
 
+## Backing up and moving gems
+
+[`scripts/gems.py`](../scripts/gems.py) writes gems to a file, with everything they
+remember, and loads them into a database, for a backup or to move them to another
+database or machine:
+
+```bash
+uv run python -m scripts.gems export --out gems.json             # every gem
+uv run python -m scripts.gems export GEM_ID ... --out gems.json  # these gems
+uv run python -m scripts.gems import gems.json --dry-run         # what it would write
+uv run python -m scripts.gems import gems.json --db other        # into another database
+```
+
+- **What is copied.** Each gem's config, its workers' configs, and every entry of their
+  logs, exactly as stored and with their ids, in MongoDB's canonical Extended JSON,
+  under a header: the format's version, when, from which database, and the counts. An
+  id must be a gem's: a worker comes with its gem. The database is the one in `.env`,
+  unless `--db` names another on the same server. The file holds whole conversations:
+  keep it private.
+- **What is not.** Connections and watches: they hold secrets and belong to one machine.
+  A gem moved to another machine has no watches there, and may use none of its
+  connections until the user opens them to it.
+- **An import is all or nothing.** It refuses, writing nothing, if any gem or worker in
+  the file is in the database already or has log entries there, and says which. So one
+  file cannot be imported twice into the same database. It writes the logs first, then
+  the configs, and takes out what it wrote if a write fails part-way.
+- **A backend running on the database can stay running.** It keeps no list of gems in
+  memory: the list, a config and a conversation are read from the database when they
+  are asked for, so imported gems show the next time the app reads the list. Where a
+  gem's log stands is read the first time the backend uses that gem, and counted in
+  memory from then on; an import takes only ids the database does not have, so the
+  backend holds nothing of them yet. A gem deleted from the app forgets this, so it
+  can be imported back from a backup. The one way to break it is a gem deleted behind
+  the backend's back (by hand in the database) and imported again before the backend
+  restarts: the backend would number its log from where it was.
+- **What waits for a start.** A backend does two things only when it starts: it reads
+  the events that wait for each gem, and wakes it with them, and it tells a gem of a
+  worker's task that a restart cut off. So an imported gem with events waiting is told
+  them only after a start, and a worker exported in the middle of a task is reported
+  lost to its gem only after a start. Restart the backend if that matters.
+- **Export a quiet gem.** An export reads what is stored: what a reply or a worker's
+  task in progress has not stored yet is not in the file.
+
 ## Routes
 
 | Route | Does |
