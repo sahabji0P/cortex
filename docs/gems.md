@@ -113,20 +113,28 @@ uv run python -m scripts.gems import gems.json --db other        # into another 
   id must be a gem's: a worker comes with its gem. The database is the one in `.env`,
   unless `--db` names another on the same server. The file holds whole conversations:
   keep it private.
+- **Deleted gems too.** A deleted gem is kept in the database (see
+  [Deleting a gem](#deleting-a-gem)), so an export with no ids takes every gem, the
+  deleted ones too, each with its `deleted_at`, and every worker of each, deleted or
+  not: a backup keeps everything. An id may name a deleted gem.
 - **What is not.** Connections and watches: they hold secrets and belong to one machine.
   A gem moved to another machine has no watches there, and may use none of its
   connections until the user opens them to it.
 - **An import is all or nothing.** It refuses, writing nothing, if any gem or worker in
   the file is in the database already or has log entries there, and says which. So one
   file cannot be imported twice into the same database. It writes the logs first, then
-  the configs, and takes out what it wrote if a write fails part-way.
+  the configs, and takes out what it wrote if a write fails part-way, or the import is
+  interrupted (Ctrl-C). If that fails too, it names every gem and worker of the file
+  whose config and log entries may be left, to delete by hand.
+- **A deleted gem comes in deleted**, as it was in the file: kept, with its log, out of
+  the gem list. It cannot be brought back into the database it was deleted from: it is
+  still there, so the import refuses it. Bringing a deleted gem back is put off.
 - **A backend running on the database can stay running.** It keeps no list of gems in
   memory: the list, a config and a conversation are read from the database when they
   are asked for, so imported gems show the next time the app reads the list. Where a
   gem's log stands is read the first time the backend uses that gem, and counted in
   memory from then on; an import takes only ids the database does not have, so the
-  backend holds nothing of them yet. A gem deleted from the app forgets this, so it
-  can be imported back from a backup. The one way to break it is a gem deleted behind
+  backend holds nothing of them yet. The one way to break it is a gem removed behind
   the backend's back (by hand in the database) and imported again before the backend
   restarts: the backend would number its log from where it was.
 - **What waits for a start.** A backend does two things only when it starts: it reads
