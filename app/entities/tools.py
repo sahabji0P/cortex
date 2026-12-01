@@ -106,6 +106,9 @@ class Tool:
     # Runs one call as `run` does, and tells the callable it is given each try it makes
     # at a search service, as that try ends. Only web search has it.
     run_tried: Callable[[str, Tried], Awaitable[str]] | None = None
+    # Runs one call as `run` does, given the call's id after its arguments: for a tool
+    # whose result names its own call, as `send_worker` does in its boss's log.
+    run_called: Callable[[str, str], Awaitable[str]] | None = None
 
     @property
     def name(self) -> str:
@@ -143,14 +146,16 @@ class Toolbox:
         *,
         show: Callable[[str], None],
         tried: Tried | None = None,
+        call_id: str | None = None,
     ) -> str:
         """Run one call. A failure goes back to the model as text, so it can say so.
 
         `show` is given the text of the call's `tool.call` event, if it has one, just
         before the call runs. Arguments that cannot be read send no event. `tried` is
-        told each try a web search makes, if anything is to be.
+        told each try a web search makes, if anything is to be. `call_id` is the call's
+        id, for a tool that needs it.
         """
-        return (await self.attempt(name, arguments, show=show, tried=tried))[0]
+        return (await self.attempt(name, arguments, show=show, tried=tried, call_id=call_id))[0]
 
     async def attempt(
         self,
@@ -159,6 +164,7 @@ class Toolbox:
         *,
         show: Callable[[str], None],
         tried: Tried | None = None,
+        call_id: str | None = None,
     ) -> tuple[str, bool]:
         """Run one call, as `run` does. Return its result for the model, and whether it failed.
 
@@ -173,6 +179,8 @@ class Toolbox:
                 show(shown)
             if tool.run_tried is not None and tried is not None:
                 return await tool.run_tried(arguments, tried), False
+            if tool.run_called is not None and call_id is not None:
+                return await tool.run_called(arguments, call_id), False
             return await tool.run(arguments), False
         except Exception as exc:
             return f"{name} failed: {exc}", True
@@ -192,17 +200,17 @@ def gem_toolbox(
     the gem's calls that outlive their replies, `history` is the conversation the tools
     are offered in, and `connected` are the tools of the connections the gem may use
     (see `connection_ent.py`), followed by its tools to watch with (see
-    `watch_ent.py`). `native` is the OpenAI adapter when the gem's model is OpenAI's,
-    whose own search `web_search` then runs first (see `web_search_tool`). Web search is
-    offered when the config names it and it can run: Parallel's key is set, or `native`
-    is.
+    `watch_ent.py`) and its tools for its workers (see `worker_ent.py`). `native` is
+    the OpenAI adapter when the gem's model is OpenAI's, whose own search `web_search`
+    then runs first (see `web_search_tool`). Web search is offered when the config names
+    it and it can run: Parallel's key is set, or `native` is.
     `cancel_tool_call` is offered with any other tool. `tool_search` is offered when
     any connected tool is deferred. A name with no tool behind it here is passed over,
     so a config saved before a tool went still works.
 
     The order is always the same: web search, `cancel_tool_call`, `tool_search`, the
-    connections' tools, the tools to watch with, then the tools that are only declared
-    (below).
+    connections' tools, the tools to watch with, the tools for workers, then the tools
+    that are only declared (below).
     """
     search_tool = web_search_tool(search, native)
     searches = "web_search" in names and (

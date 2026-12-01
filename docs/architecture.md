@@ -54,16 +54,16 @@ config ← core ← adapters ← entities ← routers ← main
 | `voice_speech.py` | speaking a reply, working out how much of it was heard, and timing the words the app shows |
 | `written_ent.py` | a conversation in writing: one message in, its reply streamed out |
 | `call_ent.py` | opening a call, and storing what it adds |
-| `chat_ent.py` | written chat with the gems, made from what is stored |
+| `chat_ent.py` | written chat with the gems, made from what is stored, and a worker's task as a turn of its conversation |
 | `conversation_ent.py` | what is kept in memory of each gem's one conversation: its writer and its background calls; loading and adding to what is stored |
 | `conversation_store.py` | each gem's log in the database (`GemLog`) |
 | `history.py` | the rules for what joins a history and when: the user's words, the lines where the mode changes, what is kept beside an item |
 | `late_results.py` | tool calls that outlive their reply, held until their results are told: one copy for a call and for chat |
 | `pending_events.py` | events that came in for a gem's watches, held until they are told: one copy for a call and for chat |
-| `events_ent.py` | where every watch hands its events (the `EventSink`), and a connection its sign-ins, and waking gems with events waiting after a restart |
+| `events_ent.py` | where every watch hands its events (the `EventSink`), a worker its answers, and a connection its sign-ins, and waking gems with events waiting after a restart |
 | `cold_start.py` | when a conversation starts cold, and the items as they are sent from then on, with old long tool results expired |
 | `compaction.py` | what there is to compact, the summary request's instructions, ask and schema, how the summary is written from what the model wrote, the items as they are sent with a compaction in force (its summary, then what came after it), the estimated size of a request, and what keeping and compacting would cost |
-| `compaction_ent.py` | compacting a gem's conversation when the user asks, and where its context stands |
+| `compaction_ent.py` | compacting a gem's conversation when the user asks (a worker's also before a task), and where its context stands |
 | `gem_log.py` | everything that happens with a gem, numbered and written down as it happens |
 | `model.py` | either provider's model behind one interface, and the list of models |
 | `prices.py` | what a model request cost, from its tokens, and what a web search cost, from its searches (and for OpenAI's own, its tokens) |
@@ -74,7 +74,8 @@ config ← core ← adapters ← entities ← routers ← main
 | `gem_event.py` | what wakes a gem: an event, and the shapes that cross between a watch's source and the gem |
 | `watch_ent.py` | a gem's watches: kept, run (MCP events, webhooks, timers), the fuse, and the gem's tools for them ([Watches](watches.md)) |
 | `mcp_events_ent.py` | the kinds of event a gem's connections serve, and running a watch on one |
-| `gem_ent.py` | a gem's config and its versions |
+| `worker_ent.py` | a gem's workers: its tools for them, which tasks are sent and refused, stopping one, telling the gem each answer, and tasks lost to a restart ([Workers](workers.md)) |
+| `gem_ent.py` | a gem's config and its versions, a worker's among them |
 | `darbar_ent.py` | the Darbar text every gem is told first |
 
 ### Routers
@@ -150,7 +151,8 @@ loses nothing: a socket that closes cuts its replies, and they are stored as cut
   things are sent other than as stored: after a cold start (rule 3 below), old long tool
   results are sent expired; and once the conversation is compacted, everything before
   the compaction is sent as its summary (rule 4 below).
-- **A compaction takes the gem as a reply does.** It is made only when the user asks. It
+- **A compaction takes the gem as a reply does.** It is made only when the user asks,
+  or for a worker before a task (see [Workers](workers.md#compacting-a-worker)). It
   waits for a reply being written, is refused in a call, and a message or a call that
   comes meanwhile waits for it. Nothing cuts it
   ([`compaction_ent.py`](../app/entities/compaction_ent.py)).
@@ -161,7 +163,10 @@ loses nothing: a socket that closes cuts its replies, and they are stored as cut
   conversation is what the gem remembers after the latest one (see
   [the contract](chat-contract.md#post-v1gemsgem_idreset)).
 - **Deleting a gem** deletes its conversation and its log, and a background result of a
-  deleted gem is dropped.
+  deleted gem is dropped. Its workers are deleted with it.
+- **Workers.** A worker is a gem with a boss, and has one conversation as a gem does.
+  Its boss's task is a turn of it, run as a reply an event wakes is, and its answer
+  reaches the boss as an event ([Workers](workers.md)).
 
 The writer and the background calls of each gem are kept in
 [`conversation_ent.py`](../app/entities/conversation_ent.py). A call is opened in
@@ -205,19 +210,21 @@ writing.
    checked for each reply in writing and once when a call starts, and written down as
    `cache.cold` ([`cold_start.py`](../app/entities/cold_start.py), and
    [the contract](chat-contract.md#a-cold-start)).
-4. **When the user asks, everything is sent summed up.** A compaction has the gem's own
-   model write a summary of the whole conversation, in one plain call of its own: our
-   instructions, the items its next reply would be sent (with no check for a cold start:
-   it reads no cache), a line of ours that marks where the conversation ends and asks
-   nothing, no tool use, no cache, and JSON held to a schema. The backend writes the
-   summary from that JSON, and adds the identifiers and the user's own words, copied
-   exactly. From then on every request is sent that summary, as one line of ours, then
-   only what was remembered after the compaction's request, whole. The first request
-   after it starts cold (rule 3). The summary, and in the compaction's own request our
-   instructions and the line that closes the conversation, are the only things sent
-   that are not something the gem remembers. What is stored never changes, and each
-   request again starts with the whole of the one before. A compaction is no turn: it is
-   written down from `compaction.started` to `compaction.ended`, and its summary as
+4. **When the user asks, everything is sent summed up.** A worker is also summed up when
+   its gem asks, or past its line (see [Workers](workers.md#compacting-a-worker)). A
+   compaction has the gem's own model write a summary of the whole conversation, in one
+   plain call of its own: our instructions, the items its next reply would be sent (with
+   no check for a cold start: it reads no cache), a line of ours that marks where the
+   conversation ends and asks nothing, no tool use, no cache, and JSON held to a schema.
+   The backend writes the summary from that JSON, and adds the identifiers and the
+   user's own words, copied exactly. From then on every request is sent that summary, as
+   one line of ours, then only what was remembered after the compaction's request,
+   whole. The first request after it starts cold (rule 3). The summary, and in the
+   compaction's own request our instructions and the line that closes the conversation,
+   are the only things sent that are not something the gem remembers. What is stored
+   never changes, and each request again starts with the whole of the one before. A
+   compaction is no turn: it is written down from `compaction.started` to
+   `compaction.ended`, and its summary as
    `context.compacted`
    ([`compaction.py`](../app/entities/compaction.py), and
    [the contract](chat-contract.md#a-compaction)).
@@ -228,13 +235,14 @@ message after it, and the next reply answers both. The rule is one, for a call a
 writing, in [`history.py`](../app/entities/history.py).
 
 **An event is told as outside data.** The gem is told it as a user message in an event
-tag, which says what the watch caught and that it is not the user's words. It is never
+tag, which says what the watch caught, which worker answered, or which connection the
+user signed in to, and that it is not the user's words. It is never
 a made-up tool call, and it is stored as its own kind, not as something the user said
 ([the contract](chat-contract.md#an-event)).
 
 **Stored items say what they are.** Every item says its mode (`call` or `chat`) and who
-wrote it (`source`): the user, the gem, a tool, an event, or one of our own lines and
-stubs. A
+wrote it (`source`): the user, a worker's boss, the gem, a tool, an event, or one of our
+own lines and stubs. A
 placeholder, and the answer of a `cancel_tool_call` that stopped a call, carry a `mark`
 that says so, and are found by it, never by their wording. A stub says which call it
 delivers (`delivers`). The fields are in

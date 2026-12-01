@@ -225,6 +225,22 @@ async def test_a_tool_call_says_whether_its_tool_failed_without_changing_its_res
     ]
 
 
+async def test_a_tool_that_needs_its_calls_id_is_given_the_id_the_model_gave_it() -> None:
+    async def run(arguments: str) -> str:
+        return "no id"
+
+    async def run_called(arguments: str, call_id: str) -> str:
+        return f"sent under {call_id}"
+
+    spec = ToolSpec("send", "A tool.", {"type": "object", "properties": {}})
+    model = _Model([RoundDone([ModelCall("c7", "send", "{}")], None)], [RoundDone([], None)])
+    record = _Record()
+
+    await _reply(model, Toolbox([Tool(spec, run, run_called=run_called)]), record)
+
+    assert record.calls[0].output == "sent under c7"
+
+
 async def test_each_try_a_search_tells_is_handed_on_with_its_call() -> None:
     async def run(arguments: str) -> str:
         return "untold"

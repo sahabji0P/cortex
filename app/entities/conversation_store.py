@@ -363,7 +363,8 @@ class ConversationStoreClass:
     async def event_came(self, gem_id: ObjectId, watch_id: str | None, event_id: str) -> bool:
         """Whether the gem's log already holds that event of that watch, by its own id.
 
-        A `watch_id` of None stands for the events that are no watch's.
+        A `watch_id` of None stands for the events that are no watch's: a worker's
+        answer, and a connection's sign-in.
         """
         found = await self._docdb.get(
             LogEntry,
@@ -375,6 +376,19 @@ class ConversationStoreClass:
             },
         )
         return found is not None
+
+    async def of_turn(
+        self, gem_id: ObjectId, turn: int, kind: str, *, last: bool = False
+    ) -> LogEntry | None:
+        """The first entry of one kind in one of the gem's turns (the `last`, if asked), if
+        there is one."""
+        found = await self._docdb.get_many(
+            LogEntry,
+            filters={"gem_id": gem_id, "kind": kind, "turn": turn},
+            sort=[("seq", -1 if last else 1)],
+            limit=1,
+        )
+        return found[0] if found else None
 
     async def of_kind(self, gem_id: ObjectId, kind: str) -> list[LogEntry]:
         """Every entry of one kind, oldest first."""

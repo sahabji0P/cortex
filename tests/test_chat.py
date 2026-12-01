@@ -85,6 +85,14 @@ def test_a_gem_in_writing_is_told_what_it_is_told_in_a_call() -> None:
     )
 
 
+def test_a_worker_is_told_its_own_instructions_and_no_darbar_text() -> None:
+    worker = _a_gem(name="reader", instructions="You read for your gem.", boss=str(ObjectId()))
+
+    for darbar in (None, "The Darbar's own words."):
+        told = instructions(darbar=darbar, gem=worker, model_needs="- A need of the model's.\n")
+        assert told == "You are reader.\n\nYou read for your gem.\n\n- A need of the model's.\n\n"
+
+
 # ---- the store
 
 
@@ -525,7 +533,7 @@ async def test_a_reply_is_streamed_stored_and_shown() -> None:
     socket.send(setup.gem.id, "hello")
     await socket.until("chat.done")
 
-    assert socket.frames[0] == {"type": "link.ready", "version": 8}
+    assert socket.frames[0] == {"type": "link.ready", "version": 9}
     assert socket.frames[1:] == [
         {"type": "chat.text", "gem": str(setup.gem.id), "text": "Hi "},
         {"type": "chat.text", "gem": str(setup.gem.id), "text": "there."},
@@ -1073,6 +1081,28 @@ async def test_the_history_is_shown_oldest_first_with_times_in_utc() -> None:
             {"role": "gem", "text": "It is forty thousand rupees.", "at": "2026-11-17T09:00:00Z"},
         ]
     }
+
+
+async def test_a_task_from_a_workers_boss_is_shown_as_the_bosss_never_the_users() -> None:
+    setup = await _chat()
+    await setup.store.write(
+        [
+            _kept(
+                setup.gem.id, 0, {"role": "user", "content": "Find the train times."}, source="boss"
+            ),
+            _kept(setup.gem.id, 1, {"role": "assistant", "content": "The 9:10 and the 9:40."}),
+        ]
+    )
+
+    chat = await GemsServiceV1Class(setup.gems, setup.conversations).get_chat(str(setup.gem.id))
+
+    assert [(message.role, message.text) for message in chat.messages] == [
+        ("boss", "Find the train times."),
+        ("gem", "The 9:10 and the 9:40."),
+    ]
+    # Stored as what a user says is, by its own source.
+    stored = _stored_items(setup.docdb)[0]
+    assert (stored["kind"], stored["data"]["source"]) == ("user.said", "boss")
 
 
 @pytest.mark.parametrize("gem_id", [str(ObjectId()), "not-an-id"])

@@ -39,6 +39,9 @@ It is a personal project and an experiment. It runs on your own Mac, for one use
 - **Events.** Something a gem watches for wakes it: the event is told to the gem as
   outside data at its next turn, and a quiet gem answers it unasked, even with the app
   closed.
+- **Workers.** A gem sends tasks to workers of its own, which run them in the
+  background with its tools and keep their context between tasks. Each answer comes
+  back to the gem as an event, and the app can watch every worker's task stream.
 
 ## How it works
 
@@ -87,7 +90,7 @@ seq turn kind               of note
  15  2   request.sent       request 2, sent 6 items, think true: a search is still running
  19  1   search.ran         call_1, attempt 2, parallel: done, 1 source
  20  1   tool.done          call_1, done in the background, with its result
- 23  3   turn.opened        by background_result
+ 23  3   turn.opened        by background_result, cause call_1
  26  3   gem.said           "It is sunny in Pune."
 ```
 
@@ -143,7 +146,7 @@ Never commit credentials.
 | Route | What it is |
 | --- | --- |
 | `WS /v1/link` | The standing socket: written chat, calls and their audio, and the log as it is written |
-| `/v1/gems` | The gems and their configs, a gem's conversation (`/chat`), its log (`/log`), a reset (`/reset`), a compaction (`/compact`), and where its context stands (`/context`) |
+| `/v1/gems` | The gems and their configs, a gem's conversation (`/chat`), its log (`/log`), a reset (`/reset`), a compaction (`/compact`), where its context stands (`/context`), and its workers (`/workers`), whose ids work with every route of a gem |
 | `/v1/gems/{id}/watches` | A gem's watches, which the gem makes, removing one, and a webhook's address and secret when the user asks (`/{watch_id}/hook`) |
 | `POST /v1/hooks/{token}` | Where a watch's webhook is posted to, from outside. The only route a tunnel should expose |
 | `/v1/darbar` | The Darbar text, which every gem is told first |
@@ -165,6 +168,7 @@ FastAPI also serves its own schema at `/docs` while the backend runs.
 | [docs/models.md](docs/models.md) | The models, how the two providers differ, the ChatGPT proxy, and cost |
 | [docs/connections.md](docs/connections.md) | MCP tool servers: permissions, the copy of their tools, deferred tools, browser sign-in, and watching their events |
 | [docs/watches.md](docs/watches.md) | What wakes a gem: MCP events, webhooks and timers, how each runs, and the fuse against a gem waking itself in a loop |
+| [docs/workers.md](docs/workers.md) | A gem's workers: what one is, the gem's tools for them, how a task runs, is compacted, is stopped and is answered, and what a reset, a delete and a restart do |
 | [docs/chat-contract.md](docs/chat-contract.md) | The contract with the app: every route, frame and field, and the rules for a call's audio |
 | [docs/voice-spec.md](docs/voice-spec.md) | What a call does and what the model is sent, rule by rule, with what was measured live and the known gaps. [voice-context.excalidraw](docs/voice-context.excalidraw) is the same as a picture |
 | [docs/darbar-notes.md](docs/darbar-notes.md) | The plan: the project's words, what is decided, what comes next, what is put off |

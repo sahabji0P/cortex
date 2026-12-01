@@ -10,11 +10,12 @@ its instructions say. Three sources make events:
 - a timer.
 
 Each watch belongs to one gem. Whatever its source, an event that comes in is handed to
-an `EventSink` as a `GemEvent`. So is one event that is no watch's: a connection the
-user signed in to, told to the gems whose calls it refused for that sign-in. The sink
-makes it part of the gem's one conversation: it never cuts a reply, it waits for the
-gem's next turn and goes in ahead of what the user says, and a gem that is quiet is
-woken by it.
+an `EventSink` as a `GemEvent`. So are two kinds of event that are no watch's: the
+answer of a gem's worker (see `worker_ent.py`), an event of its own source, `worker`;
+and a connection the user signed in to, told to the gems whose calls it refused for that
+sign-in, of source `connection`. The sink makes it part of the gem's one conversation:
+it never cuts a reply, it waits for the gem's next turn and goes in ahead of what the
+user says, and a gem that is quiet is woken by it.
 
 This file holds only the shapes that cross between those parts, so each can be built
 and tested on its own:
@@ -48,9 +49,9 @@ __all__ = [
 
 # Where a watch's events come from.
 type WatchSource = Literal["mcp", "webhook", "timer"]
-# Where an event comes from: a watch's source, or a connection, for one that is no
-# watch's (a sign-in).
-type EventSource = WatchSource | Literal["connection"]
+# Where an event comes from: a watch's source, one of the gem's workers, or a
+# connection, for one that is no watch's (a sign-in).
+type EventSource = WatchSource | Literal["worker", "connection"]
 # How a watch's events reach us, in the words of MCP events: pushed down a stream held
 # open, posted to an address of ours, or polled for again and again.
 type WatchDelivery = Literal["push", "webhook", "poll"]
@@ -64,29 +65,40 @@ EVENT_TEXT_LIMIT = 20_000
 class GemEvent:
     """One thing that happened, that a gem watches for or is told of."""
 
-    # The gem whose watch it is, or that is told of it.
+    # The gem whose watch it is, whose worker, or that is told of it.
     gem_id: ObjectId
-    # The watch that caught it. None for an event that is no watch's.
+    # The watch that caught it. None for an event that is no watch's: a worker's or a
+    # connection's.
     watch_id: str | None
     source: EventSource
     # What happened, as its source names it: an MCP event's name, a webhook's own name
     # for it (GitHub's `X-GitHub-Event`, else "webhook"), or "timer". Or a change of the
-    # watch's own state: "watch.failing", "watch.paused" or "watch.recovered". Or
-    # "connection.signed_in", for a connection the user signed in to.
+    # watch's own state: "watch.failing", "watch.paused" or "watch.recovered". For a
+    # worker: "worker.done" or "worker.failed". Or "connection.signed_in", for a
+    # connection the user signed in to.
     name: str
     # What the watch is for, in the gem's own words, as it said when it made the watch.
-    # The connection's name, for a connection's event.
+    # For a worker, its name. The connection's name, for a connection's event.
     about: str
     # What happened, as text for the model: an MCP event's data or a webhook's body,
     # cut to `EVENT_TEXT_LIMIT`. Why, for a watch failing or paused. Empty for a timer
-    # and for a watch that works again.
+    # and for a watch that works again. A worker's answer, or why it failed.
     data: str
     # When it happened, by its source, or when it came in if its source does not say.
     at: datetime
     # The source's own id for it, if it has one (an MCP `eventId`, a webhook's delivery
     # id), so the same event delivered twice can be known. For a change of the watch's
-    # state, the change's own: its name and when it changed.
+    # state, the change's own: its name and when it changed. For a worker's, its task's
+    # own: the worker and its turn. For a connection's sign-in, its own: the connection
+    # and when.
     event_id: str | None = None
+    # For a worker's: the worker's id, and the turn of its log that answered.
+    worker: str | None = None
+    worker_turn: int | None = None
+    # For a worker's: the latest entry of its boss's log when the task was sent. It is
+    # not kept if its boss has been reset since, or is being reset: the boss knows
+    # nothing of the task. Not written down.
+    since: int | None = None
 
 
 class EventSink(Protocol):
@@ -96,8 +108,9 @@ class EventSink(Protocol):
         """An event has come in. Returns once it is safely kept, before the gem answers it.
 
         Returns True if it was kept now, False if it was passed over as one already kept
-        (the same watch and `event_id`, delivered again). Raises if it could not be kept:
-        the source may then try again.
+        (the same watch and `event_id`, delivered again), or as a worker's its gem was
+        reset after sending (`since`). Raises if it could not be kept: the source may
+        then try again.
         """
         ...
 

@@ -1,5 +1,5 @@
 """
-Compaction entity: summing up a gem's whole conversation, when the user asks.
+Compaction entity: summing up a gem's whole conversation, when it is asked for.
 
 What a compaction is and what is sent with one in force is in `compaction.py`. Here is
 who makes one, and when.
@@ -20,12 +20,14 @@ other, naming the compaction, so its tokens and cost are in the log, and its
 compaction is stored (`context.compacted`), at once: if it cannot be, the compaction
 fails and nothing changes. It never speaks, and never wakes the gem.
 
-A compaction (`compact`) is only ever made when the user asks. It is allowed whenever
-the gem is between turns, warm or cold, and refused while a call holds it. A reply being
-written is not cut: the compaction starts once it is done. A message sent meanwhile
-waits, and is answered after it, as with a reset. Nothing cuts a compaction: a call
-started meanwhile opens once it is done. One stopped while it is stored (the backend
-shuts down) holds the gem until it is.
+A gem's compaction (`compact`) is only ever made when the user asks. A worker's is also
+made before a task (see `worker_ent.py`): when its boss sends the task with `compact`,
+and by itself when its context is past `WORKER_COMPACT_OVER`. The log says who asked
+(`by`). It is allowed whenever the gem is between turns, warm or cold, and refused while
+a call holds it. A reply being written is not cut: the compaction starts once it is
+done. A message sent meanwhile waits, and is answered after it, as with a reset. Nothing
+cuts a compaction: a call started meanwhile opens once it is done. One stopped while it
+is stored (the backend shuts down) holds the gem until it is.
 
 Whoever listens is told the gem's key each time what its next request would be sent may
 have changed: after a reply, a call, a reset, or a compaction, done or failed (one that
@@ -73,7 +75,7 @@ from app.entities.conversation_ent import (
 from app.entities.conversation_store import COLD, COMPACTED, RESET, ConversationStoreClass
 from app.entities.darbar_ent import DarbarEntityClass
 from app.entities.gem_ent import GemEntityClass
-from app.entities.gem_log import CompactionRecord, Recording
+from app.entities.gem_log import CompactedBy, CompactionRecord, Recording
 from app.entities.instructions import instruction_layers, joined
 from app.entities.model import (
     MODELS,
@@ -84,6 +86,7 @@ from app.entities.model import (
     Usage,
     own_instructions,
 )
+from app.entities.worker_ent import WorkerEntityClass
 
 __all__ = ["CompactionEntityClass", "Context", "ContextListener"]
 
@@ -142,6 +145,7 @@ class CompactionEntityClass:
         store: ConversationStoreClass,
         conversations: ConversationEntityClass,
         chat: ChatEntityClass,
+        workers: WorkerEntityClass | None = None,
     ) -> None:
         self._gems = gems
         self._darbar = darbar
@@ -153,6 +157,9 @@ class CompactionEntityClass:
         # What runs on its own, kept so it is not lost while it runs.
         self._running: set[asyncio.Task[None]] = set()
         conversations.when_settled(self._settled)
+        # A worker is compacted before a task, and its size measured, here.
+        if workers is not None:
+            workers.compact_with(self)
 
     def listen(self, listener: ContextListener) -> None:
         """Tell `listener` each gem whose context changed, until `ignore`."""
@@ -161,8 +168,8 @@ class CompactionEntityClass:
     def ignore(self, listener: ContextListener) -> None:
         self._listeners.discard(listener)
 
-    async def compact(self, gem_id: str) -> Compacted:
-        """Compact the gem's conversation now, as the user asks.
+    async def compact(self, gem_id: str, *, by: CompactedBy = "user") -> Compacted:
+        """Compact the gem's conversation now, as the user asks, or `by` whoever else does.
 
         Raises `NotFoundError` for a gem that is not there, `ConflictError` while a call
         holds it or when there is nothing to compact, `UpstreamError` if the summary
@@ -181,7 +188,7 @@ class CompactionEntityClass:
             # A reply being written is not cut: it is stored first.
             if previous is not None:
                 await previous.over.wait()
-            return await self._compact(key, ObjectId(gem_id), holding)
+            return await self._compact(key, ObjectId(gem_id), holding, by)
         finally:
             # Stopped while it is stored: the gem is let go once it is (`_landed`).
             if holding.landing is None:
@@ -260,7 +267,9 @@ class CompactionEntityClass:
         since = [entry.item for entry in entries if entry.seq is not None and entry.seq > sent.seq]
         return usage["input"] + usage["cache_read"] + usage["cache_write"] + size("", since)
 
-    async def _compact(self, key: str, gem_id: ObjectId, holding: _Compacting) -> Compacted:
+    async def _compact(
+        self, key: str, gem_id: ObjectId, holding: _Compacting, by: CompactedBy
+    ) -> Compacted:
         """Write the summary and store the compaction. The gem must be held, by `holding`."""
         stored = await self._conversations.load(gem_id)
         # Before the model is asked for: with nothing to compact, it is not needed.
@@ -274,7 +283,7 @@ class CompactionEntityClass:
         # Begun before its request is made: a change of settings it brings is written after
         # this.
         record = self._conversations.recording(gem_id, stored.mode)
-        compaction = record.compaction()
+        compaction = record.compaction(by)
         holding.started = True
         if compaction.seq is None:
             raise RuntimeError("the compaction could not be written down")
@@ -284,7 +293,7 @@ class CompactionEntityClass:
             # On its own, so that a write under way is finished even if this is stopped.
             writing = asyncio.ensure_future(
                 self._conversations.log.record_compacted(
-                    gem_id, compaction.seq, summary=summary, through=line
+                    gem_id, compaction.seq, summary=summary, through=line, by=by
                 )
             )
             try:

@@ -17,7 +17,7 @@ from app.entities.conversation_store import (
     remembered,
 )
 from app.entities.gem_ent import GemEntityClass
-from app.entities.gem_log import LogEntityClass, Recording
+from app.entities.gem_log import Cause, LogEntityClass, Recording
 from app.entities.history import Added, line, said, stubs
 from app.entities.instructions import Layer
 from app.entities.loop import ToolCall
@@ -993,7 +993,8 @@ async def test_a_compaction_is_no_turn_and_its_entries_name_it() -> None:
         ("request.sent", 1),
         ("request.done", 1),
     ]
-    assert log[0]["data"] == {}
+    # The user asked for it, unless it says who else did.
+    assert log[0]["data"] == {"by": "user"}
     assert (log[1]["data"]["compaction"], log[2]["data"]["compaction"]) == (0, 0)
     assert log[3]["data"] == {"compaction": 0, "outcome": "done", "error": None}
     # Every other request is as it was: it names no compaction.
@@ -1031,9 +1032,11 @@ async def test_a_compaction_is_written_at_once_and_read_back_in_force() -> None:
     gem_id = ObjectId()
     log = conversations.log
     await log.open(gem_id)
-    compaction = conversations.recording(gem_id, "chat").compaction()  # 0
+    compaction = conversations.recording(gem_id, "chat").compaction("boss")  # 0
 
-    first = await log.record_compacted(gem_id, compaction.seq or 0, summary="One.", through=7)
+    first = await log.record_compacted(
+        gem_id, compaction.seq or 0, summary="One.", through=7, by="boss"
+    )
     second = await log.record_compacted(gem_id, 5, summary="Two.", through=9)
 
     await log.written()
@@ -1042,11 +1045,14 @@ async def test_a_compaction_is_written_at_once_and_read_back_in_force() -> None:
         "context.compacted",
         "context.compacted",
     ]
-    [one] = [d for d in _log(docdb) if d["seq"] == first]
-    assert (one["turn"], one["data"]) == (
+    [started, one, two] = _log(docdb)
+    assert started["data"] == {"by": "boss"}
+    assert (one["seq"], one["turn"], one["data"]) == (
+        first,
         None,
-        {"summary": "One.", "through": 7, "by": "user", "compaction": 0},
+        {"summary": "One.", "through": 7, "by": "boss", "compaction": 0},
     )
+    assert two["data"]["by"] == "user"
     # The latest is in force, and before it the one before.
     assert await store.compacted(gem_id) == Compacted("Two.", 9)
     assert (await store.cache(gem_id)).compacted == second
@@ -1168,4 +1174,55 @@ async def test_a_turn_can_be_opened_by_an_event() -> None:
 
     assert [(d["kind"], d["data"]) for d in _log(docdb)] == [
         ("turn.opened", {"by": "event", "mode": "chat"})
+    ]
+
+
+async def test_a_woken_turn_says_what_opened_it() -> None:
+    docdb, conversations, _, recording = await _recording()
+
+    recording.turn("event", Cause(events=(4, 7)))
+    recording.turn("background_result", Cause(calls=("call_1",)))
+    # Results and events told together: both are named, and `by` is the event.
+    recording.turn("event", Cause(events=(9,), calls=("call_2", "call_3")))
+    # Nothing to name: no cause, as for a turn the user or the gem opens.
+    recording.turn("background_result", Cause())
+    recording.turn("user")
+    await conversations.log.written()
+
+    assert [d["data"] for d in _log(docdb)] == [
+        {"by": "event", "mode": "chat", "cause": {"events": [4, 7]}},
+        {"by": "background_result", "mode": "chat", "cause": {"calls": ["call_1"]}},
+        {
+            "by": "event",
+            "mode": "chat",
+            "cause": {"events": [9], "calls": ["call_2", "call_3"]},
+        },
+        {"by": "background_result", "mode": "chat"},
+        {"by": "user", "mode": "chat"},
+    ]
+
+
+async def test_a_workers_task_opens_a_turn_numbered_before_and_names_its_bosss_call() -> None:
+    docdb, conversations, gem_id, recording = await _recording()
+
+    # The number is taken first, so the boss can write it down before the turn opens.
+    assert conversations.log.turn_number(gem_id) == 1
+    recording.turn("boss", Cause(gem="b1", call_id="call_9", sent=12), number=1)
+    # Once taken, it is not given again.
+    recording.turn("boss", Cause(gem="b1", call_id="call_10"))
+    await conversations.log.written()
+
+    assert [(d["turn"], d["data"]) for d in _log(docdb)] == [
+        (
+            1,
+            {"by": "boss", "mode": "chat", "cause": {"gem": "b1", "call_id": "call_9", "sent": 12}},
+        ),
+        (
+            2,
+            {
+                "by": "boss",
+                "mode": "chat",
+                "cause": {"gem": "b1", "call_id": "call_10", "sent": None},
+            },
+        ),
     ]

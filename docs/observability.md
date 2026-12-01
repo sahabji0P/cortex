@@ -25,6 +25,7 @@ it. Every kind of entry and its fields are in
 - **How did a reply end?** `finished`, `cut` or `failed`, with the error.
 - **What became of a tool call?** Started, then done; or sent to the background when its
   reply was cut, then done, then delivered to the gem, cancelled, or lost to a restart.
+  The turn a delivered result opens names the call in `cause`.
 - **Who ran a web search?** Each try is a `search.ran`, written as it ends: the service
   (`openai`, OpenAI's own built-in search, or `parallel`), the model that ran OpenAI's,
   how it went and why it failed, how long it took, and how many sources it gave. A
@@ -38,13 +39,17 @@ it. Every kind of entry and its fields are in
   refused one of the gem's calls, is written down as it comes in
   (`event.came`), with all that is known of it, and again when the gem is told it
   (`event.received`, which names the first by its `seq`). The turn it woke opens `by`
-  `event`. One written down and never told is still waiting.
+  `event`, and names it by that `seq` in `cause`. One written down and never told is
+  still waiting.
+- **Who caused what, across a gem and its workers?** See below.
 - **When was the conversation summed up, and what did that cost?** A compaction is no
   turn: it runs from `compaction.started`, whose `seq` is its id, to `compaction.ended`
   (`done`, `failed` or `cut`), and every entry between that is its own names it
   (`compaction`). Those are its request, with its tokens and cost, then
   `context.compacted` with the summary, its line (`through`, the `seq` of its own
-  `request.sent`) and who asked (always `user`). It takes no turn number. An older log
+  `request.sent`). Both `compaction.started` and `context.compacted` say who asked
+  (`by`): the `user`, a worker's `boss`, or `auto` for a worker past its line (see
+  [Workers](workers.md#compacting-a-worker)). It takes no turn number. An older log
   may hold one as a turn opened `by` `compaction`, and is still read. The request's `request.done` `text` is
   the JSON the model wrote; the summary is what the backend wrote from it. Its `/sent`
   shows our instructions, not the gem's. The next request starts cold for it (its
@@ -56,6 +61,30 @@ it. Every kind of entry and its fields are in
 - **What changed, and when?** A new model, an edited instruction, a connection whose
   tools changed, a switch from the API key to the ChatGPT proxy: each is written down
   before the first request it applies to.
+
+## Who caused what
+
+A gem's task for one of its workers is written down in both logs, each naming the
+other, so it can be followed from the gem's call to the reply its answer woke:
+
+1. the gem's `tool.called` `send_worker`, with its `call_id`;
+2. the gem's `worker.sent`, naming the worker, that `call_id`, and the worker's turn
+   (`worker_turn`);
+3. the worker's `turn.opened` `by` `boss`, whose `cause` names the gem, that `call_id`,
+   and the `seq` of the gem's `worker.sent` (`sent`);
+4. the worker's requests and tool calls, each costed in its own log, and its
+   `turn.closed`;
+5. the gem's `event.came` from source `worker`, naming the worker and its turn
+   (`worker`, `worker_turn`);
+6. the gem's `turn.opened` `by` `event`, naming that event in `cause.events`, and the
+   reply it woke.
+
+A worker compacted before the task has its compaction in its own log, from
+`compaction.started` (`by` `boss` or `auto`) to `compaction.ended`, before its
+`turn.opened` and the gem's `worker.sent`. A
+task its gem stopped ends at 4, as `cut`, and a lost one is closed as `failed` after a
+restart. Every entry of a worker's log is the worker's own: a gem's figures that include
+its workers' are added up from their logs.
 
 ## An example
 
@@ -89,7 +118,7 @@ seq turn kind               of note
  20  1   tool.done          call_1, done in the background, with its result
  21  -   tool.called        a stub that delivers call_1's result
  22  -   tool.result        the result
- 23  3   turn.opened        by background_result
+ 23  3   turn.opened        by background_result, cause call_1
  24  3   request.sent       request 3, sent 9 items
  25  3   request.done       "It is sunny in Pune."
  26  3   gem.said           "It is sunny in Pune."

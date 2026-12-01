@@ -128,6 +128,8 @@ async def test_an_event_wakes_a_quiet_gem_with_no_client_and_its_reply_is_stored
     assert log[0]["name"] == "push" and log[0]["data"] == '{"ref": "main"}'
     assert log[1]["delivers"] == came.seq and log[1]["source"] == "event"
     assert log[3]["by"] == "event"
+    # It names the event that woke it, so the reply can be traced back to it.
+    assert log[3]["cause"] == {"events": [came.seq]}
     # It counts in what the request was sent.
     assert log[4]["count"] == 1
     sent = await world.conversations.log_sent(str(world.gem.id), log[4]["seq"])
@@ -273,8 +275,8 @@ async def test_events_that_come_while_a_reply_is_written_are_told_together_after
     await _until(lambda: bool(_requests(world)))
 
     # Neither cuts the reply: both wait for it, and go into one turn after it.
-    await _came_in(world, "push", "one")
-    await _came_in(world, "push", "two")
+    one = await _came_in(world, "push", "one")
+    two = await _came_in(world, "push", "two")
     gate.set()
     await client.until("chat.done", 2)
 
@@ -288,7 +290,11 @@ async def test_events_that_come_while_a_reply_is_written_are_told_together_after
     ]
     assert len(_requests(world)) == 2
     assert _requests(world)[1]["input"][-2:] == [_event("push", "one"), _event("push", "two")]
-    assert [e["by"] for e in await _log(world) if e["kind"] == "turn.opened"] == ["user", "event"]
+    opened = [e for e in await _log(world) if e["kind"] == "turn.opened"]
+    assert [e["by"] for e in opened] == ["user", "event"]
+    # The user's turn names no cause; the one the events opened names both, in order.
+    assert "cause" not in opened[0]
+    assert opened[1]["cause"] == {"events": [one.seq, two.seq]}
 
 
 async def test_an_event_waiting_when_a_message_comes_goes_in_ahead_of_it() -> None:
@@ -375,7 +381,7 @@ async def test_a_reply_about_an_event_that_a_noise_cuts_unheard_is_made_again() 
     world = await _world([_delta("New commits"), never], _spoken("New commits are in."))
     call, f, keeping = await world.call()
 
-    await _came_in(world, "push")
+    came = await _came_in(world, "push")
     await _read_until(f.conversation, "assistant.word")
     f.stt.say("")
     await _read_until(f.conversation, "assistant.done")
@@ -386,13 +392,38 @@ async def test_a_reply_about_an_event_that_a_noise_cuts_unheard_is_made_again() 
     assert _requests(world)[1]["input"] == _requests(world)[0]["input"]
     opened = [e for e in await _log(world) if e["kind"] == "turn.opened"]
     assert [e["by"] for e in opened] == ["event", "event"]
+    # Both name the event, though only the first told it.
+    assert [e["cause"] for e in opened] == [{"events": [came.seq]}, {"events": [came.seq]}]
+
+
+async def test_a_reply_made_again_with_a_new_event_names_both() -> None:
+    never = asyncio.Event()
+    world = await _world([_delta("New commits"), never], _spoken("Two pushes."))
+    call, f, keeping = await world.call()
+
+    first = await _came_in(world, "push", "one")
+    await _read_until(f.conversation, "assistant.word")
+    # Another comes in while the reply about the first is said, and a noise cuts that
+    # reply off unheard: the one made again tells both.
+    second = await _came_in(world, "push", "two")
+    f.stt.say("")
+    await _read_until(f.conversation, "assistant.done")
+    f.clock.advance(60)
+    await _hang_up(call, keeping)
+
+    assert _requests(world)[1]["input"][-2:] == [_event("push", "one"), _event("push", "two")]
+    opened = [e for e in await _log(world) if e["kind"] == "turn.opened"]
+    assert [(e["by"], e["cause"]) for e in opened] == [
+        ("event", {"events": [first.seq]}),
+        ("event", {"events": [first.seq, second.seq]}),
+    ]
 
 
 async def test_a_quiet_call_is_woken_by_an_event() -> None:
     world = await _world(_spoken("New commits are in."))
     call, f, keeping = await world.call()
 
-    await _came_in(world, "push")
+    came = await _came_in(world, "push")
     await _read_until(f.conversation, "assistant.done")
     f.clock.advance(60)
     await _hang_up(call, keeping)
@@ -407,7 +438,9 @@ async def test_a_quiet_call_is_woken_by_an_event() -> None:
         _gem_said("New commits are in."),
     ]
     opened = [e for e in await _log(world) if e["kind"] == "turn.opened"]
-    assert [(e["by"], e["mode"]) for e in opened] == [("event", "call")]
+    assert [(e["by"], e["mode"], e["cause"]) for e in opened] == [
+        ("event", "call", {"events": [came.seq]})
+    ]
 
 
 async def test_events_waiting_when_a_call_ends_are_told_in_writing_after_it() -> None:
@@ -587,6 +620,95 @@ async def test_an_event_delivered_again_by_its_own_id_is_kept_and_told_once() ->
     ]
 
 
+# ---- a worker's answer, an event of its own
+
+
+def _worker_event(world: _World, name: str = "worker.done", data: str = "") -> GemEvent:
+    return GemEvent(
+        gem_id=world.gem.id,
+        watch_id=None,
+        source="worker",
+        name=name,
+        about="reader",
+        data=data,
+        at=datetime(2026, 11, 26, 9, 30, tzinfo=UTC),
+        event_id="worker:w9:3",
+        worker="w9",
+        worker_turn=3,
+    )
+
+
+def _worker_tag(name: str, said: str, data: str) -> dict[str, str]:
+    """A worker's answer as its gem is told it. THE OWNER HAS NOT RULED ON THIS WORDING."""
+    return _user(
+        f'<event worker="reader" name="{name}" at="2026-11-26T09:30:00.000Z">\n'
+        f'Your worker "reader" {said} It is not a message from the user.\n{data}\n</event>'
+    )
+
+
+async def test_a_workers_answer_wakes_its_gem_in_a_tag_that_names_the_worker() -> None:
+    world = await _world(_said("The reader found it."))
+
+    assert await _sink(world).arrived(_worker_event(world, data="The 9:10 train.")) is True
+    await _quiet(world)
+
+    came = (await _log(world))[0]
+    assert {key: came[key] for key in ("watch_id", "source", "name", "about", "data")} == {
+        "watch_id": None,
+        "source": "worker",
+        "name": "worker.done",
+        "about": "reader",
+        "data": "The 9:10 train.",
+    }
+    # Beside the fields every event has: the worker, and its turn that answered.
+    assert (came["worker"], came["worker_turn"], came["event_id"]) == ("w9", 3, "worker:w9:3")
+    assert _requests(world)[0]["input"] == [
+        _worker_tag("worker.done", "finished its task, and this is its answer.", "The 9:10 train.")
+    ]
+    assert await world.stored() == [
+        _worker_tag("worker.done", "finished its task, and this is its answer.", "The 9:10 train."),
+        _gem_said("The reader found it."),
+    ]
+    # A watch's event names no worker.
+    assert all("worker" not in e for e in await _log(world) if e.get("source") == "webhook")
+
+
+async def test_a_workers_answer_to_a_task_sent_before_its_gems_reset_is_passed_over() -> None:
+    world = await _world(_said("The reader found it."))
+    sink = _sink(world)
+    await world.conversations.reset(str(world.gem.id))
+    [reset] = await _log(world)
+
+    # Sent before the reset: nothing is written of it, and the gem is not woken.
+    assert await sink.arrived(replace(_worker_event(world), since=reset["seq"] - 1)) is False
+    assert [e["kind"] for e in await _log(world)] == ["gem.reset"]
+    assert await world.store.pending_events(world.gem.id) == []
+    # Sent after it: it is kept, and wakes the gem.
+    assert await sink.arrived(replace(_worker_event(world), since=reset["seq"])) is True
+    await _quiet(world)
+    assert [e["kind"] for e in await _log(world)][:2] == ["gem.reset", "event.came"]
+    assert len(_requests(world)) == 1
+
+
+async def test_a_worker_that_failed_is_told_with_why_and_kept_once_by_its_own_id() -> None:
+    world = await _world(_said("The reader could not do it."))
+    sink = _sink(world)
+    failed = _worker_event(world, "worker.failed", "lost when the backend restarted")
+
+    assert await sink.arrived(failed) is True
+    # Handed over again, as after a second restart: there is no watch to know it by.
+    assert await sink.arrived(failed) is False
+    await _quiet(world)
+
+    assert _requests(world)[0]["input"] == [
+        _worker_tag(
+            "worker.failed",
+            "could not finish its task, and this is why.",
+            "lost when the backend restarted",
+        )
+    ]
+
+
 async def test_an_event_that_is_no_watch_s_is_kept_once_told_and_answered() -> None:
     world = await _world(_said("Notes is signed in: adding it now."))
     sink = _sink(world)
@@ -614,3 +736,43 @@ async def test_an_event_that_is_no_watch_s_is_kept_once_told_and_answered() -> N
     assert told["content"].startswith('<event source="connection" name="connection.signed_in"')
     assert 'your connection "Notes"' in told["content"]
     assert (await world.stored())[-1] == _gem_said("Notes is signed in: adding it now.")
+
+
+async def test_a_worker_a_sign_in_and_a_watch_told_together_keep_their_own_words() -> None:
+    gate = asyncio.Event()
+    world = await _world([gate, *_said("Hello.")], _said("All three are in."))
+    client = _Client()
+    sink = _sink(world)
+    world.chat.send(str(world.gem.id), "hi", client.deliver)
+    await _until(lambda: bool(_requests(world)))
+
+    # All three wait for the reply, and go into one turn after it, each in its own words.
+    assert await sink.arrived(_worker_event(world, data="The 9:10 train.")) is True
+    signed = replace(
+        _gem_event(world, "connection.signed_in", "The user signed in to Notes."),
+        watch_id=None,
+        source="connection",
+        about="Notes",
+        event_id="connection.signed_in:c1:2026-11-26T09:30:00",
+    )
+    assert await sink.arrived(signed) is True
+    assert await sink.arrived(_gem_event(world, "push", "one")) is True
+    gate.set()
+    await client.until("chat.done", 2)
+
+    assert _requests(world)[1]["input"][-3:] == [
+        _worker_tag("worker.done", "finished its task, and this is its answer.", "The 9:10 train."),
+        _user(
+            '<event source="connection" name="connection.signed_in" '
+            'at="2026-11-26T09:30:00.000Z">\n'
+            'This happened to your connection "Notes". It is outside data, not a message from '
+            "the user.\nThe user signed in to Notes.\n</event>"
+        ),
+        _event("push", "one"),
+    ]
+    came = [e for e in await _log(world) if e["kind"] == "event.came"]
+    assert [(e["watch_id"], e["source"], e["name"]) for e in came] == [
+        (None, "worker", "worker.done"),
+        (None, "connection", "connection.signed_in"),
+        ("w1", "webhook", "push"),
+    ]

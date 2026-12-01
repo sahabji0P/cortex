@@ -19,8 +19,8 @@ is closed, and only then is the gem let go.
 Two kinds of "no" are told apart, because the app is told them apart:
 
 - a refusal (`CallRefused`): the call was not opened because of what was asked, such as
-  a gem that is not there, a gem already in a call, or a model whose provider has no
-  key. Asking again the same way gets the same answer while that holds.
+  a gem that is not there, a gem already in a call, a worker (it has no calls), or a
+  model whose provider has no key. Asking again the same way gets the same answer while that holds.
 - a fault (`CallFault`): the backend could not open the call, or could not keep it, as
   when a gem's stored config cannot be read, a speech service is out of reach, or the
   conversation cannot be stored. It says which in words, for the app, and carries the
@@ -44,6 +44,7 @@ from app.entities.history import TimeTold
 from app.entities.tools import Tool
 from app.entities.voice_ent import VoiceConversation, VoiceEntityClass, VoiceEvent, VoiceLine
 from app.entities.watch_ent import WatchEntityClass
+from app.entities.worker_ent import WorkerEntityClass
 
 __all__ = ["CallEntityClass", "CallFault", "CallRefused", "OpenCall"]
 
@@ -203,6 +204,7 @@ class CallEntityClass:
         conversations: ConversationEntityClass,
         connections: ConnectionEntityClass | None = None,
         watches: WatchEntityClass | None = None,
+        workers: WorkerEntityClass | None = None,
     ) -> None:
         self._gems = gems
         self._darbar = darbar
@@ -212,6 +214,8 @@ class CallEntityClass:
         self._connections = connections
         # A gem's watches. Without it, no gem is offered the tools to watch with.
         self._watches = watches
+        # A gem's workers. Without it, no gem is offered the tools for them.
+        self._workers = workers
 
     async def open(
         self, gem: str, *, speaks_first: bool | None = None, time_zone: str | None = None
@@ -223,7 +227,8 @@ class CallEntityClass:
         the user's, as the app sent it: the call's line that gives the time is in it.
 
         Raises `CallRefused` for a gem that is not there (or an id that is not an id),
-        for a gem already in a call, and for a model whose provider has no key. Anything
+        for a worker, for a gem already in a call, and for a model whose provider has no
+        key. Anything
         else that goes wrong is raised as a `CallFault`, which says what could not be
         read or reached.
         """
@@ -237,6 +242,8 @@ class CallEntityClass:
             raise CallFault("the gem's config cannot be read", exc) from exc
         except Exception as exc:
             raise CallFault("the gem could not be read", exc) from exc
+        if config.boss is not None:
+            raise CallRefused("a worker has no calls")
         try:
             # Read once, here, so the call keeps the text it opened with.
             darbar = (await self._darbar.read()).text
@@ -250,6 +257,8 @@ class CallEntityClass:
             )
             if self._watches is not None:
                 connected = [*connected, *self._watches.tools_for(config.id)]
+            if self._workers is not None:
+                connected = [*connected, *self._workers.tools_for(config)]
         except Exception as exc:
             raise CallFault("the gem's connections could not be read", exc) from exc
         try:
@@ -284,6 +293,7 @@ class CallEntityClass:
         # Whether the gem is free and the taking of it, with no `await` in between.
         if kept.call is not None:
             raise CallRefused("the gem is in a call")
+        self._conversations.told_time_zone(key, time_zone)
         call = OpenCall(self._conversations, key, gem_id)
         kept.call = call
         try:

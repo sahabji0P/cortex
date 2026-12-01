@@ -4,9 +4,10 @@ conversation.
 
 A gem can watch things (see `gem_event.py`). Whatever the source, an event that comes in
 is handed here (`arrived`), and this is the `EventSink` every source hands its events
-to. So does a connection, for a sign-in told to the gems whose calls it refused. It is
-written down in the gem's log at once (`event.came`), and only once it is stored is the
-source told it is kept. Then it waits for the gem (see `pending_events.py`):
+to. So does a gem's worker, for its answers, and a connection, for a sign-in told to
+the gems whose calls it refused. It is written down in the gem's log at once
+(`event.came`), and only once it is stored is the source told it is kept. Then it waits
+for the gem (see `pending_events.py`):
 
 - It never cuts a reply and is never an interruption. It waits for the gem's next turn,
   and goes in ahead of what the user says.
@@ -66,14 +67,16 @@ class EventsEntityClass(EventSink):
 
         An event with its own id (`event_id`) is kept once: delivered again, as a source
         does when it tries again after a failure or a restart, it is passed over, and
-        False is returned. True means it was kept now.
+        False is returned. True means it was kept now. One that is no watch's (a worker's,
+        a connection's sign-in) is known by its own id alone. A worker's whose boss was
+        reset after it sent the task (`since`), or is being reset, is passed over too, and
+        nothing is written of it.
         """
         key = str(event.gem_id)
         if not await self._gems.exists(key):
             raise NotFoundError("Gem")
         if event.event_id is None:
-            await self._keep(event)
-            return True
+            return await self._keep(event)
         same = (key, event.watch_id, event.event_id)
         if same in self._keeping:
             return False
@@ -81,20 +84,28 @@ class EventsEntityClass(EventSink):
         try:
             if await self._store.event_came(event.gem_id, event.watch_id, event.event_id):
                 return False
-            await self._keep(event)
-            return True
+            return await self._keep(event)
         finally:
             self._keeping.discard(same)
 
-    async def _keep(self, event: GemEvent) -> None:
+    async def _keep(self, event: GemEvent) -> bool:
+        """Keep an event. False if it is not, as a worker's whose boss was reset since."""
         log = self._conversations.log
         await log.open(event.gem_id)
+        if event.since is not None and (
+            self._conversations.resetting(str(event.gem_id))
+            or log.reset_since(event.gem_id, event.since)
+        ):
+            # Looked at here, with nothing awaited before it is written down: an event
+            # written after the reset would be told.
+            return False
         came = await log.record_event(event.gem_id, came_fields(event))
         if log.reset_since(event.gem_id, came.seq):
             # The gem was reset while this was written, or deleted: it is kept in the log
             # before the reset, and the gem knows nothing of it.
-            return
+            return True
         self._conversations.gem(str(event.gem_id)).events.add(pending(came))
+        return True
 
     async def resume(self) -> None:
         """Wake every gem that has events waiting to be told, as after a restart.

@@ -17,6 +17,7 @@ from app.entities.conversation_ent import gem_key
 from app.entities.gem_log import LogEntityClass
 from app.entities.voice_ent import VoiceEvent
 from app.entities.watch_ent import WatchEntityClass
+from app.entities.worker_ent import WorkerEntityClass
 from app.routers.link.models import LinkModels
 
 # How long one frame may take to be taken by the client before the client counts as gone.
@@ -52,6 +53,7 @@ class LinkServiceV1Class:
         log: LogEntityClass | None = None,
         watches: WatchEntityClass | None = None,
         compactions: CompactionEntityClass | None = None,
+        workers: WorkerEntityClass | None = None,
     ) -> None:
         # Tests hand in their own. The app uses the ones the registry made at startup.
         self.chat = EntitiesRegistry.Chat if chat is None else chat
@@ -68,6 +70,8 @@ class LinkServiceV1Class:
         self.compactions = (
             EntitiesRegistry.Compaction if chat is None and compactions is None else compactions
         )
+        # The same for the gems' workers: with none, no socket is told of one.
+        self.workers = EntitiesRegistry.Workers if chat is None and workers is None else workers
 
     async def link(self, websocket: WebSocket) -> None:
         """Serve one standing socket until the client drops it.
@@ -84,8 +88,8 @@ class LinkServiceV1Class:
 
         Every socket is told when a connection's sign-in changes (`connection.changed`),
         when a gem's watch is added, removed or changes as the app shows it
-        (`watch.changed`), and when what a gem would be sent next changes
-        (`context.changed`).
+        (`watch.changed`), when what a gem would be sent next changes
+        (`context.changed`), and when one of a gem's workers changes (`worker.changed`).
         """
         await websocket.accept()
         # Replies and a call write to the socket at once, one frame at a time, so the
@@ -138,6 +142,9 @@ class LinkServiceV1Class:
         async def context_changed(gem: str) -> None:
             await send(LinkModels.V1.Output.ContextChanged(gem=gem))
 
+        async def worker_changed(gem: str, worker: str) -> None:
+            await send(LinkModels.V1.Output.WorkerChanged(gem=gem, worker=worker))
+
         # The gems whose logs this socket watches, by `gem_key`. None is every gem.
         watched: set[str | None] = set()
 
@@ -157,6 +164,8 @@ class LinkServiceV1Class:
                 self.watches.listen(watch_changed)
             if self.compactions is not None:
                 self.compactions.listen(context_changed)
+            if self.workers is not None:
+                self.workers.listen(worker_changed)
             while True:
                 message = await websocket.receive()
                 if gone or message["type"] == "websocket.disconnect":
@@ -227,6 +236,8 @@ class LinkServiceV1Class:
                 self.watches.ignore(watch_changed)
             if self.compactions is not None:
                 self.compactions.ignore(context_changed)
+            if self.workers is not None:
+                self.workers.ignore(worker_changed)
             for turn in turns:
                 turn.cut()
             # A reply nobody asked for, about a late search result, is in no list of

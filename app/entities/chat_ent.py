@@ -23,6 +23,13 @@ cut it.
 Events that come while a reply is being written all wait for the next turn, and are told
 in one reply. An event waiting when a message comes goes in ahead of the message, and
 the reply to the message tells it.
+
+A worker's task (see `worker_ent.py`) runs here too, as a turn of the worker's own
+conversation, the way a reply an event wakes runs: sent to every client that is open,
+and written and stored even when none is. It begins with `chat.task`, and the task is
+the message it answers, from the worker's boss. Its boss can stop it: its tool calls
+still running are stopped with it. A worker takes tasks only from its boss: a message to
+one is answered with `chat.error`.
 """
 
 import asyncio
@@ -33,7 +40,7 @@ from datetime import UTC, datetime
 from typing import Literal
 
 from bson import ObjectId
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from app.adapters.anthropic_adp import AnthropicAdapterClass
 from app.adapters.openai_adp import OpenAIAdapterClass
@@ -44,7 +51,7 @@ from app.entities.connection_ent import ConnectionEntityClass
 from app.entities.conversation_ent import ConversationEntityClass, Stored, Writer, gem_key
 from app.entities.darbar_ent import DarbarEntityClass
 from app.entities.gem_ent import GemConfig, GemEntityClass
-from app.entities.gem_log import Recording
+from app.entities.gem_log import Cause, Recording
 from app.entities.history import Mode, TimeTold, mode_line, shown, told
 from app.entities.instructions import Layer, instruction_layers, joined
 from app.entities.late_results import LateResult
@@ -52,7 +59,8 @@ from app.entities.model import LLM, Item, Model, ModelName, is_openai, model_for
 from app.entities.pending_events import PendingEvent, told_events
 from app.entities.tools import Toolbox, gem_toolbox
 from app.entities.watch_ent import WatchEntityClass
-from app.entities.written_ent import WrittenConversation, WrittenEvent
+from app.entities.worker_ent import Task, Worked, WorkerEntityClass
+from app.entities.written_ent import Progress, WrittenConversation, WrittenEvent
 
 __all__ = ["ChatEntityClass", "ChatEvent", "ChatTurn", "Deliver", "NextRequest", "Ready"]
 
@@ -66,6 +74,8 @@ class ChatEvent(BaseModel):
     - `chat.event`  an event one of the gem's watches caught has come in, and a reply
                     about it follows, unasked. `text` says what came in. An event told
                     in the reply to a message has none
+    - `chat.task`   a worker's boss sent it a task, and the worker's reply follows.
+                    `text` is the task, and `boss` the boss's id
     - `chat.text`   the next piece of the reply, as it is written
     - `chat.tool`   the gem is using a tool. `text` says what, such as what a search
                     looks up
@@ -80,6 +90,7 @@ class ChatEvent(BaseModel):
     type: Literal[
         "chat.result",
         "chat.event",
+        "chat.task",
         "chat.text",
         "chat.tool",
         "chat.done",
@@ -88,6 +99,8 @@ class ChatEvent(BaseModel):
     ]
     gem: str
     text: str
+    # Only `chat.task` has it: no other frame is sent with it.
+    boss: str | None = Field(default=None, exclude_if=lambda boss: boss is None)
 
 
 # Sends one frame to the client that sent the message. It raises if the client is gone.
@@ -98,14 +111,18 @@ class ChatTurn:
     """One reply of a gem's, from when it is asked for until it is stored.
 
     Most answer a message. One with no message tells the user of late search results,
-    or of events that came in.
+    or of events that came in. A worker's answers a task from its boss.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, boss: str | None = None) -> None:
         # Set once the reply is stored and its last frame sent (or could not be).
         self.over = asyncio.Event()
         self._cut = False
+        self._stop = False
         self._conversation: WrittenConversation | None = None
+        # For a worker's task: its boss's id, and how the task ended, once it is over.
+        self.boss = boss
+        self.worked: Worked | None = None
         # The task answering it. Kept so it is not lost while it runs.
         self.task: asyncio.Task[None] | None = None
         # For a reply with no message: the client it is being written for. A reply to a
@@ -123,10 +140,22 @@ class ChatTurn:
         if self._conversation is not None:
             self._conversation.cut()
 
+    def stop(self) -> None:
+        """Cut the reply off, as `cut` does, and stop its tool calls still running."""
+        self._cut = self._stop = True
+        if self._conversation is not None:
+            self._conversation.stop()
+
+    def progress(self) -> Progress | None:
+        """How far the reply has got, once it has begun. Looking changes nothing."""
+        return None if self._conversation is None else self._conversation.progress()
+
     def begin(self, conversation: WrittenConversation) -> None:
         """The reply is about to be written in `conversation`."""
         self._conversation = conversation
-        if self._cut:
+        if self._stop:
+            conversation.stop()
+        elif self._cut:
             conversation.cut()
 
 
@@ -162,6 +191,7 @@ class ChatEntityClass:
         search: ParallelAdapterClass,
         connections: ConnectionEntityClass | None = None,
         watches: WatchEntityClass | None = None,
+        workers: WorkerEntityClass | None = None,
     ) -> None:
         self._gems = gems
         self._darbar = darbar
@@ -173,6 +203,11 @@ class ChatEntityClass:
         self._connections = connections
         # A gem's watches. Without it, no gem is offered the tools to watch with.
         self._watches = watches
+        # A gem's workers. Without it, no gem is offered the tools for them. Their tasks
+        # run here.
+        self._workers = workers
+        if workers is not None:
+            workers.run_tasks_with(self.work)
         # The latest message to each gem, by `gem_key`: its id as the client spelled it,
         # and its client. A late result, or an event, is told to that client.
         self._latest: dict[str, tuple[str, Deliver]] = {}
@@ -206,14 +241,18 @@ class ChatEntityClass:
         that kind go to the client of the latest message.
 
         While a call holds the gem, the message is answered with `chat.error` and kept
-        nowhere, and the call is not disturbed.
+        nowhere, and the call is not disturbed. So is a message to a worker: it takes tasks
+        only from its gem, and its task is not cut.
         """
         at = datetime.now(UTC)
         key = gem_key(gem_id)
         turn = ChatTurn()
         held = self._conversations.find(key)
         if held is not None and held.call is not None:
-            turn.task = asyncio.create_task(self._refuse(turn, gem_id, deliver))
+            turn.task = asyncio.create_task(self._refuse(turn, gem_id, deliver, _IN_A_CALL))
+            return turn
+        if held is not None and isinstance(held.writer, ChatTurn) and held.writer.boss is not None:
+            turn.task = asyncio.create_task(self._refuse(turn, gem_id, deliver, _A_WORKER))
             return turn
         kept = self._conversations.gem(key)
         previous, kept.writer = kept.writer, turn
@@ -244,6 +283,9 @@ class ChatEntityClass:
             if isinstance(ready, str):
                 await tell("chat.error", ready)
                 return
+            if ready.gem.boss is not None:
+                await tell("chat.error", _A_WORKER)
+                return
             # Noted only for a gem that is there, so an id that names none keeps nothing.
             # Messages are answered in the order they came, so the last to note is the
             # latest. One that was cut is not noted: a newer message notes its own
@@ -251,6 +293,7 @@ class ChatEntityClass:
             # written to again.
             if not turn.was_cut:
                 self._latest[key] = (gem_id, deliver)
+            self._conversations.told_time_zone(key, time_zone)
             # A call lost to a restart is closed before the new message. Late results
             # and events waiting go in ahead of it, so the reply to it tells them too.
             # No `chat.result` or `chat.event` goes before that reply: the client takes
@@ -268,11 +311,62 @@ class ChatEntityClass:
         finally:
             self._release(turn, key)
 
-    async def _refuse(self, turn: ChatTurn, gem_id: str, deliver: Deliver) -> None:
+    async def _refuse(self, turn: ChatTurn, gem_id: str, deliver: Deliver, why: str) -> None:
         try:
-            await _teller(gem_id, deliver)("chat.error", "the gem is in a call")
+            await _teller(gem_id, deliver)("chat.error", why)
         finally:
             turn.over.set()
+
+    def work(self, task: Task) -> ChatTurn:
+        """Run a worker's task as a turn of the worker's conversation. Returns at once.
+
+        The turn takes the worker as a reply does: a reset or a compaction that holds it
+        is waited for. Its frames go to every client open when it begins, and it is
+        written and stored even with none: `chat.task` first, then the reply's frames,
+        then exactly one of `chat.done`, `chat.cut` or `chat.error`. `ChatTurn.over` is
+        set once it is stored, and `ChatTurn.worked` then says how it ended. Its boss
+        stops it with `ChatTurn.stop`.
+        """
+        key = str(task.worker.id)
+        turn = ChatTurn(boss=str(task.boss.id))
+        kept = self._conversations.gem(key)
+        previous, kept.writer = kept.writer, turn
+        turn.task = asyncio.create_task(self._work(turn, key, previous, task))
+        return turn
+
+    async def _work(self, turn: ChatTurn, key: str, previous: Writer | None, task: Task) -> None:
+        deliver = _to_all(self._open)
+        worked = Worked("failed", "no reply could be made", None)
+        try:
+            # Not cut: only its boss cuts its task.
+            if previous is not None:
+                await previous.over.wait()
+            frame = ChatEvent(type="chat.task", gem=key, text=task.text, boss=str(task.boss.id))
+            await deliver(frame)
+            ready = await self.ready(key)
+            if isinstance(ready, str):
+                worked = Worked("failed", ready, None)
+                await _teller(key, deliver)("chat.error", ready)
+                return
+            history, _ = await self._load(ready.gem.id, [], events=False)
+            worked = await self._write(
+                turn,
+                key,
+                ready,
+                history,
+                task.text,
+                datetime.now(UTC),
+                key,
+                deliver,
+                time_zone=task.time_zone,
+                task=task,
+            )
+        except Exception as exc:
+            worked = Worked("failed", f"no reply could be made: {exc}", None)
+            await _teller(key, deliver)("chat.error", worked.text)
+        finally:
+            turn.worked = worked
+            self._release(turn, key)
 
     async def ready(self, gem_id: str) -> Ready | str:
         """The gem and the model to answer with, or why no reply can be made."""
@@ -303,17 +397,27 @@ class ChatEntityClass:
         *,
         time_zone: str | None = None,
         woken_by: Literal["background_result", "event"] = "background_result",
-    ) -> None:
+        cause: Cause | None = None,
+        task: Task | None = None,
+    ) -> Worked:
         """Write one reply from `history`, deliver it, store it, and send its last frame.
 
         `text` is the user's new message, or None for a reply with no message: then
-        `woken_by` says what it tells.
+        `woken_by` says what it tells, and `cause` which ones. For a worker, `text` is
+        the `task` its boss sent it. Returns how the reply ended, as a task's is told.
         """
         tell = _teller(gem_id, deliver)
         gem = ready.gem
         late = self._conversations.gem(key).late
         made = await self.next_request(ready, key, history)
         record = made.record
+        number = None
+        if task is not None:
+            # The task's turn is numbered first, so the boss's log can name it: then the
+            # turn names the boss's entry, with nothing awaited in between.
+            number = self._conversations.log.turn_number(gem.id)
+            sent = task.sent(number)
+            cause = Cause(gem=str(task.boss.id), call_id=task.call_id, sent=sent)
         conversation = WrittenConversation(
             model=made.model,
             tools=made.tools,
@@ -325,7 +429,17 @@ class ChatEntityClass:
             time_told=TimeTold(time_zone, history.last_time),
         )
         turn.begin(conversation)
-        ended, failure = await _read(conversation, text, at, gem_id, deliver, woken_by)
+        ended, failure = await _read(
+            conversation,
+            text,
+            at,
+            gem_id,
+            deliver,
+            woken_by,
+            cause,
+            by="user" if task is None else "boss",
+            number=number,
+        )
         try:
             # What the reply added was handed to the gem's log as it was added. The
             # reply's last frame waits until it is stored.
@@ -334,8 +448,9 @@ class ChatEntityClass:
             # The calls left running are in no stored conversation: nothing could take
             # their results.
             late.forget(conversation.left_running)
-            await tell("chat.error", f"the reply could not be stored: {exc}")
-            return
+            said = f"the reply could not be stored: {exc}"
+            await tell("chat.error", said)
+            return Worked("failed", said, number)
         # From here on their placeholders are stored, so their results have to be taken
         # when they come, whatever fails next.
         if await self._conversations.gone(gem.id):
@@ -343,9 +458,15 @@ class ChatEntityClass:
             # went with it, so what was just added goes too, and so do its calls.
             late.forget(conversation.left_running)
         if failure is not None:
-            await tell("chat.error", f"reply failed: {failure}")
-        elif ended is not None:
-            await tell("chat.done" if ended.type == "done" else "chat.cut", ended.text)
+            said = f"reply failed: {failure}"
+            await tell("chat.error", said)
+            return Worked("failed", said, number)
+        if ended is None:
+            return Worked("cut", "", number)  # its client went, which cuts it
+        await tell("chat.done" if ended.type == "done" else "chat.cut", ended.text)
+        if ended.type == "done":
+            return Worked("done", conversation.said_last, number)
+        return Worked("cut", ended.text, number)
 
     async def next_request(
         self,
@@ -399,9 +520,14 @@ class ChatEntityClass:
         the next message. Nothing is written down.
         """
         late = self._conversations.gem(key).late
-        connected = [] if self._connections is None else await self._connections.tools_for(gem.id)
-        if self._watches is not None:
+        # A worker may use the connections its boss may use, as they are now.
+        whose = gem.id if gem.boss is None else ObjectId(gem.boss)
+        connected = [] if self._connections is None else await self._connections.tools_for(whose)
+        # A worker has no watches and no workers.
+        if self._watches is not None and gem.boss is None:
             connected = [*connected, *self._watches.tools_for(gem.id)]
+        if self._workers is not None:
+            connected = [*connected, *self._workers.tools_for(gem)]
         # On an OpenAI model a search is OpenAI's own first (see `tools.py`).
         native = self._openai if is_openai(gem.model or settings.voice_model) else None
         return gem_toolbox(gem.tools, self._search, late.tool, history, connected, native)
@@ -527,6 +653,10 @@ class ChatEntityClass:
                 gem_id,
                 deliver,
                 woken_by="event" if events else "background_result",
+                cause=Cause(
+                    events=tuple(event.seq for event in events),
+                    calls=tuple(late.call.call_id for late in results),
+                ),
             )
         except Exception as exc:
             # As when the store is out of reach. A result taken and not stored is lost:
@@ -567,6 +697,11 @@ class ChatEntityClass:
             raise
 
 
+# Why a message to a gem is refused: a call holds it, or it is a worker.
+_IN_A_CALL = "the gem is in a call"
+_A_WORKER = "a worker takes tasks only from its gem"
+
+
 def _teller(
     gem_id: str, deliver: Deliver
 ) -> Callable[[Literal["chat.done", "chat.cut", "chat.error"], str], Awaitable[None]]:
@@ -601,6 +736,10 @@ async def _read(
     gem_id: str,
     deliver: Deliver,
     woken_by: Literal["background_result", "event"] = "background_result",
+    cause: Cause | None = None,
+    *,
+    by: Literal["user", "boss"] = "user",
+    number: int | None = None,
 ) -> tuple[WrittenEvent | None, Exception | None]:
     """Deliver one reply as it is written. Return the event that ended it, or its failure.
 
@@ -608,7 +747,9 @@ async def _read(
     then nothing ended it that can be told.
     """
     try:
-        async with contextlib.aclosing(conversation.send(text, at=at, woken_by=woken_by)) as stream:
+        async with contextlib.aclosing(
+            conversation.send(text, at=at, woken_by=woken_by, cause=cause, by=by, number=number)
+        ) as stream:
             async for event in stream:
                 if event.type in ("done", "cut"):
                     return event, None

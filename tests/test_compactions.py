@@ -282,7 +282,8 @@ async def test_a_compaction_is_no_turn_and_is_written_down_with_its_cost(
         ("compaction.ended", None, started["seq"]),
     ]
     _, sent, done, stored, ended = since
-    assert set(started) == {"seq", "at", "kind", "turn"}
+    assert set(started) == {"seq", "at", "kind", "turn", "by"}
+    assert started["by"] == "user"
     assert sent["seq"] == compacted.through
     assert done["request"] == sent["request"]
     assert ended["outcome"] == "done"

@@ -3,11 +3,13 @@ from typing import Annotated, Any
 
 from fastapi import Depends
 
+from app.core.errors import NotFoundError
 from app.entities import EntitiesRegistry
 from app.entities.compaction_ent import CompactionEntityClass
 from app.entities.connection_ent import ConnectionEntityClass
 from app.entities.conversation_ent import ConversationEntityClass, gem_key
 from app.entities.gem_ent import GemConfig, GemEntityClass
+from app.entities.worker_ent import WorkerEntityClass
 from app.routers.gems.models import GemsModels
 
 
@@ -18,11 +20,13 @@ class GemsServiceV1Class:
         conversations: ConversationEntityClass | None = None,
         connections: ConnectionEntityClass | None = None,
         compactions: CompactionEntityClass | None = None,
+        workers: WorkerEntityClass | None = None,
     ) -> None:
         # Tests hand in their own. The app uses the ones the registry made at startup.
         self.gems = EntitiesRegistry.Gems if gems is None else gems
         self._conversations = conversations
         self._compactions = compactions
+        self._workers = workers
         # Left out with gems handed in, a deleted gem is not taken out of any connection.
         self._connections = (
             EntitiesRegistry.Connections if gems is None and connections is None else connections
@@ -34,6 +38,12 @@ class GemsServiceV1Class:
         if self._conversations is None:
             return EntitiesRegistry.Conversations
         return self._conversations
+
+    @property
+    def workers(self) -> WorkerEntityClass:
+        if self._workers is None:
+            return EntitiesRegistry.Workers
+        return self._workers
 
     @property
     def compactions(self) -> CompactionEntityClass:
@@ -55,6 +65,7 @@ class GemsServiceV1Class:
             tools=gem.tools,
             voice=gem.voice,
             speech_speed=gem.speech_speed,
+            boss=gem.boss,
             created_at=gem.created_at,
             updated_at=gem.updated_at,
         )
@@ -91,6 +102,25 @@ class GemsServiceV1Class:
         if self._connections is not None:
             # No connection is left naming a gem that is gone.
             await self._connections.forget_gem(gem_key(gem_id))
+
+    async def list_workers(self, gem_id: str) -> list[GemsModels.V1.Output.Worker]:
+        if not await self.gems.exists(gem_id):
+            raise NotFoundError("Gem")
+        return [
+            GemsModels.V1.Output.Worker(
+                id=str(state.worker.id),
+                name=state.worker.name,
+                state=state.state,
+                task=state.task,
+                started_at=state.started_at,
+                ended_at=state.ended_at,
+                last_active_at=state.last_active_at,
+                context_tokens=state.context_tokens,
+                turns=state.turns,
+                created_at=state.worker.created_at,
+            )
+            for state in await self.workers.list_for(gem_id)
+        ]
 
     async def get_chat(self, gem_id: str) -> GemsModels.V1.Output.Chat:
         return GemsModels.V1.Output.Chat(
