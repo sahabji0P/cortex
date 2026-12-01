@@ -9,20 +9,24 @@ and what a restart leaves.
 import asyncio
 import json
 from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from bson import ObjectId
 
-from app.core.errors import NotFoundError
+from app.core.errors import ConflictError, NotFoundError, UpstreamError
+from app.entities.compaction import WORKER_COMPACT_OVER, Compacted
 from app.entities.conversation_ent import ConversationEntityClass
-from app.entities.conversation_store import ConversationStoreClass
+from app.entities.conversation_store import ConversationStoreClass, LogEntry
 from app.entities.gem_ent import GemConfig, GemEntityClass
 from app.entities.gem_event import GemEvent
 from app.entities.gem_log import Cause
 from app.entities.tools import Toolbox
 from app.entities.worker_ent import LOST, MOST_WORKING, Task, Worked, WorkerEntityClass
+from app.entities.written_ent import CallSeen, Progress
 from app.routers.gems.service import GemsServiceV1Class
 from tests.test_chat import _docdb
 
@@ -35,8 +39,13 @@ class _Turn:
         self.over = asyncio.Event()
         self.worked: Worked | None = None
         self.stopped = False
+        # How far it has got, as the test says.
+        self.seen: Progress | None = None
         # The boss's `worker.sent`, written as the turn opens, as chat writes it.
         self.sent = task.sent(7)
+
+    def progress(self) -> Progress | None:
+        return self.seen
 
     def stop(self) -> None:
         self.stopped = True
@@ -46,6 +55,36 @@ class _Turn:
         if not self.over.is_set():
             self.worked = worked
             self.over.set()
+
+
+@dataclass(frozen=True, slots=True)
+class _Size:
+    tokens: int
+
+
+class _Compactions:
+    """The compactions: who asked for each, and how many tasks had begun by then."""
+
+    def __init__(self, turns: list[_Turn]) -> None:
+        self.turns = turns
+        self.tokens = 1_000
+        self.fails: Exception | None = None
+        # Holds a compaction until it is set, if it is given.
+        self.gate: asyncio.Event | None = None
+        self.asked: list[tuple[str, str, int]] = []
+        self.measured: list[str] = []
+
+    async def compact(self, gem_id: str, *, by: str = "user") -> Compacted:
+        self.asked.append((gem_id, by, len(self.turns)))
+        if self.gate is not None:
+            await self.gate.wait()
+        if self.fails is not None:
+            raise self.fails
+        return Compacted("Summed up.", 1)
+
+    async def context(self, gem_id: str) -> _Size:
+        self.measured.append(gem_id)
+        return _Size(self.tokens)
 
 
 class _Sink:
@@ -71,6 +110,7 @@ class _World(SimpleNamespace):
     workers: WorkerEntityClass
     sink: _Sink
     turns: list[_Turn]
+    compactions: _Compactions
     told: list[tuple[str, str]]
     boss: GemConfig
     docdb: Any
@@ -105,6 +145,8 @@ async def _world() -> _World:
         return turns[-1]
 
     workers.run_tasks_with(run)
+    compactions = _Compactions(turns)
+    workers.compact_with(compactions)
     told: list[tuple[str, str]] = []
 
     async def listener(boss: str, worker: str) -> None:
@@ -120,6 +162,7 @@ async def _world() -> _World:
         workers=workers,
         sink=sink,
         turns=turns,
+        compactions=compactions,
         told=told,
         boss=boss,
         docdb=docdb,
@@ -302,6 +345,99 @@ async def test_a_fresh_task_resets_the_worker_before_it_runs() -> None:
     assert [e["kind"] for e in await world.log(worker.id)] == ["gem.reset"]
 
 
+async def test_a_task_sent_with_compact_compacts_its_worker_first_then_runs() -> None:
+    world = await _world()
+
+    await world.send("reader", "Carry on.", "compact")
+    await _until(lambda: len(world.turns) == 1)
+
+    worker = world.turns[0].task.worker
+    # Compacted as its boss asked, before its task began, and never measured for it.
+    assert world.compactions.asked == [(str(worker.id), "boss", 0)]
+    assert world.compactions.measured == []
+    assert world.turns[0].task.context == "compact"
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [ConflictError("nothing to compact"), UpstreamError("the summary could not be written")],
+)
+async def test_a_task_runs_all_the_same_when_its_worker_cannot_be_compacted(
+    failure: Exception,
+) -> None:
+    world = await _world()
+    world.compactions.fails = failure
+
+    await world.send("reader", "Carry on.", "compact")
+    await _until(lambda: len(world.turns) == 1)
+
+    assert [by for _, by, _ in world.compactions.asked] == ["boss"]
+    world.turns[0].end(Worked("done", "Done.", 7))
+    await _until(lambda: len(world.sink.events) == 1)
+    assert world.sink.events[0].name == "worker.done"
+
+
+@pytest.mark.parametrize(
+    ("tokens", "compacted"), [(WORKER_COMPACT_OVER + 1, ["auto"]), (WORKER_COMPACT_OVER, [])]
+)
+async def test_a_worker_past_the_line_is_compacted_by_itself_before_its_task(
+    tokens: int, compacted: list[str]
+) -> None:
+    world = await _world()
+    world.compactions.tokens = tokens
+
+    await world.send("reader")
+    await _until(lambda: len(world.turns) == 1)
+
+    worker = world.turns[0].task.worker
+    assert world.compactions.measured == [str(worker.id)]
+    assert [(gem, by, began) for gem, by, began in world.compactions.asked] == [
+        (str(worker.id), by, 0) for by in compacted
+    ]
+
+
+async def test_a_fresh_task_is_neither_measured_nor_compacted() -> None:
+    world = await _world()
+    world.compactions.tokens = WORKER_COMPACT_OVER * 2
+
+    await world.send("reader", "Start again.", "fresh")
+    await _until(lambda: len(world.turns) == 1)
+
+    assert (world.compactions.measured, world.compactions.asked) == ([], [])
+
+
+async def test_a_worker_stopped_while_it_is_compacted_does_not_begin_its_task() -> None:
+    world = await _world()
+    world.compactions.gate = gate = asyncio.Event()
+    await world.send("reader", "Carry on.", "compact")
+    await _until(lambda: len(world.compactions.asked) == 1)
+
+    # Nothing cuts a compaction: the stop is answered once it is over.
+    stopping = asyncio.create_task(world.stop("reader"))
+    await asyncio.sleep(0)
+    assert not stopping.done()
+    gate.set()
+
+    assert await stopping == "Stopped reader. What it did so far stays with it."
+    assert world.turns == []
+    assert world.sink.events == []
+
+
+async def test_a_worker_is_listed_as_compacting_while_it_is_compacted_before_its_task() -> None:
+    world = await _world()
+    world.compactions.gate = gate = asyncio.Event()
+    await world.send("reader", "Carry on.", "compact")
+    await _until(lambda: len(world.compactions.asked) == 1)
+
+    [state] = await world.workers.list_for(str(world.boss.id))
+    assert (state.state, state.task) == ("compacting", "Carry on.")
+
+    gate.set()
+    await _until(lambda: len(world.turns) == 1)
+    [state] = await world.workers.list_for(str(world.boss.id))
+    assert state.state == "working"
+
+
 async def test_a_workers_task_lost_to_a_restart_is_told_once_and_its_turn_closed() -> None:
     world = await _world()
     worker = await world.gems.create_worker(world.boss, "reader")
@@ -345,6 +481,8 @@ async def test_a_worker_is_offered_no_tools_for_workers() -> None:
     assert [tool.name for tool in world.workers.tools_for(world.boss)] == [
         "send_worker",
         "stop_worker",
+        "workers",
+        "worker_activity",
     ]
     assert world.workers.tools_for(worker) == []
 
@@ -354,7 +492,7 @@ async def test_a_worker_is_offered_no_tools_for_workers() -> None:
     [
         ({"task": "x"}, "Name the worker"),
         ({"worker": "reader", "task": " "}, "Say what the task is"),
-        ({"worker": "reader", "task": "x", "context": "compact"}, "`context` is one of"),
+        ({"worker": "reader", "task": "x", "context": "squash"}, "`context` is one of"),
         ({"worker": "x" * 101, "task": "x"}, "No worker can be called"),
     ],
 )
@@ -383,6 +521,121 @@ async def test_a_gems_workers_are_listed_with_what_each_does() -> None:
     assert idle.boss == str(world.boss.id)
 
 
+async def test_the_workers_tool_says_what_each_does_its_size_and_its_age() -> None:
+    world = await _world()
+    assert await world.tools().run("workers", "{}", show=print) == "You have no workers yet."
+    await world.gems.create_worker(world.boss, "idle one")
+    await world.send("reader", "Find the train times.\nThen the buses.")
+    await _until(lambda: len(world.turns) == 1)
+    reader = world.turns[0].task.worker
+    # Its log was last written to three minutes ago.
+    at = datetime.now(UTC) - timedelta(minutes=3, seconds=5)
+    await world.store.write([LogEntry(gem_id=reader.id, kind="gem.reset", seq=0, at=at)])
+    world.compactions.tokens = 12_400
+
+    listed = await world.tools().run("workers", "{}", show=print)
+    idle = await world.gems.worker_named(str(world.boss.id), "idle one")
+    assert idle is not None
+
+    assert listed.splitlines() == [
+        f'- reader (id {reader.id}): working. Latest task: "Find the train times. …" '
+        "Context: about 12,400 tokens. Last active 3 minutes ago.",
+        f"- idle one (id {idle.id}): idle. No task yet. Context: about 12,400 tokens. "
+        "Not active yet.",
+    ]
+    # Size and age only: never the cache or a cost.
+    assert "cache" not in listed and "$" not in listed
+    states = await world.workers.list_for(str(world.boss.id))
+    assert [state.context_tokens for state in states] == [12_400, 12_400]
+
+
+async def test_a_workers_size_that_cannot_be_worked_out_is_not_known() -> None:
+    world = await _world()
+    await world.gems.create_worker(world.boss, "reader")
+
+    async def fails(gem_id: str) -> Any:
+        raise RuntimeError("the store is out of reach")
+
+    world.compactions.context = fails
+
+    [state] = await world.workers.list_for(str(world.boss.id))
+    assert state.context_tokens is None
+    assert "Context: not known." in await world.tools().run("workers", "{}", show=print)
+
+
+async def test_a_look_at_a_working_worker_says_how_far_it_has_got() -> None:
+    world = await _world()
+    await world.send("reader", "Find the train times.")
+    await _until(lambda: len(world.turns) == 1)
+
+    async def look() -> str:
+        return await world.tools().run("worker_activity", '{"worker": "Reader"}', show=print)
+
+    assert (await look()).splitlines() == [
+        "reader is working on this task:",
+        "Find the train times.",
+        "It started just now.",
+        "It has not begun yet.",
+    ]
+    calls = tuple(
+        CallSeen("web_search", json.dumps({"query": f"train {n}"}), None) for n in range(11)
+    )
+    long = json.dumps({"query": "x" * 200})
+    world.turns[0].seen = Progress(
+        rounds=3,
+        text="a" * 1_000 + "b" * 1_000,
+        writing=True,
+        calls=(*calls, CallSeen("web_search", long, 75.2)),
+    )
+    seen = (await look()).splitlines()
+
+    assert seen[3:6] == [
+        "Model rounds so far: 3.",
+        "Now: running web_search for 1 minute.",
+        "Its tool calls this task (the latest 10 of 12):",
+    ]
+    assert seen[6] == '- web_search {"query": "train 2"}'
+    assert seen[15] == f"- web_search {long[:120]}…"
+    assert seen[16:] == [
+        "The end of its text so far (1,500 characters at most):",
+        "…" + "a" * 500 + "b" * 1_000,
+    ]
+
+    world.turns[0].seen = Progress(rounds=1, text="", writing=False, calls=())
+    assert (await look()).splitlines()[3:] == [
+        "Model rounds so far: 1.",
+        "Now: thinking.",
+        "No tool calls yet.",
+        "It has written nothing yet.",
+    ]
+    world.turns[0].seen = Progress(rounds=1, text="On it.", writing=True, calls=calls[:1])
+    assert (await look()).splitlines()[4:] == [
+        "Now: writing.",
+        "Its tool calls this task:",
+        '- web_search {"query": "train 0"}',
+        "The end of its text so far (1,500 characters at most):",
+        "On it.",
+    ]
+    # Looking steers nothing.
+    assert not world.turns[0].stopped and world.sink.events == []
+
+
+async def test_a_look_at_an_idle_worker_or_none_says_so() -> None:
+    world = await _world()
+    await world.gems.create_worker(world.boss, "reader")
+
+    look = await world.tools().run("worker_activity", '{"worker": "reader"}', show=print)
+    unknown = await world.tools().run("worker_activity", '{"worker": "writer"}', show=print)
+
+    assert look == "reader is idle, and has had no task yet."
+    assert unknown == "worker_activity failed: You have no worker called 'writer'"
+    # A worker can be named by its id too, as `workers` lists it.
+    reader = await world.gems.worker_named(str(world.boss.id), "reader")
+    assert reader is not None
+    by_id = await world.tools().run("worker_activity", f'{{"worker": "{reader.id}"}}', show=print)
+    assert by_id == look
+
+
 async def test_the_service_lists_a_gems_workers_and_hands_out_a_workers_boss() -> None:
     world = await _world()
     gems, boss = world.gems, world.boss
@@ -401,7 +654,7 @@ async def test_the_service_lists_a_gems_workers_and_hands_out_a_workers_boss() -
         None,
         None,
         None,
-        None,
+        1_000,
     )
     assert (await service.get_gem(str(worker.id))).boss == str(boss.id)
     assert (await service.get_gem(str(boss.id))).boss is None

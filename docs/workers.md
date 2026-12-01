@@ -15,7 +15,7 @@ in the background, and answers it. Every frame and field the app reads is in
   and no workers of its own, and a message to it is refused. The gem list holds gems
   only.
 - **It keeps its context between tasks.** Its boss chooses, for each task, to continue
-  it or to start it fresh (reset first).
+  it, to start it fresh (reset first), or to compact it first.
 - **It is made by its boss**, the first time the boss sends a task under a new name. It
   is given that name, the worker instructions (`WORKER_INSTRUCTIONS` in
   [`gem_ent.py`](../app/entities/gem_ent.py): you work for a gem, you get a task, you do
@@ -31,19 +31,34 @@ in the background, and answers it. Every frame and field the app reads is in
 
 ## The boss's tools
 
-Every gem that is not a worker is offered two tools for its workers, in a call and in
+Every gem that is not a worker is offered four tools for its workers, in a call and in
 writing, after its tools to watch with:
 
 - **`send_worker(worker, task, context)`** sends a task. `worker` is a short name the
   boss picks (a new one makes the worker), `task` the brief in plain words, and
-  `context` `continue` or `fresh`. It returns at once: "Sent to reader. Its answer comes
-  back to you as an event." It is refused, as its result, while that worker is working
-  ("reader is still working on its last task: stop it, or wait for its answer"), and
-  while four of the gem's workers are (`MOST_WORKING`). What is decided (which worker,
-  whether it works, how many do) is decided under one lock for each boss, so tool calls
-  made in one round cannot make the same worker twice or pass the four.
+  `context` `continue`, `fresh` or `compact`. It returns at once: "Sent to reader. Its
+  answer comes back to you as an event." It is refused, as its result, while that
+  worker is working ("reader is still working on its last task: stop it, or wait for
+  its answer"), and while four of the gem's workers are (`MOST_WORKING`). What is
+  decided (which worker, whether it works, how many do) is decided under one lock for
+  each boss, so tool calls made in one round cannot make the same worker twice or pass
+  the four.
 - **`stop_worker(worker)`** stops one. Its result says it stopped, once its task's turn
   is stored. Nothing else tells the boss.
+- **`workers()`** lists them, a line each: its name and id, `idle`, `working` or `compacting`, the first line
+  of its latest task, the size of its context in tokens (the estimate
+  [`GET /context`](chat-contract.md#get-v1gemsgem_idcontext) gives), and how long ago
+  it was last active. Size and age only: never its cache or its cost.
+- **`worker_activity(worker)`** looks at one, named by its name or its id (as are the
+  workers of `stop_worker`); its description says to use it, not the list, to see what a
+  worker is doing now. It never steers it, wakes it, or writes
+  anything. While it works: its task, how long ago it started, how many requests it
+  has sent the model, what it does now (thinking, writing, or running which tool for
+  how long), its tool calls this task (the latest 10, each with its arguments cut to
+  120 characters), and the last 1,500 characters of its text so far. That is read from
+  its reply in memory ([`written_ent.py`](../app/entities/written_ent.py)): the text of a
+  request still running is in no log yet. Idle: its latest task and the last 1,500
+  characters of its last answer, from its log.
 
 ## How a task runs
 
@@ -51,7 +66,8 @@ A task runs as a turn of the worker's own conversation, the way a reply an event
 runs: chat runs it ([`chat_ent.py`](../app/entities/chat_ent.py)), sent to every socket
 open when it begins, and made and stored even with none. It begins with `chat.task`.
 
-1. With `fresh`, the worker is reset first, as the user resets a gem.
+1. With `fresh`, the worker is reset first, as the user resets a gem. Otherwise it may
+   be compacted first (see below).
 2. The turn takes the worker as a reply does: a reset or compaction that holds it is
    waited for.
 3. The worker's next request is built as any gem's is, and its turn's number is taken.
@@ -61,6 +77,28 @@ open when it begins, and made and stored even with none. It begins with `chat.ta
    is given the time first, when one is due, in the time zone the app last sent the boss.
    That zone is kept in memory only: after a restart, until the app sends it again, the
    time is given in UTC.
+
+## Compacting a worker
+
+A worker is compacted before a task, with the compaction the user asks for
+([`compaction_ent.py`](../app/entities/compaction_ent.py)), in two cases:
+
+- **Its boss asks**, sending the task with `compact`. The log says `by` `boss`.
+- **It is past its line.** Before any other task that is not `fresh`, a worker whose
+  context is estimated past 150,000 tokens (`WORKER_COMPACT_OVER` in
+  [`compaction.py`](../app/entities/compaction.py)) is compacted by itself. The size is
+  the estimate `GET /context` gives. The log says `by` `auto`.
+
+A gem is never compacted by itself: only when the user asks (the app offers it past
+70,000 tokens).
+
+The compaction comes before the task's turn opens: in the worker's log, before the
+task's `turn.opened`, and so before the boss's `worker.sent` too. With nothing to
+compact, the task runs at once. A compaction that fails ends `failed` in the log
+(`compaction.ended`, with why), and the task runs on the conversation as it was. A size
+that cannot be worked out compacts nothing. Nothing cuts a compaction: a `stop_worker`
+meanwhile is answered once it is over, and the task does not begin. Whoever listens is
+told the worker changed.
 
 ## The answer
 
@@ -109,10 +147,7 @@ then reads `GET /v1/gems/{gem}/workers` again.
 
 ## Not in this version
 
-- `context: "compact"`, and compacting a worker by itself past 150,000 tokens: the next
-  step, at the seam in `_work`. A worker is compacted only when the user asks, as a gem
-  is.
-- The `workers()` and `worker_activity()` tools.
-- `context_tokens` in the workers route: null.
+- A task lost to a restart while its worker is compacted first is not told: its turn
+  had not opened, so nothing in the log says it was sent.
 - A worker's answer that is stored when the backend stops before its boss's `event.came`
   is written is not told: its turn is closed, so a restart does not count it lost.

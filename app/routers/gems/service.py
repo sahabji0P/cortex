@@ -115,8 +115,7 @@ class GemsServiceV1Class:
                 started_at=state.started_at,
                 ended_at=state.ended_at,
                 last_active_at=state.last_active_at,
-                # Worked out in the next version, from what `GET /context` gives.
-                context_tokens=None,
+                context_tokens=state.context_tokens,
                 turns=state.turns,
                 created_at=state.worker.created_at,
             )

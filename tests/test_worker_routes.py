@@ -9,7 +9,6 @@ import json
 from typing import Any, cast
 
 from app.entities.call_ent import CallEntityClass
-from app.entities.compaction_ent import CompactionEntityClass
 from app.entities.darbar_ent import DarbarEntityClass
 from app.entities.worker_ent import LOST
 from app.routers.gems.models import GemsModels
@@ -18,7 +17,7 @@ from app.routers.link.service import LinkServiceV1Class
 from tests.test_chat import _close, _open, _said
 from tests.test_compactions import _summary
 from tests.test_voice_conversation import _delta
-from tests.test_worker_tasks import _quiet, _send_worker, _until, _World, _world
+from tests.test_worker_tasks import _quiet, _send_worker, _two_tasks, _until, _World, _world
 
 
 def _changes(world: _World) -> list[tuple[str, str]]:
@@ -47,20 +46,17 @@ async def test_every_route_of_a_gem_works_with_a_workers_id() -> None:
     await _a_task_done(world)
     worker = await world.worker()
     key, boss = str(worker.id), str(world.boss.id)
-    compactions = CompactionEntityClass(
-        gems=world.gems,
-        darbar=DarbarEntityClass(world.adapter),
-        store=world.store,
-        conversations=world.conversations,
-        chat=world.chat,
-    )
     service = GemsServiceV1Class(
-        world.gems, world.conversations, compactions=compactions, workers=world.workers
+        world.gems, world.conversations, compactions=world.compactions, workers=world.workers
     )
     told = _changes(world)
 
     assert (await service.get_gem(key)).boss == boss
-    assert (await service.get_context(key)).tokens > 0
+    tokens = (await service.get_context(key)).tokens
+    assert tokens > 0
+    # The workers route gives the same estimate.
+    [listed] = await service.list_workers(boss)
+    assert listed.context_tokens == tokens
     log = await service.get_log(key, before=None, limit=200)
     [request] = [entry for entry in log.entries if entry["kind"] == "request.sent"]
     sent = await service.get_log_sent(key, request["seq"])
@@ -164,4 +160,37 @@ async def test_a_workers_log_can_be_watched_on_the_link_by_its_id() -> None:
     assert {f["gem"] for f in entries} == {str(worker.id)}
     opened = next(f["entry"] for f in entries if f["entry"]["kind"] == "turn.opened")
     assert (opened["by"], opened["cause"]["gem"]) == ("boss", str(world.boss.id))
+    await _close(socket, linked)
+
+
+async def test_a_worker_compacted_before_its_task_is_told_on_the_link() -> None:
+    world = await _world(
+        boss=[
+            _send_worker("Find the train times."),
+            _said("Asked."),
+            _said("The 9:10."),
+            _send_worker("Now the buses.", "call_2", context="compact"),
+            _said("Asked again."),
+            _said("The 9:30 bus."),
+        ],
+        worker=[_said("The 9:10."), _said("The 9:30 bus.")],
+        compaction=(_summary(),),
+    )
+    calls = CallEntityClass(
+        gems=world.gems,
+        darbar=DarbarEntityClass(world.adapter),
+        voice=cast("Any", None),
+        conversations=world.conversations,
+    )
+    link = LinkServiceV1Class(world.chat, calls, workers=world.workers)
+    socket, linked = await _open(link)
+
+    worker = await _two_tasks(world)
+
+    # Made, started and ended, then started, compacting, compacted and ended.
+    changed = {"type": "worker.changed", "gem": str(world.boss.id), "worker": str(worker.id)}
+    await socket.until("worker.changed", 7)
+    assert [f for f in socket.frames if f["type"] == "worker.changed"] == [changed] * 7
+    compacted = [e for e in await world.log(worker.id) if e["kind"] == "compaction.started"]
+    assert [e["by"] for e in compacted] == ["boss"]
     await _close(socket, linked)

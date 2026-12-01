@@ -84,13 +84,13 @@ class GemsModels:
                 `ended_at` are of that task (`ended_at` null while it works): all three
                 null for a worker that has had none. `last_active_at` is when its log
                 last had anything written. `context_tokens` is the estimate
-                `GET /v1/gems/{id}/context` gives: null in this version. `turns` is how
-                many tasks it has had since it was last reset.
+                `GET /v1/gems/{id}/context` gives, null when it cannot be worked out.
+                `turns` is how many tasks it has had since it was last reset.
                 """
 
                 id: str
                 name: str
-                state: Literal["idle", "working"]
+                state: Literal["idle", "compacting", "working"]
                 task: str | None
                 started_at: datetime | None
                 ended_at: datetime | None

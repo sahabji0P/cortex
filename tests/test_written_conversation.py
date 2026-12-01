@@ -17,7 +17,7 @@ from app.entities.late_results import LateResults
 from app.entities.loop import ToolCall
 from app.entities.model import Item, ToolSpec, model_for
 from app.entities.tools import Tool, Toolbox
-from app.entities.written_ent import STOPPED, WrittenConversation, WrittenEvent
+from app.entities.written_ent import STOPPED, Progress, WrittenConversation, WrittenEvent
 
 
 def _delta(text: str) -> SimpleNamespace:
@@ -331,6 +331,42 @@ async def test_what_a_round_produced_joins_the_history_before_the_round_that_is_
 
     # Settling the reply adds none of it a second time.
     assert [entry.item for entry in conversation.added] == llm.requests[1]["input"]
+
+
+async def test_how_far_a_reply_has_got_can_be_seen_while_it_is_written() -> None:
+    call = _call("Pune weather")
+    thinks = asyncio.Event()
+    llm = _LLM(
+        [_delta("Let me look."), _starts(call), _completed(call)],
+        [thinks, _delta("Sunny"), asyncio.Event()],
+    )
+    gate = asyncio.Event()
+    conversation = _conversation(llm, _LookUp(gate=gate))
+    assert conversation.progress() == Progress(rounds=0, text="", writing=False, calls=())
+
+    async with asyncio.timeout(2), contextlib.aclosing(conversation.send("weather?")) as stream:
+        assert [(await anext(stream)).type for _ in range(2)] == ["text", "tool.call"]
+        # Its tool runs.
+        mid_tool = conversation.progress()
+        assert (mid_tool.rounds, mid_tool.text) == (1, "Let me look.")
+        [seen] = mid_tool.calls
+        assert (seen.name, seen.arguments) == ("look_up", call.arguments)
+        assert seen.running is not None and seen.running >= 0
+        # The tool is done, and the model thinks: the next request has written nothing.
+        gate.set()
+        await asyncio.sleep(0.02)
+        assert len(llm.requests) == 2
+        thinking = conversation.progress()
+        assert (thinking.rounds, thinking.writing) == (2, False)
+        assert thinking.calls[0].running is None
+        # It writes again: a new stretch.
+        thinks.set()
+        assert await anext(stream) == WrittenEvent("text", "Sunny")
+        writing = conversation.progress()
+        assert (writing.rounds, writing.writing) == (2, True)
+        assert writing.text == "Let me look.\n\nSunny"
+        conversation.cut()
+        assert [event.type async for event in stream] == ["cut"]
 
 
 async def test_a_second_message_while_a_reply_is_written_is_refused() -> None:

@@ -6,18 +6,33 @@ Everything a gem has works for it: its stored conversation, its log, its cache a
 start, its compaction, its cost. It belongs to one boss, never talks to the user, has
 no calls, no watches and no workers of its own, and keeps its context between tasks.
 
-A gem that is not a worker has two tools for its workers (`tools_for`), in a call and in
-writing:
+A gem that is not a worker has these tools for its workers (`tools_for`), in a call and
+in writing:
 
 - `send_worker` sends one a task. A name the gem has not used yet makes a new worker,
   with the worker instructions and the gem's model and built-in tools as they are then.
   The task runs in the background, and the tool's result says so at once. `context`
-  says whether the worker carries on from what it did before (`continue`) or starts
-  again, reset first (`fresh`). Refused, as the tool's result, while that worker is
-  still working, or while `MOST_WORKING` of the gem's workers are.
+  says whether the worker carries on from what it did before (`continue`), starts
+  again, reset first (`fresh`), or carries on from a summary of it, compacted first
+  (`compact`). Refused, as the tool's result, while that worker is still working, or
+  while `MOST_WORKING` of the gem's workers are.
 - `stop_worker` stops one: its task is cut where it is, as a new message cuts a reply,
   and its tool calls still running are stopped with it. Its boss is told by the tool's
   result, and by no event.
+- `workers` lists them: each one's name, whether it works, its latest task (the first
+  line), the estimated size of its context, and when it was last active. Never its
+  cache or its cost.
+- `worker_activity` looks at one, and never steers or wakes it. While it works: its
+  task, since when, how many requests it has sent the model, what it does now (thinks,
+  writes, or runs which tool for how long), its latest tool calls this task, and the
+  end of its text so far, all from what its turn holds in memory (see `written_ent.py`).
+  Idle: its latest task and the end of its last answer, from its log.
+
+Before a task that is not `fresh`, a worker past `WORKER_COMPACT_OVER` estimated tokens
+is compacted by itself (`auto`), as `compact` compacts it (`boss`), with the compaction
+the user asks for (see `compaction_ent.py`). Nothing to compact, or a compaction that
+fails, does not stop the task: it runs on the conversation as it is, and the failure is
+in the worker's log (`compaction.ended`). A gem is never compacted by itself.
 
 A task runs as a turn of the worker's own conversation, the way a reply an event wakes
 runs: chat runs it (`run_tasks_with`, see `chat_ent.py`), streamed to every socket that
@@ -50,16 +65,21 @@ from bson import ObjectId
 from pydantic import ValidationError
 
 from app.core.errors import ConflictError, NotFoundError
+from app.core.times import ago, lasted
+from app.entities.compaction import WORKER_COMPACT_OVER, Compacted
 from app.entities.conversation_ent import ConversationEntityClass, Settled
-from app.entities.conversation_store import ConversationStoreClass
+from app.entities.conversation_store import ConversationStoreClass, LogEntry
 from app.entities.gem_ent import GemConfig, GemEntityClass
 from app.entities.gem_event import EVENT_TEXT_LIMIT, EventSink, GemEvent
+from app.entities.gem_log import CompactedBy
 from app.entities.model import ToolSpec
 from app.entities.tools import Tool
+from app.entities.written_ent import Progress
 
 __all__ = [
     "LOST",
     "MOST_WORKING",
+    "Compactions",
     "Context",
     "Listener",
     "RunTask",
@@ -80,10 +100,16 @@ LOST = "lost when the backend restarted"
 _RESET = "It was reset before it finished."
 _DELETED = "It was deleted before it finished."
 
-# Whether a worker carries on from what it did before, or starts again. A task sent with
-# `compact` (compacted first) is the next step: it would be done in `_work`.
-type Context = Literal["continue", "fresh"]
-_CONTEXTS: tuple[Context, ...] = ("continue", "fresh")
+# What a look at a worker shows at most: the end of its text, in characters, its latest
+# tool calls, and the characters of each one's arguments.
+_TAIL = 1_500
+_CALLS = 10
+_ARGUMENTS = 120
+
+# Whether a worker carries on from what it did before, starts again, or carries on from a
+# summary of it.
+type Context = Literal["continue", "fresh", "compact"]
+_CONTEXTS: tuple[Context, ...] = ("continue", "fresh", "compact")
 
 # Told the boss's id and the worker's of each worker made, started, ended, compacted,
 # reset, saved or deleted. It may raise: that is not passed on.
@@ -138,9 +164,28 @@ class Working(Protocol):
         """Cut the task where it is, and stop its tool calls still running."""
         ...
 
+    def progress(self) -> Progress | None:
+        """How far the task has got, once its reply has begun. Looking changes nothing."""
+        ...
+
 
 # Runs a task as a turn of the worker's conversation. Returns at once.
 type RunTask = Callable[[Task], Working]
+
+
+class Measured(Protocol):
+    """Where a gem's context stands. Only its estimated size is read here."""
+
+    @property
+    def tokens(self) -> int: ...
+
+
+class Compactions(Protocol):
+    """What compacts a worker and measures its context (see `compaction_ent.py`)."""
+
+    async def compact(self, gem_id: str, *, by: CompactedBy = "user") -> Compacted: ...
+
+    async def context(self, gem_id: str) -> Measured: ...
 
 
 @dataclass(slots=True)
@@ -152,6 +197,8 @@ class _Running:
     started_at: datetime
     # Its turn, once it has begun.
     turn: Working | None = None
+    # Whether it is being compacted before its task, which then waits.
+    compacting: bool = False
     # Its boss stopped it, or was reset: nobody is told.
     stopped: bool = False
     # Why something else cut it, if it said: its boss is told.
@@ -164,7 +211,7 @@ class WorkerState:
     """One of a gem's workers, as the app lists it."""
 
     worker: GemConfig
-    state: Literal["idle", "working"]
+    state: Literal["idle", "compacting", "working"]
     # Its latest task, as its boss wrote it, and when it started and ended (None while
     # it works). None for a worker that has had no task.
     task: str | None
@@ -174,6 +221,8 @@ class WorkerState:
     last_active_at: datetime | None
     # How many tasks it has had since it was last reset.
     turns: int
+    # The estimated size of its context, as `GET /context` gives it. None if not known.
+    context_tokens: int | None
 
 
 _SEND_WORKER = ToolSpec(
@@ -203,11 +252,39 @@ _SEND_WORKER = ToolSpec(
                 "enum": list(_CONTEXTS),
                 "description": (
                     "continue: the worker keeps what it did before. fresh: it starts again, "
-                    "knowing nothing from before."
+                    "knowing nothing from before. compact: it keeps a summary of what it did "
+                    "before, in place of all of it."
                 ),
             },
         },
         "required": ["worker", "task", "context"],
+        "additionalProperties": False,
+    },
+)
+
+_WORKERS = ToolSpec(
+    name="workers",
+    description=(
+        "List all your workers, one line each: its name and id, whether it is working, its "
+        "latest task, how much it holds (its context, in tokens), and when it was last "
+        "active. To see what one worker is doing right now, use worker_activity instead."
+    ),
+    parameters={"type": "object", "properties": {}, "additionalProperties": False},
+)
+
+_WORKER_ACTIVITY = ToolSpec(
+    name="worker_activity",
+    description=(
+        "Look at what one worker is doing right now, or did last, by its name or id: its "
+        "task, how far it has got, its tool calls, and the end of what it wrote. Use this "
+        "when you want to know what a worker is doing. Looking does not disturb it."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "worker": {"type": "string", "description": "The worker's name, or its id."}
+        },
+        "required": ["worker"],
         "additionalProperties": False,
     },
 )
@@ -220,7 +297,9 @@ _STOP_WORKER = ToolSpec(
     ),
     parameters={
         "type": "object",
-        "properties": {"worker": {"type": "string", "description": "The worker's name."}},
+        "properties": {
+            "worker": {"type": "string", "description": "The worker's name, or its id."}
+        },
         "required": ["worker"],
         "additionalProperties": False,
     },
@@ -245,6 +324,8 @@ class WorkerEntityClass:
         self._sink = sink
         # What runs a task: chat, once it is made (`run_tasks_with`).
         self._run: RunTask | None = None
+        # What compacts a worker before a task, once it is made (`compact_with`).
+        self._compactions: Compactions | None = None
         # Each worker that works now, by its id.
         self._working: dict[str, _Running] = {}
         # One for each boss: what its workers are, and which work, is decided under it.
@@ -261,6 +342,10 @@ class WorkerEntityClass:
         """What runs a worker's task: chat, which writes a turn of its conversation."""
         self._run = run
 
+    def compact_with(self, compactions: Compactions) -> None:
+        """What compacts a worker before a task, and measures it: the compactions."""
+        self._compactions = compactions
+
     def listen(self, listener: Listener) -> None:
         """Tell `listener` of each change to a gem's workers, until `ignore`."""
         self._listeners.add(listener)
@@ -269,7 +354,7 @@ class WorkerEntityClass:
         self._listeners.discard(listener)
 
     def tools_for(self, gem: GemConfig) -> list[Tool]:
-        """The gem's tools for its workers: `send_worker` and `stop_worker`. A worker has none.
+        """The gem's tools for its workers: to send, stop and list them. A worker has none.
 
         Bad arguments raise, with words the gem can act on. A refusal is the result.
         """
@@ -285,6 +370,12 @@ class WorkerEntityClass:
         async def stop_worker(arguments: str) -> str:
             return await self._stop(gem, _arguments(arguments))
 
+        async def workers(arguments: str) -> str:
+            return _listed(await self.list_for(str(gem.id)))
+
+        async def worker_activity(arguments: str) -> str:
+            return await self._activity(gem, _arguments(arguments))
+
         return [
             Tool(
                 _SEND_WORKER,
@@ -294,6 +385,12 @@ class WorkerEntityClass:
             ),
             Tool(
                 _STOP_WORKER, stop_worker, shown=lambda arguments: f"Stopping {_named(arguments)}"
+            ),
+            Tool(_WORKERS, workers, shown=lambda arguments: "Looking at its workers"),
+            Tool(
+                _WORKER_ACTIVITY,
+                worker_activity,
+                shown=lambda arguments: f"Looking at {_named(arguments)}",
             ),
         ]
 
@@ -399,6 +496,8 @@ class WorkerEntityClass:
             await self._conversations.log.open(task.boss.id)
             if task.context == "fresh":
                 await self._conversations.reset(key)
+            elif not running.stopped and running.why is None:
+                await self._compact_first(running, key, task.context)
             if running.stopped or running.why is not None or self._run is None:
                 worked = Worked("cut", "", None)
             else:
@@ -413,6 +512,32 @@ class WorkerEntityClass:
             running.over.set()
             self._tell(running.boss, key)
         await self._answer(running, task, worked)
+
+    async def _compact_first(self, running: _Running, key: str, context: Context) -> None:
+        """Compact the worker before its task: its boss asked, or it is past the line.
+
+        The task runs all the same when it is not: with nothing to compact, or when
+        compacting failed, which its log says (`compaction.ended`). A context that cannot
+        be measured is not compacted.
+        """
+        if self._compactions is None:
+            return
+        by: CompactedBy = "boss"
+        if context != "compact":
+            tokens = await self._tokens(key)
+            if tokens is None or tokens <= WORKER_COMPACT_OVER:
+                return
+            by = "auto"
+        running.compacting = True
+        self._tell(running.boss, key)
+        try:
+            await self._compactions.compact(key, by=by)
+        except ConflictError:
+            pass  # nothing new to compact
+        except Exception:
+            _log.warning("worker %s: not compacted, its task runs all the same", key, exc_info=True)
+        finally:
+            running.compacting = False
 
     async def _answer(self, running: _Running, task: Task, worked: Worked) -> None:
         """Tell the boss its worker's answer, or why it has none. A task stopped by its
@@ -451,12 +576,7 @@ class WorkerEntityClass:
 
     async def _stop(self, boss: GemConfig, given: dict[str, Any]) -> str:
         """Stop the worker a `stop_worker` call names, and say so once it has stopped."""
-        name = given.get("worker")
-        if not isinstance(name, str) or not name.strip():
-            raise ValueError("Name the worker, in `worker`")
-        worker = await self._gems.worker_named(str(boss.id), name)
-        if worker is None:
-            raise ValueError(f"You have no worker called {name.strip()!r}")
+        worker = await self._named(boss, given)
         running = self._working.get(str(worker.id))
         if running is None:
             return f"{worker.name} is not working on anything."
@@ -464,22 +584,68 @@ class WorkerEntityClass:
         await running.over.wait()
         return f"Stopped {worker.name}. What it did so far stays with it."
 
+    async def _named(self, boss: GemConfig, given: dict[str, Any]) -> GemConfig:
+        """The worker a call names, among the boss's. Raises, with words the gem can act on."""
+        name = given.get("worker")
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("Name the worker, in `worker`")
+        worker = await self._gems.worker_named(str(boss.id), name)
+        if worker is None:
+            # Or its id, as `workers` lists it.
+            worker = next(
+                (w for w in await self._gems.workers_of(str(boss.id)) if str(w.id) == name.strip()),
+                None,
+            )
+        if worker is None:
+            raise ValueError(f"You have no worker called {name.strip()!r}")
+        return worker
+
+    async def _activity(self, boss: GemConfig, given: dict[str, Any]) -> str:
+        """What the worker a `worker_activity` call names is doing, or did last.
+
+        Read from memory while it works, and from its log when it is idle: nothing is
+        written, and the worker is neither woken nor held.
+        """
+        worker = await self._named(boss, given)
+        running = self._working.get(str(worker.id))
+        if running is not None:
+            progress = None if running.turn is None else running.turn.progress()
+            return _at_work(worker.name, running, progress)
+        await self._conversations.log.written(worker.id)
+        tasks = await self._tasks(worker.id)
+        if not tasks or tasks[-1].turn is None:
+            return f"{worker.name} is idle, and has had no task yet."
+        turn = tasks[-1].turn
+        said = await self._store.of_turn(worker.id, turn, "user.said")
+        answer = await self._store.of_turn(worker.id, turn, "gem.said", last=True)
+        lines = [f"{worker.name} is idle.", "Its latest task:", _content(said) or "(not kept)"]
+        text = _content(answer)
+        if text:
+            lines += [f"The end of its last answer ({_TAIL:,} characters at most):", _tail(text)]
+        else:
+            lines.append("It gave no answer.")
+        return "\n".join(lines)
+
+    async def _tasks(self, worker_id: ObjectId) -> list[LogEntry]:
+        """The `turn.opened` of each of the worker's tasks, oldest first."""
+        return [
+            entry
+            for entry in await self._store.of_kind(worker_id, "turn.opened")
+            if entry.data.get("by") == "boss"
+        ]
+
     async def _state(self, worker: GemConfig) -> WorkerState:
         """A worker as it stands now: in memory while it works, and from its log."""
         running = self._working.get(str(worker.id))
         await self._conversations.log.written(worker.id)
-        opened = [
-            entry
-            for entry in await self._store.of_kind(worker.id, "turn.opened")
-            if entry.data.get("by") == "boss"
-        ]
+        opened = await self._tasks(worker.id)
         reset = await self._store.last(worker.id, "gem.reset")
         turns = sum(reset is None or entry.seq > reset.seq for entry in opened)
         last = await self._store.last(worker.id)
         task = started_at = ended_at = None
         if opened and (latest := opened[-1]).turn is not None:
             said = await self._store.of_turn(worker.id, latest.turn, "user.said")
-            task = None if said is None else str(said.data["item"].get("content", ""))
+            task = None if said is None else _content(said)
             started_at = latest.at
             closed = await self._store.of_turn(worker.id, latest.turn, "turn.closed")
             ended_at = None if closed is None else closed.at
@@ -488,13 +654,24 @@ class WorkerEntityClass:
             task, started_at, ended_at = running.task, running.started_at, None
         return WorkerState(
             worker=worker,
-            state="idle" if running is None else "working",
+            state="idle" if running is None else "compacting" if running.compacting else "working",
             task=task,
             started_at=started_at,
             ended_at=ended_at,
             last_active_at=None if last is None else last.at,
             turns=turns,
+            context_tokens=await self._tokens(str(worker.id)),
         )
+
+    async def _tokens(self, key: str) -> int | None:
+        """The estimated size of the worker's context, or None if it cannot be worked out."""
+        if self._compactions is None:
+            return None
+        try:
+            return (await self._compactions.context(key)).tokens
+        except Exception:
+            _log.warning("worker %s: its context could not be measured", key, exc_info=True)
+            return None
 
     async def _lost(self, worker: GemConfig) -> None:
         """Tell the boss of the worker's task lost to a restart, if it has one, and close it.
@@ -560,6 +737,91 @@ def _cut_off(running: _Running, why: str | None = None) -> None:
         running.why = why
     if running.turn is not None:
         running.turn.stop()
+
+
+def _listed(states: list[WorkerState]) -> str:
+    """A gem's workers, as the gem reads them."""
+    if not states:
+        return "You have no workers yet."
+    lines: list[str] = []
+    for state in states:
+        task = "No task yet." if state.task is None else f'Latest task: "{_first_line(state.task)}"'
+        size = (
+            "Context: not known."
+            if state.context_tokens is None
+            else f"Context: about {state.context_tokens:,} tokens."
+        )
+        active = (
+            "Not active yet."
+            if state.last_active_at is None
+            else f"Last active {ago(state.last_active_at)}."
+        )
+        lines.append(
+            f"- {state.worker.name} (id {state.worker.id}): {state.state}. {task} {size} {active}"
+        )
+    return "\n".join(lines)
+
+
+def _at_work(name: str, running: _Running, progress: Progress | None) -> str:
+    """What a worker at work is doing, as its boss reads it."""
+    lines = [
+        f"{name} is working on this task:",
+        running.task,
+        f"It started {ago(running.started_at)}.",
+    ]
+    if progress is None or progress.rounds == 0:
+        lines.append("It has not begun yet.")
+        return "\n".join(lines)
+    lines.append(f"Model rounds so far: {progress.rounds}.")
+    running_calls = [call for call in progress.calls if call.running is not None]
+    if running_calls:
+        now = ", and ".join(
+            f"running {call.name} for {lasted(call.running or 0)}" for call in running_calls
+        )
+    else:
+        now = "writing" if progress.writing else "thinking"
+    lines.append(f"Now: {now}.")
+    if progress.calls:
+        shown = progress.calls[-_CALLS:]
+        more = len(progress.calls) > len(shown)
+        lines.append(
+            f"Its tool calls this task (the latest {len(shown)} of {len(progress.calls)}):"
+            if more
+            else "Its tool calls this task:"
+        )
+        lines += [f"- {call.name} {_short(call.arguments)}" for call in shown]
+    else:
+        lines.append("No tool calls yet.")
+    if progress.text:
+        lines += [
+            f"The end of its text so far ({_TAIL:,} characters at most):",
+            _tail(progress.text),
+        ]
+    else:
+        lines.append("It has written nothing yet.")
+    return "\n".join(lines)
+
+
+def _content(entry: LogEntry | None) -> str:
+    """The text of a message the worker remembers, or "" if there is none."""
+    return "" if entry is None else str(entry.data["item"].get("content", ""))
+
+
+def _tail(text: str) -> str:
+    """The end of a text, `_TAIL` characters at most, marked where it was cut."""
+    return text if len(text) <= _TAIL else f"…{text[-_TAIL:]}"
+
+
+def _short(arguments: str) -> str:
+    """A tool call's arguments, on one line, cut short."""
+    flat = " ".join(arguments.split())
+    return flat if len(flat) <= _ARGUMENTS else f"{flat[:_ARGUMENTS]}…"
+
+
+def _first_line(text: str) -> str:
+    """The first line of a task, marked when there is more."""
+    lines = text.strip().splitlines() or [""]
+    return lines[0].strip() + (" …" if len(lines) > 1 else "")
 
 
 def _arguments(text: str) -> dict[str, Any]:

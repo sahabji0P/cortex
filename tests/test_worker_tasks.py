@@ -16,6 +16,8 @@ from bson import ObjectId
 
 from app.entities.call_ent import CallEntityClass, CallRefused
 from app.entities.chat_ent import ChatEntityClass, ChatEvent
+from app.entities.compaction import WORKER_COMPACT_OVER
+from app.entities.compaction_ent import CompactionEntityClass
 from app.entities.conversation_ent import ConversationEntityClass
 from app.entities.conversation_store import ConversationStoreClass
 from app.entities.darbar_ent import DarbarEntityClass
@@ -26,6 +28,7 @@ from app.entities.worker_ent import WorkerEntityClass
 from app.entities.written_ent import STOPPED
 from app.routers.link.service import LinkServiceV1Class
 from tests.test_chat import _LLM, _close, _docdb, _NoKey, _open, _said, _Searches
+from tests.test_compactions import _summary
 from tests.test_one_conversation import _Model, _spoken, _Voice
 from tests.test_voice_conversation import (
     _completed,
@@ -78,6 +81,7 @@ class _World(SimpleNamespace):
     store: ConversationStoreClass
     conversations: ConversationEntityClass
     chat: ChatEntityClass
+    compactions: CompactionEntityClass
     workers: WorkerEntityClass
     boss_model: _LLM
     worker_model: _LLM
@@ -134,6 +138,15 @@ async def _world(
         connections=connections,
         workers=workers,
     )
+    # A worker is compacted before a task here, when it is to be.
+    compactions = CompactionEntityClass(
+        gems=gems,
+        darbar=DarbarEntityClass(adapter),
+        store=store,
+        conversations=conversations,
+        chat=chat,
+        workers=workers,
+    )
     client = _Client()
     chat.joined(client.deliver)
     if again:
@@ -145,6 +158,7 @@ async def _world(
         store=store,
         conversations=conversations,
         chat=chat,
+        compactions=compactions,
         workers=workers,
         boss_model=boss_model,
         worker_model=worker_model,
@@ -154,12 +168,14 @@ async def _world(
     )
 
 
-def _send_worker(task: str, call_id: str = "call_1", worker: str = "reader") -> list[Any]:
+def _send_worker(
+    task: str, call_id: str = "call_1", worker: str = "reader", context: str = "continue"
+) -> list[Any]:
     call = _Item(
         type="function_call",
         call_id=call_id,
         name="send_worker",
-        arguments=json.dumps({"worker": worker, "task": task, "context": "continue"}),
+        arguments=json.dumps({"worker": worker, "task": task, "context": context}),
     )
     return [_starts(call), _completed(call)]
 
@@ -371,6 +387,8 @@ async def test_a_worker_uses_its_bosss_connections_and_has_no_tools_for_workers(
         "cancel_tool_call",
         "send_worker",
         "stop_worker",
+        "workers",
+        "worker_activity",
     ]
     assert [tool.name for tool in worker_tools.tools] == ["web_search", "cancel_tool_call"]
     assert connections.asked == [world.boss.id, world.boss.id]
@@ -402,6 +420,8 @@ async def test_a_worker_has_no_calls_and_a_gem_in_a_call_is_offered_its_tools_fo
         "cancel_tool_call",
         "send_worker",
         "stop_worker",
+        "workers",
+        "worker_activity",
     ]
 
 
@@ -443,3 +463,179 @@ async def test_every_socket_sees_a_workers_task_and_is_told_each_change_to_it() 
     await _close(first, first_linked)
     await _close(second, second_linked)
     assert world.workers._listeners == set()  # pyright: ignore[reportPrivateUsage]
+
+
+async def _two_tasks(world: _World) -> GemConfig:
+    """The user asks twice, and each time the boss sends its worker a task."""
+    world.chat.send(str(world.boss.id), "Trains?", world.client.deliver)
+    await _until(lambda: len(world.boss_model.requests) == 3)
+    worker = await world.worker()
+    await _quiet(world, world.boss.id, worker.id)
+    world.chat.send(str(world.boss.id), "And buses?", world.client.deliver)
+    await _until(lambda: len(world.boss_model.requests) == 6)
+    await _quiet(world, world.boss.id, worker.id)
+    return worker
+
+
+def _kinds(log: list[dict[str, Any]], *kinds: str) -> list[tuple[str, Any]]:
+    return [(e["kind"], e.get("by")) for e in log if e["kind"] in kinds]
+
+
+async def test_a_task_sent_with_compact_compacts_the_worker_first_then_runs() -> None:
+    world = await _world(
+        boss=[
+            _send_worker("Find the train times."),
+            _said("Asked."),
+            _said("The 9:10."),
+            _send_worker("Now the buses.", "call_2", context="compact"),
+            _said("Asked again."),
+            _said("The 9:30 bus."),
+        ],
+        worker=[_said("The 9:10."), _said("The 9:30 bus.")],
+        compaction=(_summary(),),
+    )
+
+    worker = await _two_tasks(world)
+
+    # Under the line, the first task was not compacted. The second, its boss asked for.
+    worker_log = await world.log(worker.id)
+    assert _kinds(worker_log, "turn.opened", "compaction.started", "context.compacted") == [
+        ("turn.opened", "boss"),
+        ("compaction.started", "boss"),
+        ("context.compacted", "boss"),
+        ("turn.opened", "boss"),
+    ]
+    [ended] = [e for e in worker_log if e["kind"] == "compaction.ended"]
+    assert ended["outcome"] == "done"
+    # The task was answered from the summary.
+    second = world.worker_model.requests[1]["input"]
+    assert second[0]["content"].startswith("The conversation before this point, summed up:")
+    assert second[-1] == {"role": "user", "content": "Now the buses."}
+    [_, sent] = [e for e in await world.log(world.boss.id) if e["kind"] == "worker.sent"]
+    assert (sent["context"], sent["worker_turn"]) == ("compact", 2)
+    assert _kinds(await world.log(world.boss.id), "compaction.started") == []
+
+
+async def test_a_task_runs_on_the_whole_conversation_when_its_compaction_fails() -> None:
+    world = await _world(
+        boss=[
+            _send_worker("Find the train times."),
+            _said("Asked."),
+            _said("The 9:10."),
+            _send_worker("Now the buses.", "call_2", context="compact"),
+            _said("Asked again."),
+            _said("The 9:30 bus."),
+        ],
+        worker=[_said("The 9:10."), _said("The 9:30 bus.")],
+        compaction=(_summary(text="not a summary"),),
+    )
+
+    worker = await _two_tasks(world)
+
+    worker_log = await world.log(worker.id)
+    [ended] = [e for e in worker_log if e["kind"] == "compaction.ended"]
+    assert ended["outcome"] == "failed" and "the model wrote no JSON" in ended["error"]
+    assert _kinds(worker_log, "context.compacted") == []
+    # Its log says so before the task's turn opens, and the task is answered whole.
+    assert ended["seq"] < [e for e in worker_log if e["kind"] == "turn.opened"][-1]["seq"]
+    second = world.worker_model.requests[1]["input"]
+    assert {"role": "user", "content": "Find the train times."} in second
+    [_, came] = [e for e in await world.log(world.boss.id) if e["kind"] == "event.came"]
+    assert (came["name"], came["data"]) == ("worker.done", "The 9:30 bus.")
+
+
+async def test_a_worker_past_the_line_is_compacted_by_itself_and_a_gem_never_is() -> None:
+    # Long enough that the worker's next task is estimated past the line, and the boss's
+    # conversation too, since it wrote it.
+    long = "Read this: " + "word " * (WORKER_COMPACT_OVER * 4 // 5)
+    world = await _world(
+        boss=[
+            _send_worker(long),
+            _said("Asked."),
+            _said("Read."),
+            _send_worker("Now the summary.", "call_2"),
+            _said("Asked again."),
+            _said("Summed up."),
+        ],
+        worker=[_said("Read."), _said("Summed up.")],
+        compaction=(_summary(),),
+    )
+
+    worker = await _two_tasks(world)
+
+    assert _kinds(await world.log(worker.id), "turn.opened", "compaction.started") == [
+        ("turn.opened", "boss"),
+        ("compaction.started", "auto"),
+        ("turn.opened", "boss"),
+    ]
+    assert (await world.compactions.context(str(world.boss.id))).tokens > WORKER_COMPACT_OVER
+    assert _kinds(await world.log(world.boss.id), "compaction.started") == []
+
+
+async def test_a_look_at_a_worker_mid_tool_mid_text_and_idle_changes_nothing() -> None:
+    search = _search_call("train times", "call_9")
+    searches = _Searches("train times")
+    writes = asyncio.Event()
+    world = await _world(
+        boss=[_send_worker("Find the train times."), _said("Asked."), _said("Got it.")],
+        worker=[
+            [_delta("Let me look."), _starts(search), _completed(search)],
+            [_delta("The 9:10"), writes, _delta(" and the 9:40."), _completed()],
+        ],
+        search=searches,
+    )
+    world.chat.send(str(world.boss.id), "Trains?", world.client.deliver)
+    await _until(lambda: searches.queries == ["train times"])
+    worker = await world.worker()
+
+    async def look() -> list[str]:
+        await world.conversations.log.written()
+        before = await world.log(worker.id), await world.stored(worker.id)
+        asked = len(world.worker_model.requests), len(world.boss_model.requests)
+        seen = await world.tools().run("worker_activity", '{"worker": "reader"}', show=print)
+        await world.conversations.log.written()
+        # Nothing is written, and nobody is asked anything.
+        assert (await world.log(worker.id), await world.stored(worker.id)) == before
+        assert (len(world.worker_model.requests), len(world.boss_model.requests)) == asked
+        return seen.splitlines()
+
+    # Its search runs.
+    assert await look() == [
+        "reader is working on this task:",
+        "Find the train times.",
+        "It started just now.",
+        "Model rounds so far: 1.",
+        "Now: running web_search for 0 seconds.",
+        "Its tool calls this task:",
+        '- web_search {"query": "train times"}',
+        "The end of its text so far (1,500 characters at most):",
+        "Let me look.",
+    ]
+    assert searches.cancelled == []
+
+    # It writes its answer.
+    searches.gates["train times"].set()
+    await _until(lambda: ("chat.text", "The 9:10") in world.client.of(worker.id))
+    assert (await look())[3:] == [
+        "Model rounds so far: 2.",
+        "Now: writing.",
+        "Its tool calls this task:",
+        '- web_search {"query": "train times"}',
+        "The end of its text so far (1,500 characters at most):",
+        "Let me look.",
+        "",
+        "The 9:10",
+    ]
+
+    # It answered.
+    writes.set()
+    await _until(lambda: len(world.boss_model.requests) == 3)
+    await _quiet(world, world.boss.id, worker.id)
+    assert await look() == [
+        "reader is idle.",
+        "Its latest task:",
+        "Find the train times.",
+        "The end of its last answer (1,500 characters at most):",
+        "The 9:10 and the 9:40.",
+    ]
+    assert world.client.of(worker.id)[-1] == ("chat.done", "Let me look. The 9:10 and the 9:40.")
