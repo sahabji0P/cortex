@@ -1,45 +1,25 @@
 """
-MCP adapter: the tool servers a gem can be connected to, reached over Streamable HTTP.
+MCP adapter: the tool servers a gem can be connected to, reached over Streamable HTTP:
+their tools, their events (SEP-3415), their icons, and the steps of their sign-in that
+talk to the outside. What each does is in docs/connections.md.
 
-A server is known here only by its address and the headers sent with every request to
-it. Two things are asked of one: which tools it has, and to run a call of one.
-
-A server may also serve events (SEP-3415, the extension `io.modelcontextprotocol/events`):
-things that happen, which a client listens for. Its kinds of event are read with its
-tools, when it says it has the extension. One kind is listened for in any of three ways
-the server offers for it: asked for again and again (`events/poll`), held open while
-the server sends each one (`events/stream`), or posted by the server to an address of
-ours (`events/subscribe`, a webhook), each post signed with a secret we give it.
-
-A server may also say how it shows itself: its icons and its website, read with its
-tools. An icon it names by address is fetched here, from the server's own domain only,
-and kept as a `data:` address, so the app never reaches a host for one.
-
-A client is kept open for each server and shared by every call to it. The protocol's
+A client is kept open for each server and shared by every call to it: the protocol's
 newer versions want a tool listed before it is called, and its older ones open with a
-handshake, so a client made for each call would pay for both every time. The SDK's
-client has to be opened and closed by one task, so each is held by a task of its own
-(`_Link`), and calls are made on it from wherever they come. A client that fails is not
-used again: the next call opens a new one.
+handshake, so a client per call would pay for both every time. The SDK's client has to
+be opened and closed by one task, so each is held by a task of its own (`_Link`). A
+client that fails is not used again: the next call opens a new one.
 
-Only servers reached by address are supported. One started as a local command is not:
-the routes that add a server have no sign-in, and that would let whoever can reach them
-run a command on this machine.
+Only servers reached by address: the routes that add one have no sign-in, so one
+started as a local command would let whoever reaches them run it on this machine.
 
-A server may ask for a sign-in instead of a fixed header: it answers 401, and names
-where its sign-in is described (the MCP authorization spec). The steps of that sign-in
-that talk to the outside are here too: finding the sign-in server, registering this
-backend with it as a client, the address the user's browser is sent to, swapping the
-code that comes back for a pass, and renewing a pass. Each is one plain request, made
-when it is asked for. The SDK's own OAuth provider runs the whole sign-in inside one
-request to the server, waiting on the browser as it goes; here a sign-in is split over
-two requests to this backend, and a tool call must never wait on a browser, so only its
-pieces are used: the metadata models, the discovery addresses, PKCE and its checks.
+The SDK's own OAuth provider runs a whole sign-in inside one request, waiting on the
+browser. Here a sign-in spans two requests to this backend, and a tool call must never
+wait on a browser, so only the SDK's pieces are used: the metadata models, the
+discovery addresses, PKCE and its checks. Each step is one plain request.
 """
 
 import asyncio
 import base64
-import binascii
 import contextlib
 import ipaddress
 import json
@@ -80,7 +60,7 @@ from pydantic import AnyUrl, BaseModel, ConfigDict, Field, ValidationError
 from pydantic.alias_generators import to_camel
 
 from app.core.times import UtcDatetime
-from app.core.webhooks import standard_webhook_id
+from app.core.webhooks import standard_webhook_id, whsec, whsec_key
 
 __all__ = [
     "EVENTS_EXTENSION",
@@ -244,9 +224,6 @@ class McpSubscription:
     cursor: str | None
     # Events were skipped: the server started later than the cursor it was given.
     truncated: bool
-    # False when the server had stopped posting after failing again and again. Asking
-    # again, as this did, starts it once more. None: it did not say.
-    delivering: bool | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -273,7 +250,6 @@ class McpPost:
     """
 
     message_id: str
-    subscription_id: str | None
     item: McpOccurrence | McpMark | McpEnded | McpVerification
 
 
@@ -465,11 +441,7 @@ class _EventParams(RequestParams):
     cursor: str | None = None
 
 
-class _PollParams(_EventParams):
-    max_events: int | None = None
-
-
-class _Poll(Request[_PollParams, Literal["events/poll"]]):
+class _Poll(Request[_EventParams, Literal["events/poll"]]):
     method: Literal["events/poll"] = "events/poll"
     # The event's name goes in the `Mcp-Name` header too, as the spec asks.
     name_param = "name"
@@ -666,12 +638,6 @@ class _Unsubscribe(Request[_UnsubscribeParams, Literal["events/unsubscribe"]]):
     name_param = "name"
 
 
-class _DeliveryStatus(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-
-    active: bool | None = None
-
-
 class _Subscribed(Result):
     model_config = ConfigDict(extra="ignore")
 
@@ -679,7 +645,6 @@ class _Subscribed(Result):
     refresh_before: str | None = None
     cursor: str | None = None
     truncated: bool = False
-    delivery_status: _DeliveryStatus | None = None
 
 
 class _Unsubscribed(Result):
@@ -851,17 +816,13 @@ class McpAdapterClass:
         name: str,
         arguments: Mapping[str, object],
         cursor: str | None,
-        *,
-        max_events: int | None = None,
     ) -> McpPolled:
         """Ask the server once for the events of one kind since `cursor` (`events/poll`).
 
         A cursor of None starts from now: the server sends no events, and a cursor to
         ask from next time. Raises `McpFailure` if it cannot be reached or refuses.
         """
-        params = _PollParams(
-            name=name, arguments=dict(arguments), cursor=cursor, max_events=max_events
-        )
+        params = _EventParams(name=name, arguments=dict(arguments), cursor=cursor)
         async with self._using(server) as client:
             async with asyncio.timeout(_LIST_SECONDS):
                 polled = await client.session.send_request(_Poll(params=params), _Polled)
@@ -936,13 +897,11 @@ class McpAdapterClass:
             refresh_before = _when(granted.refresh_before)
             if refresh_before is None:
                 raise McpFailure("the server granted a subscription with a time it cannot read")
-        status = granted.delivery_status
         return McpSubscription(
             id=granted.id,
             refresh_before=refresh_before,
             cursor=granted.cursor,
             truncated=granted.truncated,
-            delivering=None if status is None else status.active,
         )
 
     async def unsubscribe_events(
@@ -962,9 +921,9 @@ class McpAdapterClass:
 
         As Standard Webhooks writes one: `whsec_` and the bytes in base64.
         """
-        if not _SECRET_BYTES[0] <= len(key) <= _SECRET_BYTES[1]:
+        if not 24 <= len(key) <= 64:
             raise ValueError("a webhook's secret is made of 24 to 64 bytes")
-        return f"whsec_{base64.b64encode(key).decode()}"
+        return whsec(key)
 
     def check_post(
         self,
@@ -980,18 +939,14 @@ class McpAdapterClass:
         `whsec_` secret as the key. None if it does not hold, or cannot be read: then
         nothing of it is to be believed.
         """
-        try:
-            key = base64.b64decode(secret.removeprefix("whsec_"), validate=True)
-        except binascii.Error:
+        key = whsec_key(secret)
+        if key is None:
             return None
         message_id = standard_webhook_id(key, headers, body, now or datetime.now(UTC))
         if message_id is None:
             return None
-        lower = {name.lower(): value for name, value in headers.items()}
         item = _posted(body)
-        if item is None:
-            return None
-        return McpPost(message_id, lower.get("x-mcp-subscription-id"), item)
+        return None if item is None else McpPost(message_id, item)
 
     async def forget(self, server: McpServer) -> None:
         """Close the client kept for a server that is no longer used, if there is one."""
@@ -1395,10 +1350,6 @@ def _when(timestamp: str | None) -> datetime | None:
     except ValueError:
         return None
     return at if at.tzinfo is not None else None
-
-
-# How many random bytes a webhook's secret is made of, at least and at most.
-_SECRET_BYTES = (24, 64)
 
 
 def _posted(body: bytes) -> McpOccurrence | McpMark | McpEnded | McpVerification | None:

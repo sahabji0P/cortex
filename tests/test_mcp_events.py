@@ -27,6 +27,7 @@ from app.adapters.mcp_adp import (
     McpOccurrence,
     McpPost,
     McpServer,
+    McpSubscription,
     McpVerification,
 )
 from tests.mcp_events_server import EventsServer, Running, running, sign
@@ -304,31 +305,31 @@ def _signed_in(url: str) -> McpServer:
     return McpServer(url, (("Authorization", "Bearer t0k"),))
 
 
+async def _subscribe(
+    mcp: McpAdapterClass, server: McpServer, *, url: str = _HOOK, ttl_ms: int = 60_000
+) -> McpSubscription:
+    """Ask the server to post `issue.opened` of `_REPO` to `url`, from now."""
+    return await mcp.subscribe_events(
+        server, "issue.opened", _REPO, url=url, secret=_SECRET, cursor=None, ttl_ms=ttl_ms
+    )
+
+
 async def test_a_webhook_is_posted_each_event_signed_with_our_secret(
     hooked: tuple[Running, _Hooks], mcp: McpAdapterClass
 ) -> None:
     served, hooks = hooked
-    granted = await mcp.subscribe_events(
-        _signed_in(served.url),
-        "issue.opened",
-        _REPO,
-        url=_HOOK,
-        secret=_SECRET,
-        cursor=None,
-        ttl_ms=60_000,
-    )
+    granted = await _subscribe(mcp, _signed_in(served.url))
     opened = await served.server.emit("issue.opened", {**_REPO, "number": 5})
     await served.server.emit("issue.opened", {"repo": "owner/two"})
 
     assert granted.id.startswith("sub_")
     assert granted.refresh_before is not None
     assert 50 < (granted.refresh_before - datetime.now(UTC)).total_seconds() <= 60
-    assert (granted.cursor, granted.truncated, granted.delivering) == ("0", False, None)
+    assert (granted.cursor, granted.truncated) == ("0", False)
     [(url, headers, body)] = hooks.posts
     assert url == _HOOK
     post = mcp.check_post(_SECRET, headers, body)
     assert post is not None
-    assert post.subscription_id == granted.id
     assert post.message_id == headers["webhook-id"]
     assert isinstance(post.item, McpOccurrence)
     assert (post.item.event_id, post.item.data, post.item.cursor) == (
@@ -342,15 +343,7 @@ async def test_a_post_not_signed_with_our_secret_is_not_believed(
     hooked: tuple[Running, _Hooks], mcp: McpAdapterClass
 ) -> None:
     served, hooks = hooked
-    await mcp.subscribe_events(
-        _signed_in(served.url),
-        "issue.opened",
-        _REPO,
-        url=_HOOK,
-        secret=_SECRET,
-        cursor=None,
-        ttl_ms=60_000,
-    )
+    await _subscribe(mcp, _signed_in(served.url))
     await served.server.emit("issue.opened", _REPO)
     [(_, headers, body)] = hooks.posts
     other = "whsec_" + base64.b64encode(b"x" * 32).decode()
@@ -358,6 +351,7 @@ async def test_a_post_not_signed_with_our_secret_is_not_believed(
 
     assert mcp.check_post(_SECRET, headers, body) is not None
     assert mcp.check_post(other, headers, body) is None
+    assert mcp.check_post("whsec_not base64!", headers, body) is None
     assert mcp.check_post(_SECRET, headers, body.replace(b"one", b"two")) is None
     assert mcp.check_post(_SECRET, {**headers, "webhook-id": "msg_other"}, body) is None
     assert mcp.check_post(_SECRET, {**headers, "webhook-signature": ""}, body) is None
@@ -373,9 +367,7 @@ async def test_a_webhook_is_renewed_by_asking_again_and_stopped_by_unsubscribing
 ) -> None:
     served, hooks = hooked
     server = _signed_in(served.url)
-    first = await mcp.subscribe_events(
-        server, "issue.opened", _REPO, url=_HOOK, secret=_SECRET, cursor=None, ttl_ms=1_000
-    )
+    first = await _subscribe(mcp, server, ttl_ms=1_000)
     await served.server.emit("issue.opened", _REPO)
     again = await mcp.subscribe_events(
         server, "issue.opened", _REPO, url=_HOOK, secret=_SECRET, cursor="1", ttl_ms=60_000
@@ -398,25 +390,9 @@ async def test_a_webhook_is_refused_without_a_pass_or_at_a_plain_address(
 ) -> None:
     served, _ = hooked
     with pytest.raises(McpFailure) as unsigned:
-        await mcp.subscribe_events(
-            McpServer(served.url),
-            "issue.opened",
-            _REPO,
-            url=_HOOK,
-            secret=_SECRET,
-            cursor=None,
-            ttl_ms=60_000,
-        )
+        await _subscribe(mcp, McpServer(served.url))
     with pytest.raises(McpFailure) as plain:
-        await mcp.subscribe_events(
-            _signed_in(served.url),
-            "issue.opened",
-            _REPO,
-            url="http://hooks.example.com/w",
-            secret=_SECRET,
-            cursor=None,
-            ttl_ms=60_000,
-        )
+        await _subscribe(mcp, _signed_in(served.url), url="http://hooks.example.com/w")
 
     assert unsigned.value.code == -32024
     assert plain.value.code == -32602
@@ -426,15 +402,7 @@ async def test_a_webhook_is_told_when_its_subscription_ends(
     hooked: tuple[Running, _Hooks], mcp: McpAdapterClass
 ) -> None:
     served, hooks = hooked
-    await mcp.subscribe_events(
-        _signed_in(served.url),
-        "issue.opened",
-        _REPO,
-        url=_HOOK,
-        secret=_SECRET,
-        cursor=None,
-        ttl_ms=60_000,
-    )
+    await _subscribe(mcp, _signed_in(served.url))
     await served.server.terminate()
 
     [(_, headers, body)] = hooks.posts
@@ -460,7 +428,6 @@ def test_the_servers_own_posts_are_read(mcp: McpAdapterClass) -> None:
     check = signed({"type": "verification", "challenge": "n0nce"})
 
     assert gap is not None and gap.item == McpMark("9", truncated=True)
-    assert gap.subscription_id is None
     assert check is not None and check.item == McpVerification("n0nce")
     assert signed({"type": "something.else"}) is None
     assert signed({"eventId": "e1"}) is None  # an event with no name

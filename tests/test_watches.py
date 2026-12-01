@@ -21,6 +21,7 @@ from bson import ObjectId
 
 from app.config import settings
 from app.core.errors import InvalidError, NotFoundError
+from app.core.webhooks import standard_webhook_id, whsec_key
 from app.entities.conversation_store import ConversationStoreClass
 from app.entities.gem_ent import GemConfig, GemEntityClass
 from app.entities.gem_event import (
@@ -138,6 +139,22 @@ _OPENED = McpEventKind(
 )
 
 
+def _event(
+    made: Watch, name: str, data: str, at: datetime, event_id: str | None = None
+) -> GemEvent:
+    """The event a watch hands over: of its gem, its source and what it is for."""
+    return GemEvent(
+        gem_id=made.gem_id,
+        watch_id=str(made.id),
+        source=made.source,
+        name=name,
+        about=made.about,
+        data=data,
+        at=at,
+        event_id=event_id,
+    )
+
+
 class _McpEvents:
     """The connections' MCP events: each watch runs until it is cancelled, or fails."""
 
@@ -225,6 +242,13 @@ class _Setup(SimpleNamespace):
             now=self.clock.now,
             sleep=self.clock.sleep,
         )
+
+    async def restart(self) -> WatchEntityClass:
+        """Stop the watches, and start them again on another entity, as a restart does."""
+        await self.watches.close()
+        again = self.entity()
+        await again.start()
+        return again
 
     def watch(self, made: Watch) -> Watch:
         """The watch as it is stored now."""
@@ -392,17 +416,8 @@ async def test_a_timer_goes_off_on_its_rhythm(setup: _Setup) -> None:
     await setup.clock.advance(minutes=5)
 
     assert setup.sink.events == [
-        GemEvent(
-            gem_id=setup.one.id,
-            watch_id=str(made.id),
-            source="timer",
-            name="timer",
-            about="Check the inbox.",
-            data="",
-            at=_START + timedelta(minutes=minutes),
-            event_id=f"timer:{(_START + timedelta(minutes=minutes)).isoformat()}",
-        )
-        for minutes in (5, 10)
+        _event(made, "timer", "", at, f"timer:{at.isoformat()}")
+        for at in (_START + timedelta(minutes=5), _START + timedelta(minutes=10))
     ]
     kept = setup.watch(made)
     assert (kept.events, kept.last_event_at) == (2, _START + timedelta(minutes=10))
@@ -515,34 +530,15 @@ async def test_an_mcp_watch_hands_over_each_event_and_keeps_its_cursor(setup: _S
     await on_event("issue.opened", '{"number": 5}', None, None, None)
 
     assert setup.sink.events == [
-        GemEvent(
-            gem_id=setup.one.id,
-            watch_id=str(made.id),
-            source="mcp",
-            name="issue.opened",
-            about="Triage new issues.",
-            data='{"number": 4}',
-            at=happened,
-            event_id="e1",
-        ),
-        GemEvent(
-            gem_id=setup.one.id,
-            watch_id=str(made.id),
-            source="mcp",
-            name="issue.opened",
-            about="Triage new issues.",
-            data='{"number": 5}',
-            at=_START,
-        ),
+        _event(made, "issue.opened", '{"number": 4}', happened, "e1"),
+        _event(made, "issue.opened", '{"number": 5}', _START),
     ]
     # An event with no cursor leaves the last one kept.
     assert (setup.watch(made).cursor, setup.watch(made).events) == ("c1", 2)
 
     # After a restart it goes on from the cursor kept.
-    await setup.watches.close()
+    again = await setup.restart()
     assert setup.mcp.stopped == [str(made.id)]
-    again = setup.entity()
-    await again.start()
     await _until(lambda: len(setup.mcp.runs) == 2)
     assert setup.mcp.runs[1][0].cursor == "c1"
     await again.close()
@@ -606,15 +602,12 @@ async def test_a_watch_that_breaks_and_recovers_tells_its_gem_once_each_time(
     await _until(lambda: len(setup.sink.changes) == 1)
 
     [failing] = setup.sink.events
-    assert failing == GemEvent(
-        gem_id=setup.one.id,
-        watch_id=str(made.id),
-        source="mcp",
-        name="watch.failing",
-        about="Triage new issues.",
-        data="Its server does not answer: timed out",
-        at=_START,
-        event_id=f"watch.failing:{_START.isoformat()}",
+    assert failing == _event(
+        made,
+        "watch.failing",
+        "Its server does not answer: timed out",
+        _START,
+        f"watch.failing:{_START.isoformat()}",
     )
     # Tried again, and failing again for another reason: the app is told, the gem is not.
     setup.mcp.fails = RuntimeError("The user needs to sign in to Issues again")
@@ -696,9 +689,7 @@ async def test_an_mcp_watch_keeps_a_cursor_that_moved_with_no_event(setup: _Setu
     assert (setup.watch(made).cursor, setup.watch(made).events) == ("c3", 0)
     assert setup.sink.events == []
     # So after a restart it goes on from there, not from now.
-    await setup.watches.close()
-    again = setup.entity()
-    await again.start()
+    again = await setup.restart()
     await _until(lambda: len(setup.mcp.runs) == 2)
     assert setup.mcp.runs[1][0].cursor == "c3"
     await again.close()
@@ -821,17 +812,7 @@ async def test_an_unsigned_post_wakes_the_gem(setup: _Setup, hooks: httpx.AsyncC
     answer = await hooks.post(f"/v1/hooks/{token}", content=b'{"action": "opened"}')
 
     assert (answer.status_code, answer.content) == (202, b"")
-    assert setup.sink.events == [
-        GemEvent(
-            gem_id=setup.one.id,
-            watch_id=str(made.id),
-            source="webhook",
-            name="webhook",
-            about="Review each new pull request.",
-            data='{"action": "opened"}',
-            at=_START,
-        )
-    ]
+    assert setup.sink.events == [_event(made, "webhook", '{"action": "opened"}', _START)]
     assert setup.watch(made).events == 1
 
 
@@ -1175,6 +1156,58 @@ async def test_a_post_to_an_mcp_watch_is_read_by_the_connections(
     assert len(setup.sink.events) == 1
 
 
+# The example in the Standard Webhooks specification: a `whsec_` secret, whose key is the
+# bytes after the prefix, and the signature its libraries make of this post.
+_SPEC_SECRET = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+_SPEC_BODY = b'{"test": 2432232314}'
+_SPEC_HEADERS = {
+    "webhook-id": "msg_p5jXN8AQM9LWM0D4loKWxJek",
+    "webhook-timestamp": "1614265330",
+    "webhook-signature": "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE=",
+}
+_SPEC_SENT = datetime.fromtimestamp(1614265330, UTC)
+
+
+def test_the_standard_webhooks_specification_s_example_holds_with_the_secret_s_bytes() -> None:
+    key = whsec_key(_SPEC_SECRET)
+    assert key is not None
+    assert standard_webhook_id(key, _SPEC_HEADERS, _SPEC_BODY, _SPEC_SENT) == (
+        "msg_p5jXN8AQM9LWM0D4loKWxJek"
+    )
+    # Keyed with the secret's text it does not hold, nor for a changed body or a stale time.
+    assert standard_webhook_id(_SPEC_SECRET.encode(), _SPEC_HEADERS, _SPEC_BODY, _SPEC_SENT) is None
+    assert standard_webhook_id(key, _SPEC_HEADERS, _SPEC_BODY + b" ", _SPEC_SENT) is None
+    stale = _SPEC_SENT + timedelta(minutes=6)
+    assert standard_webhook_id(key, _SPEC_HEADERS, _SPEC_BODY, stale) is None
+    # A secret whose bytes are not base64 stands for no key.
+    assert whsec_key("whsec_not base64!") is None
+
+
+def _access_logged(path: str) -> str:
+    """How the access log prints a post to `path`, through the filters the app adds to it."""
+    record = logging.LogRecord(
+        "uvicorn.access",
+        logging.INFO,
+        __file__,
+        1,
+        '%s - "%s %s HTTP/%s" %d',
+        ("127.0.0.1:5000", "POST", path, "1.1", 202),
+        None,
+    )
+    for kept in logging.getLogger("uvicorn.access").filters:
+        assert not isinstance(kept, logging.Filter) or kept.filter(record)
+    return record.getMessage()
+
+
+def test_a_hook_s_token_is_left_out_of_the_access_log() -> None:
+    assert _access_logged("/v1/hooks/s3cr3t-token") == (
+        '127.0.0.1:5000 - "POST /v1/hooks/… HTTP/1.1" 202'
+    )
+    assert _access_logged("/v1/gems/abc/watches") == (
+        '127.0.0.1:5000 - "POST /v1/gems/abc/watches HTTP/1.1" 202'
+    )
+
+
 async def test_a_timer_has_no_address(setup: _Setup) -> None:
     made = await setup.watches.add_timer(setup.one.id, "Check the inbox.", 5)
 
@@ -1249,18 +1282,8 @@ async def test_a_post_delivered_again_is_answered_but_counted_once_and_not_by_th
 async def test_a_timer_whose_event_was_kept_before_still_moves_on(setup: _Setup) -> None:
     made = await setup.watches.add_timer(setup.one.id, "Check the inbox.", 5)
     # Its event was kept, but not its next time, as when the backend stopped in between.
-    setup.sink.events.append(
-        GemEvent(
-            gem_id=setup.one.id,
-            watch_id=str(made.id),
-            source="timer",
-            name="timer",
-            about="Check the inbox.",
-            data="",
-            at=_START,
-            event_id=f"timer:{(_START + timedelta(minutes=5)).isoformat()}",
-        )
-    )
+    due = _START + timedelta(minutes=5)
+    setup.sink.events.append(_event(made, "timer", "", _START, f"timer:{due.isoformat()}"))
 
     await setup.clock.advance(minutes=5)
 
@@ -1282,9 +1305,7 @@ async def test_a_paused_mcp_watch_stops_running_and_does_not_run_again(setup: _S
     assert setup.watch(made).state == "paused"
     assert (len(setup.sink.caught), setup.watch(made).cursor) == (60, "c59")
     assert [name for name, _ in setup.sink.changes] == ["watch.paused"]
-    await setup.watches.close()
-    again = setup.entity()
-    await again.start()
+    again = await setup.restart()
     await setup.clock.advance(minutes=30)
     assert len(setup.mcp.runs) == 1
     await again.close()
@@ -1329,11 +1350,7 @@ async def test_a_gem_sets_a_timer(setup: _Setup) -> None:
     assert (made.source, made.every_minutes, made.about) == ("timer", 30, "Check the inbox.")
 
 
-async def test_a_timer_too_often_or_without_minutes_is_refused_in_words(setup: _Setup) -> None:
-    assert await _call(setup, "watch", about="Nag.", source="timer", every_minutes=1) == (
-        "watch failed: A timer goes off at most every 5 minutes",
-        True,
-    )
+async def test_a_timer_without_whole_minutes_is_refused_in_words(setup: _Setup) -> None:
     for every in [None, "10", 2.5, True]:
         text, failed = await _call(
             setup, "watch", about="Nag.", source="timer", every_minutes=every
@@ -1359,20 +1376,6 @@ async def test_a_gem_is_given_a_webhook_to_register(setup: _Setup) -> None:
     )
 
 
-async def test_a_webhook_with_no_public_address_is_refused_in_words(
-    setup: _Setup, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(settings, "public_url", "")
-
-    text, failed = await _call(setup, "watch", about="Review pull requests.", source="webhook")
-
-    assert failed
-    assert text == (
-        "watch failed: This backend has no public address (PUBLIC_URL), so nothing outside "
-        "can post to it"
-    )
-
-
 async def test_a_gem_watches_an_event_of_a_connection_open_to_it(setup: _Setup) -> None:
     setup.mcp.open[setup.one.id] = [_OPENED]
 
@@ -1395,30 +1398,43 @@ async def test_a_gem_watches_an_event_of_a_connection_open_to_it(setup: _Setup) 
     await _until(lambda: str(made.id) in setup.mcp.running)
 
 
-async def test_an_event_not_open_to_the_gem_is_refused_in_words(setup: _Setup) -> None:
+@pytest.mark.parametrize(
+    ("arguments", "refusal"),
+    [
+        (
+            {"about": "Nag.", "source": "timer", "every_minutes": 1},
+            "A timer goes off at most every 5 minutes",
+        ),
+        (
+            {"about": "Review pull requests.", "source": "webhook", "public_url": ""},
+            "This backend has no public address (PUBLIC_URL), so nothing outside can post to it",
+        ),
+        # Open to another gem, or no connection's at all.
+        *(
+            (
+                {"about": "Triage.", "source": "event", "connection": key, "event": "issue.opened"},
+                f"No connection open to you sends the event 'issue.opened' of {key!r}: "
+                "`watchable` lists the ones you can watch",
+            )
+            for key in ("issue_tracker", "other")
+        ),
+        (
+            {"about": " ", "source": "timer", "every_minutes": 5},
+            "Say what the watch is for, in `about`",
+        ),
+        ({"about": "Nag.", "source": "email"}, '`source` is "event", "webhook" or "timer"'),
+    ],
+)
+async def test_a_watch_the_gem_cannot_have_is_refused_in_words(
+    setup: _Setup, monkeypatch: pytest.MonkeyPatch, arguments: dict[str, Any], refusal: str
+) -> None:
     setup.mcp.open[setup.two.id] = [_OPENED]
+    given = dict(arguments)
+    if "public_url" in given:
+        monkeypatch.setattr(settings, "public_url", given.pop("public_url"))
 
-    for connection, event in [("issue_tracker", "issue.opened"), ("other", "issue.opened")]:
-        text, failed = await _call(
-            setup, "watch", about="Triage.", source="event", connection=connection, event=event
-        )
-        assert failed
-        assert text == (
-            f"watch failed: No connection open to you sends the event 'issue.opened' of "
-            f"{connection!r}: `watchable` lists the ones you can watch"
-        )
+    assert await _call(setup, "watch", **given) == (f"watch failed: {refusal}", True)
     assert setup.stored() == []
-
-
-async def test_a_watch_with_no_about_or_source_is_refused_in_words(setup: _Setup) -> None:
-    assert await _call(setup, "watch", about=" ", source="timer", every_minutes=5) == (
-        "watch failed: Say what the watch is for, in `about`",
-        True,
-    )
-    assert await _call(setup, "watch", about="Nag.", source="email") == (
-        'watch failed: `source` is "event", "webhook" or "timer"',
-        True,
-    )
 
 
 async def test_a_gem_lists_its_watches(setup: _Setup) -> None:
@@ -1513,69 +1529,52 @@ async def test_the_app_lists_a_gem_s_watches_without_their_secrets(
         assert made.token is not None and made.token not in answer.text
     assert hook.secret is not None and hook.secret not in answer.text
     assert "/v1/hooks" not in answer.text
+    shown = {
+        "gem": str(setup.one.id),
+        "delivery": None,
+        "state": "active",
+        "reason": None,
+        "connection": None,
+        "event": None,
+        "arguments": None,
+        "every_minutes": None,
+        "next_at": None,
+        "has_address": False,
+        "last_event_at": None,
+        "events": 0,
+        "refused": 0,
+        "last_refused_at": None,
+        "signed": False,
+    }
     assert answer.json() == [
-        {
+        shown
+        | {
             "id": str(event.id),
-            "gem": str(setup.one.id),
             "about": "Triage new issues.",
             "source": "mcp",
             "delivery": "push",
-            "state": "active",
-            "reason": None,
             "connection": _OPENED.connection_id,
             "event": "issue.opened",
             "arguments": {"repo": "example/app"},
-            "every_minutes": None,
-            "next_at": None,
-            "has_address": False,
             "created_at": "2026-11-26T09:00:02Z",
-            "last_event_at": None,
-            "events": 0,
-            "refused": 0,
-            "last_refused_at": None,
-            "signed": False,
         },
-        {
+        shown
+        | {
             "id": str(hook.id),
-            "gem": str(setup.one.id),
             "about": "Review pull requests.",
             "source": "webhook",
             "delivery": "webhook",
-            "state": "active",
-            "reason": None,
-            "connection": None,
-            "event": None,
-            "arguments": None,
-            "every_minutes": None,
-            "next_at": None,
             "has_address": True,
             "created_at": "2026-11-26T09:00:01Z",
-            "last_event_at": None,
-            "events": 0,
-            "refused": 0,
-            "last_refused_at": None,
-            "signed": False,
         },
-        {
+        shown
+        | {
             "id": str(timer.id),
-            "gem": str(setup.one.id),
             "about": "Check the inbox.",
             "source": "timer",
-            "delivery": None,
-            "state": "active",
-            "reason": None,
-            "connection": None,
-            "event": None,
-            "arguments": None,
             "every_minutes": 5,
             "next_at": "2026-11-26T09:05:00Z",
-            "has_address": False,
             "created_at": "2026-11-26T09:00:00Z",
-            "last_event_at": None,
-            "events": 0,
-            "refused": 0,
-            "last_refused_at": None,
-            "signed": False,
         },
     ]
 
@@ -1727,16 +1726,10 @@ async def test_the_user_removing_a_watch_tells_its_gem_once(
     await _until(lambda: len(setup.sink.events) == 1)
 
     assert answer.status_code == 204
+    at = _START + timedelta(seconds=30)
     assert setup.sink.events == [
-        GemEvent(
-            gem_id=setup.one.id,
-            watch_id=str(made.id),
-            source="mcp",
-            name="watch.ended",
-            about="Triage new issues.",
-            data="The user removed this watch.",
-            at=_START + timedelta(seconds=30),
-            event_id=f"watch.ended:{(_START + timedelta(seconds=30)).isoformat()}",
+        _event(
+            made, "watch.ended", "The user removed this watch.", at, f"watch.ended:{at.isoformat()}"
         )
     ]
     # It is not an event the watch brought.
@@ -1782,7 +1775,9 @@ async def test_a_sink_that_cannot_be_told_does_not_stop_the_removal(
 # ---- the standing socket
 
 
-async def test_every_socket_is_told_when_a_watch_changes(setup: _Setup) -> None:
+async def test_every_socket_is_told_when_a_watch_changes(
+    setup: _Setup, hooks: httpx.AsyncClient
+) -> None:
     chat = await _chat()
     plain = chat.service()
     link = LinkServiceV1Class(chat.chat, plain.call, watches=setup.watches)
@@ -1803,13 +1798,9 @@ async def test_every_socket_is_told_when_a_watch_changes(setup: _Setup) -> None:
     setup.sink.fails = None
     hook, token = await _webhook(setup)
     body = b'{"action": "opened"}'
-    app.dependency_overrides[get_hooks_service_v1] = lambda: HooksServiceV1Class(setup.watches)
-    transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as hooks:
-        signed = {"X-Hub-Signature-256": _signature(str(hook.secret), body)}
-        assert (await hooks.post(f"/v1/hooks/{token}", content=body, headers=signed)).is_success
-        assert (await hooks.post(f"/v1/hooks/{token}", content=b"{}")).status_code == 401
-    app.dependency_overrides.clear()
+    signed = {"X-Hub-Signature-256": _signature(str(hook.secret), body)}
+    assert (await hooks.post(f"/v1/hooks/{token}", content=body, headers=signed)).is_success
+    assert (await hooks.post(f"/v1/hooks/{token}", content=b"{}")).status_code == 401
     told = {"type": "watch.changed", "gem": str(setup.one.id), "watch": str(hook.id)}
     for socket in (first, second):
         await socket.until("watch.changed", 6)  # added, signed, refused

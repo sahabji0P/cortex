@@ -331,7 +331,13 @@ async def test_a_watch_stops_and_says_why_when_it_cannot_run(setup: _Setup) -> N
         await events.watch(_watch(setup.one, missing, "build.finished"), told, None)
 
 
-async def test_a_watch_stops_when_its_connection_is_closed_to_its_gem(setup: _Setup) -> None:
+@pytest.mark.parametrize(
+    ("change", "refusal"),
+    [("gems", "no longer open to this gem"), ("url", "now points at another server")],
+)
+async def test_a_watch_stops_when_its_connection_is_closed_to_its_gem_or_moves(
+    setup: _Setup, change: str, refusal: str
+) -> None:
     setup.served.server.next_poll_ms = 10
     events, told = _events(setup), _Told()
     connection = await _open_to(setup, setup.one)
@@ -340,27 +346,13 @@ async def test_a_watch_stops_when_its_connection_is_closed_to_its_gem(setup: _Se
     )
     await _asked(setup.served.server, "events/poll")
 
-    await setup.connections.update(str(connection.id), {"gems": [str(setup.two.id)]})
-
-    with pytest.raises(WatchFailed, match="no longer open to this gem"):
-        async with asyncio.timeout(5):
-            await watching
-
-
-async def test_a_watch_stops_when_its_connection_moves_to_another_server(setup: _Setup) -> None:
-    setup.served.server.next_poll_ms = 10
-    events, told = _events(setup), _Told()
-    connection = await _open_to(setup, setup.one)
-    watching = asyncio.create_task(
-        events.watch(_watch(setup.one, connection, "build.finished"), told, None)
-    )
-    await _asked(setup.served.server, "events/poll")
-
-    # The same server here, but by another address: to the watch, another server.
+    # Moved: the same server here, but by another address, so to the watch another server.
     moved = setup.served.url.replace("127.0.0.1", "localhost")
-    await setup.connections.update(str(connection.id), {"url": moved})
+    await setup.connections.update(
+        str(connection.id), {"gems": [str(setup.two.id)]} if change == "gems" else {"url": moved}
+    )
 
-    with pytest.raises(WatchFailed, match="now points at another server"):
+    with pytest.raises(WatchFailed, match=refusal):
         async with asyncio.timeout(5):
             await watching
 
