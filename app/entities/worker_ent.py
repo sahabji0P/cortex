@@ -400,12 +400,14 @@ class WorkerEntityClass:
             ),
         ]
 
-    async def list_for(self, boss_id: str, *, or_deleted: bool = False) -> list[WorkerState]:
+    async def list_for(self, boss_id: str, *, deleted: bool = False) -> list[WorkerState]:
         """The gem's workers, the newest first, each as it stands now.
 
-        Those not deleted, unless `or_deleted`: a deleted gem's, deleted with it.
+        Those not deleted, or for a `deleted` gem, those deleted with it.
         """
-        workers = await self._gems.workers_of(boss_id, or_deleted=or_deleted)
+        workers = await (
+            self._gems.deleted_with(boss_id) if deleted else self._gems.workers_of(boss_id)
+        )
         return [await self._state(worker) for worker in workers]
 
     async def resume(self) -> None:

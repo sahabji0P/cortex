@@ -642,6 +642,34 @@ async def test_deleting_a_gem_deletes_its_workers_and_deleting_a_worker_tells_it
     assert [worker.name for worker in workers] == ["writer", "reader"]
     assert all(worker.deleted_at is not None for worker in workers)
     assert await gems.workers_of(str(boss.id)) == []
+    # Those deleted with it share its time: the writer, deleted on its own before, not.
+    [with_it] = await gems.deleted_with(str(boss.id))
+    assert (with_it.id, with_it.deleted_at) == (reader.id, kept.deleted_at)
+
+
+async def test_a_gem_not_deleted_has_no_workers_deleted_with_it() -> None:
+    gems, _ = _gems()
+    boss = await gems.create(name="Gem Two")
+    worker = await gems.create_worker(boss, "reader")
+    await gems.delete(str(worker.id))
+
+    assert await gems.deleted_with(str(boss.id)) == []
+    assert await gems.deleted_with(str(ObjectId())) == []
+
+
+async def test_a_deleted_gem_whose_config_cannot_be_read_gives_all_its_deleted_workers() -> None:
+    # Its time cannot be read, so the workers deleted with it cannot be told apart.
+    gems, docdb = _gems()
+    boss = _put(docdb, version=GEM_CONFIG_VERSION + 1, looks="blue")
+    early = _put(docdb, boss=str(boss["_id"]), name="reader")
+    late = _put(docdb, boss=str(boss["_id"]), name="writer")
+    await gems.delete(str(early["_id"]))
+    await gems.delete(str(boss["_id"]))
+
+    assert {worker.id for worker in await gems.deleted_with(str(boss["_id"]))} == {
+        early["_id"],
+        late["_id"],
+    }
 
 
 async def test_a_gem_has_no_say_in_when_it_is_compacted() -> None:

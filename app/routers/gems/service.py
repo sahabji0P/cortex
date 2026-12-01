@@ -126,7 +126,7 @@ class GemsServiceV1Class:
                 turns=state.turns,
                 created_at=state.worker.created_at,
             )
-            for state in await self.workers.list_for(gem_id, or_deleted=deleted)
+            for state in await self.workers.list_for(gem_id, deleted=deleted)
         ]
 
     async def get_chat(self, gem_id: str) -> GemsModels.V1.Output.Chat:

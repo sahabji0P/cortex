@@ -460,6 +460,28 @@ class GemEntityClass:
             sort=[("created_at", -1)],
         )
 
+    async def deleted_with(self, gem_id: str) -> list[GemConfig]:
+        """A deleted gem's workers that were deleted with it, the newest first.
+
+        Those whose `deleted_at` is not before the gem's (a delete gives the gem and its
+        workers one time): a worker deleted on its own before is not one. Nothing for a
+        gem that is not deleted. If the gem's config cannot be read, its time cannot
+        either, and all its deleted workers are given.
+        """
+        try:
+            since = (await self.get(gem_id, or_deleted=True)).deleted_at
+        except NotFoundError:
+            return []
+        except ValidationError:
+            since = datetime.min.replace(tzinfo=UTC)
+        if since is None:
+            return []
+        return [
+            worker
+            for worker in await self.workers_of(gem_id, or_deleted=True)
+            if worker.deleted_at is not None and worker.deleted_at >= since
+        ]
+
     async def all_workers(self) -> list[GemConfig]:
         """Every gem's workers not deleted, in the order they were made."""
         return [
@@ -554,22 +576,25 @@ class GemEntityClass:
         # Read first, as the gem is: whose worker it is, whether or not it can be read.
         boss = await self._boss_of(found)
         workers = await self.workers_of(str(found))
-        if not await self._mark_deleted(found):
+        # One time for the gem and its workers: those deleted with it are told apart by it.
+        now = datetime.now(UTC)
+        if not await self._mark_deleted(found, now):
             raise NotFoundError("Gem")
         for worker in workers:
-            if await self._mark_deleted(worker.id):
+            if await self._mark_deleted(worker.id, now):
                 self._told_deleted(worker.id)
         self._told_deleted(found)
         if boss is not None:
             for told in self._workers_changed:
                 told(boss, str(found))
 
-    async def _mark_deleted(self, gem_id: ObjectId) -> bool:
-        """Set the gem's `deleted_at`, and nothing else. False if it was deleted already.
+    async def _mark_deleted(self, gem_id: ObjectId, now: datetime) -> bool:
+        """Set the gem's `deleted_at` to `now`, and nothing else. False if it was deleted
+        already.
 
         Only that field is written, so a config this code cannot read is deleted too.
         """
-        deleted = {"deleted_at": datetime.now(UTC)}
+        deleted = {"deleted_at": now}
         return await self._docdb.update(GemConfig, {"id": gem_id, "deleted_at": None}, deleted) > 0
 
     def _told_deleted(self, gem_id: ObjectId) -> None:

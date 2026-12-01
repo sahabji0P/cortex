@@ -80,6 +80,22 @@ async def test_a_deleted_gem_is_read_by_its_routes_with_its_workers_and_their_lo
     assert "request.done" in [entry["kind"] for entry in worker_log.entries]
 
 
+async def test_a_deleted_gem_lists_only_the_workers_deleted_with_it() -> None:
+    world = await _world(boss=[], worker=[])
+    service = _service(world)
+    boss = str(world.boss.id)
+    reader = await world.gems.create_worker(world.boss, "reader")
+    writer = await world.gems.create_worker(world.boss, "writer")
+    # One deleted on its own first: it left the gem's list then, and stays out of it.
+    await service.delete_gem(str(writer.id))
+
+    await service.delete_gem(boss)
+
+    assert [worker.id for worker in await service.list_workers(boss)] == [str(reader.id)]
+    # Each is still read by its own id.
+    assert (await service.get_gem(str(writer.id))).deleted_at is not None
+
+
 @pytest.mark.parametrize("whose", ["boss", "worker"])
 async def test_nothing_changes_or_runs_a_deleted_gem(whose: str) -> None:
     world = await _world(
