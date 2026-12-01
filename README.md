@@ -146,7 +146,7 @@ Never commit credentials.
 | Route | What it is |
 | --- | --- |
 | `WS /v1/link` | The standing socket: written chat, calls and their audio, and the log as it is written |
-| `/v1/gems` | The gems and their configs, a gem's conversation (`/chat`), its log (`/log`), a reset (`/reset`), a compaction (`/compact`), where its context stands (`/context`), and its workers (`/workers`), whose ids work with every route of a gem |
+| `/v1/gems` | The gems and their configs, a gem's conversation (`/chat`), its log (`/log`), a reset (`/reset`), a compaction (`/compact`), where its context stands (`/context`), and its workers (`/workers`), whose ids work with every route of a gem. A deleted gem is kept, with its log, and listed by `/deleted` |
 | `/v1/gems/{id}/watches` | A gem's watches, which the gem makes, removing one, and a webhook's address and secret when the user asks (`/{watch_id}/hook`) |
 | `POST /v1/hooks/{token}` | Where a watch's webhook is posted to, from outside. The only route a tunnel should expose |
 | `/v1/darbar` | The Darbar text, which every gem is told first |

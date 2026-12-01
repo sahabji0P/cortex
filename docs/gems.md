@@ -11,7 +11,7 @@ it. It is in [`app/entities/gem_ent.py`](../app/entities/gem_ent.py).
 
 | Field | Meaning |
 | --- | --- |
-| `version` | the version of the config's shape, 4 today. Every stored config carries it |
+| `version` | the version of the config's shape, 5 today. Every stored config carries it |
 | `name` | what the gem is called: required, trimmed, at most 100 characters |
 | `description` | one line on what the gem is for, shown under its name. The model is not told it. May be empty; at most 200 characters |
 | `image` | the gem's picture, as one value the backend does not read: today the app's built-in face and colour, later perhaps the address of a picture. Null for none; at most 500 characters |
@@ -22,6 +22,7 @@ it. It is in [`app/entities/gem_ent.py`](../app/entities/gem_ent.py).
 | `voice` | the voice its replies are spoken in, as the app names it. Null for none chosen; at most 100 characters. Kept, but a call does not use it yet |
 | `speech_speed` | how fast it is spoken, 0.5 to 2.0. Default 1.0. Kept, but a call does not use it yet |
 | `boss` | for a worker, the id of the gem it works for; null for a gem. Set when its boss makes it, and never changed: a save that names it leaves it out (see [Workers](workers.md)) |
+| `deleted_at` | when the gem was deleted; null for one that is not. Set by a delete, and never by a save (see [Deleting a gem](#deleting-a-gem)) |
 
 A gem is offered `web_search` only if its `tools` name it and it can run: on an OpenAI
 model when OpenAI is set up, on an Anthropic model when `PARALLEL_API_KEY` is set (which
@@ -42,10 +43,12 @@ brings older configs up to the new shape (`upgrade_gem_document`):
   where the code used to add them. An older config's instructions read as its own text,
   a blank line, then the default instructions (or the defaults alone if it had none).
 - **Version 4** added `boss`. An older config reads as a gem's: `boss` null.
+- **Version 5** added `deleted_at`. An older config reads as a gem not deleted.
 
 An older config is stored in the new shape the next time it is changed, whatever the
-change. A config from a newer version than the code knows is refused: a call with that
-gem gets `call.failed`, and a message `chat.error`.
+change. A delete is not such a change: it sets `deleted_at` alone, so even a config this
+code cannot read can be deleted. A config from a newer version than the code knows is
+refused: a call with that gem gets `call.failed`, and a message `chat.error`.
 
 ## What a gem is told
 
@@ -99,10 +102,11 @@ change, in [`app/entities/darbar_ent.py`](../app/entities/darbar_ent.py).
 | Route | Does |
 | --- | --- |
 | `POST /v1/gems` | makes a gem (201) |
-| `GET /v1/gems` | lists them in the order they were made. Changing a gem does not move it. A worker is not listed |
-| `GET /v1/gems/{gem_id}` | one gem |
+| `GET /v1/gems` | lists them in the order they were made. Changing a gem does not move it. A worker is not listed, nor a deleted gem |
+| `GET /v1/gems/deleted` | lists the deleted gems, the latest deleted first. A worker is not listed |
+| `GET /v1/gems/{gem_id}` | one gem, deleted or not |
 | `PATCH /v1/gems/{gem_id}` | changes only the fields sent. Only `model`, `image` and `voice` may be null |
-| `DELETE /v1/gems/{gem_id}` | deletes it (204), with its conversation and its log, and its workers with theirs. It is taken out of every connection that names it |
+| `DELETE /v1/gems/{gem_id}` | deletes it (204), and its workers with it, and keeps them with their logs (see [Deleting a gem](#deleting-a-gem)) |
 | `GET /v1/gems/{gem_id}/workers` | its workers, the newest first (see [the contract](chat-contract.md#workers)). Every route here works with a worker's id. A worker's name is its own among its boss's workers: a save that takes another's is a 409 |
 | `GET /v1/gems/{gem_id}/chat` | its conversation so far, calls included |
 | `POST /v1/gems/{gem_id}/reset` | resets it (204): it starts again, knowing nothing from before. Its config and its log stay. 409 while it is in a call (see [the contract](chat-contract.md#post-v1gemsgem_idreset)) |
@@ -115,3 +119,21 @@ The Darbar text is read and set at `/v1/darbar` (see
 missing or malformed id is a 404. There is no sign-in on
 any of these: this backend has one user for now. What the app reads from them is in
 [the contract](chat-contract.md).
+
+### Deleting a gem
+
+A deleted gem is kept, so what it did and what it cost are never lost
+([`gem_ent.py`](../app/entities/gem_ent.py)):
+
+- **A delete only sets `deleted_at`**, on the gem and on each of its workers. Their
+  configs and their logs stay as they are.
+- **Nothing runs it any more.** It is taken out of every connection that names it, its
+  watches end, its workers that work are stopped, and nothing wakes it. A reply or a
+  call under way runs to its end, and is written down.
+- **Only the routes that read a gem see it**: the gem, its conversation, its context,
+  its log and its workers. Everything else, in the code too, finds only the gems not
+  deleted (`or_deleted` says otherwise), so a deleted gem is a 404 to every route that
+  changes it, and its name is free: a new gem may take it, and a deleted worker's name a
+  new worker. Which route answers what is in
+  [the contract](chat-contract.md#a-deleted-gem).
+- **Nothing brings it back** yet, nor removes it for good.

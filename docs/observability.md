@@ -197,6 +197,10 @@ that none tells is waiting (see [the contract](chat-contract.md#an-event)).
   `context.compacted`: a compaction counts only once it is stored, and fails otherwise.
 - **It changes nothing.** With a log or without one, the model is sent the same: a test
   sends a scripted reply both ways and compares the requests.
+- **Nothing takes it away.** A reset is an entry, and a deleted gem keeps its log whole,
+  with what was under way when it was deleted written to its end. It is read as any
+  gem's is (see [the contract](chat-contract.md#a-deleted-gem)), so what a deleted gem
+  did and cost stays in Home's figures.
 
 ## Reading it
 

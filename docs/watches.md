@@ -220,7 +220,9 @@ watch is answered 409.
   it, the gem is told `watch.ended` (see [The gem is told](#the-gem-is-told)).
 - **A reset** of the gem removes all its watches (`end_for`), each written down as
   removed by the user.
-- **Deleting a gem** removes its watches with it, and writes nothing: its log is gone.
+- **Deleting a gem** removes its watches with it, and writes nothing in its log, which
+  is kept (see [the contract](chat-contract.md#a-deleted-gem)). A reply of it that runs
+  on after the delete makes no watch: `watch` answers that it was deleted.
 
 ## The gem's tools
 
