@@ -34,7 +34,6 @@ from app.adapters.mcp_adp import (
 from app.config import settings
 from app.entities.connection_ent import Connection, ConnectionEntityClass, ConnectionEvent
 from app.entities.gem_event import (
-    EVENT_TEXT_LIMIT,
     McpEventKind,
     McpWatch,
     OnMcpCursor,
@@ -398,7 +397,7 @@ class McpEventsEntityClass:
             return
         text = json.dumps(occurrence.data, ensure_ascii=False, separators=(",", ":"))
         try:
-            await on_event(occurrence.name, _cut(text), occurrence.event_id, occurrence.at, cursor)
+            await on_event(occurrence.name, text, occurrence.event_id, occurrence.at, cursor)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -490,12 +489,3 @@ def _skipped(watch: McpWatch) -> None:
 def _open(connection: Connection, gem: str) -> bool:
     """Whether a connection is on and open to the gem. No tool's limit is looked at."""
     return connection.enabled and (connection.gems == "all" or gem in connection.gems)
-
-
-def _cut(text: str) -> str:
-    if len(text) <= EVENT_TEXT_LIMIT:
-        return text
-    return (
-        f"{text[:EVENT_TEXT_LIMIT]}\n[The event was {len(text)} characters long. "
-        f"Only the first {EVENT_TEXT_LIMIT} are shown.]"
-    )
