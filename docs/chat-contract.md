@@ -407,7 +407,8 @@ and its log stay. No body. 204 when it is done.
   nothing.
 - **What is kept.** Its config, with `deleted_at` set to when it was deleted, and its
   log, whole. Its workers the same way: each is deleted with it, and kept with its own
-  `deleted_at` and log. No entry of its log says it was deleted: `deleted_at` does.
+  log and the same `deleted_at` as the gem. A worker deleted on its own before keeps
+  its earlier `deleted_at`. No entry of its log says it was deleted: `deleted_at` does.
 - **Its name is free.** A new gem may take it, and a deleted worker's name is free among
   its gem's workers: a task sent under it makes a new worker.
 - **Nothing brings it back** yet.
@@ -420,7 +421,7 @@ What still answers for a deleted gem, or a deleted worker, as for any gem:
 | `GET /v1/gems/{gem_id}/chat` | Its conversation as it was |
 | `GET /v1/gems/{gem_id}/context` | Where its context stood, read from its log: nothing is run |
 | `GET /v1/gems/{gem_id}/log`, `/log/{seq}`, `/log/{seq}/sent` | Its log, whole |
-| `GET /v1/gems/{gem_id}/workers` | Its workers, which were deleted with it |
+| `GET /v1/gems/{gem_id}/workers` | Its workers deleted with it: those whose `deleted_at` is not before the gem's. Not one deleted on its own before |
 | `log.watch` on the link | Taken as for any gem |
 
 Everything that changes or runs it answers as for a gem that is not there: `PATCH`,
@@ -433,7 +434,9 @@ up: no event waiting, no worker's task.
 ### `GET /v1/gems/deleted`
 
 The deleted gems (not their workers), the most recently deleted first, each as
-`GET /v1/gems/{gem_id}` answers. An empty list when there are none.
+`GET /v1/gems/{gem_id}` answers. An empty list when there are none. A gem whose config
+the backend cannot read (one from a newer version, say) can be deleted, and is left out
+of this list, with a warning in the backend's log.
 
 ```json
 [
