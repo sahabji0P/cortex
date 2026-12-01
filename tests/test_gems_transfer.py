@@ -198,6 +198,34 @@ async def test_no_ids_exports_every_gem_with_its_workers() -> None:
     assert data["counts"] == {"gems": 3, "workers": 2, "log_entries": 15}
 
 
+async def test_a_deleted_gem_is_exported_with_its_workers_and_imported_as_deleted() -> None:
+    # A deleted gem is kept in the database, with `deleted_at`, and so are its workers:
+    # a backup keeps them, and they come in as they were, deleted.
+    world = _World()
+    gone = {**_config("Gone"), "deleted_at": _AT}
+    worker = {**_config("helper", gone["_id"]), "deleted_at": _AT}
+    world.source.collections["Gems"] += [gone, worker]
+    world.source.collections["GemLog"] += _log(gone["_id"], 2) + _log(worker["_id"], 1)
+    target = _DocDB()
+
+    data = await _export(world, [])
+    [exported] = [g for g in data["gems"] if g["config"]["_id"] == gone["_id"]]
+    await import_gems(_db(target), data, dry_run=False)
+
+    assert exported["config"]["deleted_at"] == _AT
+    assert [w["config"]["deleted_at"] for w in exported["workers"]] == [_AT]
+    assert world.stored(target, "Gems", [gone["_id"], worker["_id"]]) == world.stored(
+        world.source, "Gems", [gone["_id"], worker["_id"]]
+    )
+    assert len(world.stored(target, "GemLog", [gone["_id"], worker["_id"]])) == 3
+    # It is still in the database it was deleted from: it cannot be imported back there.
+    with pytest.raises(Refused) as refused:
+        await import_gems(
+            _db(world.source), await _export(world, [str(gone["_id"])]), dry_run=False
+        )
+    assert f"The gem {gone['_id']} is in the database already" in refused.value.problems
+
+
 async def test_a_worker_a_missing_id_and_a_bad_id_are_refused() -> None:
     world = _World()
     missing = ObjectId()
