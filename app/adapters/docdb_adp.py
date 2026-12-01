@@ -1,4 +1,4 @@
-from collections.abc import Iterable, Mapping, MutableMapping, Sequence
+from collections.abc import Iterable, MutableMapping, Sequence
 from typing import Any, Literal, TypeVar
 
 from pydantic import BaseModel
@@ -81,7 +81,7 @@ class DocDBAdapterClass:
         return await cursor.to_list(length=None)
 
     async def insert_documents(
-        self, collection: type[BaseModel], documents: Sequence[Mapping[str, Any]]
+        self, collection: type[BaseModel], documents: Sequence[MutableMapping[str, Any]]
     ) -> None:
         """Insert documents exactly as given, in order, in one request."""
         if documents:
