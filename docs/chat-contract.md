@@ -1454,7 +1454,8 @@ A plain webhook's post is signed with the watch's secret in either of two ways:
 - **Standard Webhooks'**: `webhook-id`, `webhook-timestamp` (seconds since the epoch,
   within five minutes of now) and `webhook-signature`, one or more `v1,` and the
   HMAC-SHA256 of `{webhook-id}.{webhook-timestamp}.{body}` in base64, separated by a
-  space. The key is the secret's text as it is, not base64-decoded.
+  space. The key is the secret's bytes: what follows `whsec_`, base64-decoded, as the
+  scheme's libraries take it. A watch whose secret is its token is keyed with its text.
 
 A post that carries both must hold for both. One with neither is taken until the watch
 has taken a signed one.
