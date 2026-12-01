@@ -1262,7 +1262,8 @@ be stored) is `worker.failed` with why. A task the user cut by resetting or dele
 worker is `worker.failed` too ("It was reset before it finished.", "It was deleted
 before it finished."). A task lost to a restart is `worker.failed` "lost when the backend
 restarted", told once after startup, and its turn is closed as `failed` with that
-error. A task its gem stopped is told by no event: `stop_worker`'s result says so.
+error. A task its gem stopped is told by no event: `stop_worker`'s result says so. Nor
+is one its gem was reset after sending, whenever its answer comes.
 
 **Compacting.** A task sent with `context` `compact` compacts the worker first, as
 `POST /compact` does, then runs. Before any other task that is not `fresh`, a worker
