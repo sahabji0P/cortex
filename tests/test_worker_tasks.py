@@ -693,3 +693,51 @@ async def test_a_task_stopped_while_its_answer_is_stored_is_told_by_no_event(
     assert not [e for e in boss_log if e["kind"] == "event.came"]
     assert await world.store.pending_events(boss) == []
     assert len(world.boss_model.requests) == 2
+
+
+@pytest.mark.parametrize("written", [True, False], ids=["reset", "being reset"])
+async def test_an_answer_that_comes_as_its_boss_is_reset_is_told_by_no_event(
+    written: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = await _world(
+        boss=[_send_worker("Find the train times."), _said("Asked.")],
+        worker=[_said("The 9:10.")],
+    )
+    boss = world.boss.id
+    came, write = world.store.event_came, world.store.write
+    writing, release = asyncio.Event(), asyncio.Event()
+    resets: list[asyncio.Task[None]] = []
+
+    async def held(entries: Any) -> None:
+        if not written and any(entry.kind == "gem.reset" for entry in entries):
+            writing.set()
+            await release.wait()
+        await write(entries)
+
+    async def reset_meanwhile(gem_id: ObjectId, watch_id: str | None, event_id: str) -> bool:
+        # The answer is in the sink, and its worker no longer works: the boss is reset.
+        await _quiet(world, boss)
+        resets.append(asyncio.create_task(world.conversations.reset(str(boss))))
+        if written:
+            await resets[0]
+        else:
+            await writing.wait()
+        return await came(gem_id, watch_id, event_id)
+
+    monkeypatch.setattr(world.store, "write", held)
+    monkeypatch.setattr(world.store, "event_came", reset_meanwhile)
+    world.chat.send(str(boss), "Trains?", world.client.deliver)
+    await _until(lambda: bool(resets))
+    worker = await world.worker()
+    await _answered(world)
+    release.set()
+    await resets[0]
+    await _quiet(world, boss, worker.id)
+
+    worker_log = await world.log(worker.id)
+    assert [e["outcome"] for e in worker_log if e["kind"] == "turn.closed"] == ["finished"]
+    boss_log = await world.log(boss)
+    assert "gem.reset" in [e["kind"] for e in boss_log]
+    assert not [e for e in boss_log if e["kind"] == "event.came"]
+    assert await world.store.pending_events(boss) == []
+    assert len(world.boss_model.requests) == 2

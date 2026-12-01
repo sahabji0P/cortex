@@ -448,6 +448,11 @@ class LogEntityClass:
         self._tell(gem_id, entry.shown())
         return entry
 
+    def latest(self, gem_id: ObjectId) -> int | None:
+        """The number of the gem's latest entry, written or not. None if its log is not open."""
+        kept = self._gems.get(gem_id)
+        return None if kept is None else kept.next - 1
+
     def reset_since(self, gem_id: ObjectId, seq: int) -> bool:
         """Whether the gem was reset after entry `seq`, in this process, or its log is gone."""
         kept = self._gems.get(gem_id)

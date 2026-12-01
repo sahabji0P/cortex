@@ -195,6 +195,9 @@ class _Running:
     boss: str
     task: str
     started_at: datetime
+    # The latest entry of its boss's log when it was sent: its boss reset after it is
+    # not told its answer. None if the boss's log was not open.
+    since: int | None
     # Its turn, once it has begun.
     turn: Working | None = None
     # Whether it is being compacted before its task, which then waits.
@@ -447,7 +450,8 @@ class WorkerEntityClass:
                     worker = await self._gems.create_worker(boss, name)
                 except (ValidationError, ConflictError) as err:
                     raise ValueError(f"No worker can be called {name.strip()!r}") from err
-            running = self._working[str(worker.id)] = _Running(key, text, datetime.now(UTC))
+            since = self._conversations.log.latest(boss.id)
+            running = self._working[str(worker.id)] = _Running(key, text, datetime.now(UTC), since)
         if made:
             self._tell(key, str(worker.id))
         task = Task(
@@ -551,12 +555,19 @@ class WorkerEntityClass:
             name, data = "worker.failed", worked.text
         else:
             name, data = "worker.failed", running.why or _RESET
-        await self._tell_boss(task.boss.id, task.worker, name, data, worked.turn)
+        await self._tell_boss(task.boss.id, task.worker, name, data, worked.turn, running.since)
 
     async def _tell_boss(
-        self, boss_id: ObjectId, worker: GemConfig, name: str, data: str, turn: int | None
+        self,
+        boss_id: ObjectId,
+        worker: GemConfig,
+        name: str,
+        data: str,
+        turn: int | None,
+        since: int | None = None,
     ) -> None:
-        """Hand the boss an event of its worker's. A boss that is gone is told nothing."""
+        """Hand the boss an event of its worker's. A boss that is gone is told nothing, nor
+        one reset since entry `since` of its log (see `GemEvent.since`)."""
         event = GemEvent(
             gem_id=boss_id,
             watch_id=None,
@@ -569,6 +580,7 @@ class WorkerEntityClass:
             event_id=None if turn is None else f"worker:{worker.id}:{turn}",
             worker=str(worker.id),
             worker_turn=turn,
+            since=since,
         )
         try:
             await self._sink.arrived(event)
