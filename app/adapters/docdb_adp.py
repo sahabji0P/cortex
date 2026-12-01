@@ -1,7 +1,7 @@
-from collections.abc import Iterable, MutableMapping, Sequence
+from collections.abc import Callable, Iterable, MutableMapping, Sequence
 from typing import Any, Literal, TypeVar
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 from pymongo import AsyncMongoClient
 from pymongo.asynchronous.database import AsyncDatabase
 
@@ -57,13 +57,27 @@ class DocDBAdapterClass:
         filters: MutableMapping[str, Any],
         sort: Iterable[tuple[str, Literal[-1, 1]]] | None = None,
         limit: int | None = None,
+        unreadable: Callable[[Any, ValidationError], None] | None = None,
     ) -> list[_T]:
+        """The documents that match, each read by its model.
+
+        One its model cannot read raises, unless `unreadable` is given: it is then left
+        out, and `unreadable` is handed its `_id` and why.
+        """
         cursor = self.db.get_collection(_collection_name(collection)).find(_translate_id(filters))
         if sort:
             cursor = cursor.sort([("_id" if f == "id" else f, d) for f, d in sort])
         if limit is not None and limit > 0:
             cursor = cursor.limit(limit)
         docs = await cursor.to_list(length=None)
+        if unreadable is not None:
+            read: list[_T] = []
+            for doc in docs:
+                try:
+                    read.append(collection.model_validate(doc))
+                except ValidationError as err:
+                    unreadable(doc.get("_id"), err)
+            return read
         return [collection.model_validate(doc) for doc in docs]
 
     async def insert(self, data: _T) -> _T:
