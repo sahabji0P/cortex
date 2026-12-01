@@ -253,6 +253,11 @@ class ConversationEntityClass:
             kept = self._kept[key] = GemConversation(lambda: self._quiet(key))
         return kept
 
+    def resetting(self, key: str) -> bool:
+        """Whether the gem is being reset now: its reset may not be written down yet."""
+        kept = self._kept.get(key)
+        return kept is not None and isinstance(kept.writer, _Resetting)
+
     def find(self, key: str) -> GemConversation | None:
         """What is kept of a gem's conversation, if anything is."""
         return self._kept.get(key)

@@ -89,6 +89,10 @@ class GemEvent:
     # For a worker's: the worker's id, and the turn of its log that answered.
     worker: str | None = None
     worker_turn: int | None = None
+    # For a worker's: the latest entry of its boss's log when the task was sent. It is
+    # not kept if its boss has been reset since, or is being reset: the boss knows
+    # nothing of the task. Not written down.
+    since: int | None = None
 
 
 class EventSink(Protocol):
