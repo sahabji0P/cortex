@@ -2,14 +2,8 @@
 Late results: tool calls that outlive the reply that made them, the same in a call and in
 writing.
 
-When a reply is cut off while one of its tool calls is running, the call is left to
-run. It gets the placeholder below as its result, so the history stays a valid chain of
-calls and results. When it finishes, its real result waits here until the conversation
-tells it. It is then added after everything else, as a call we write ourselves (a stub
-that names the real call) followed by the result, but ahead of the user's turn if one
-ends while it waits: one reply then answers the user and tells it (see `history.py`).
-The model can stop a call still running, or a result not told yet, with
-`cancel_tool_call`.
+What the model sees in each case, from the placeholder to the stub that carries the late
+result, is the spec's ("Tool calls under interruption" in `docs/voice-spec.md`).
 
 A gem holds one `LateResults`, whether its calls were made in a call or in writing (see
 `conversation_ent.py`). What is the call's or chat's own is when a waiting result is

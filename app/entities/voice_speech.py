@@ -1,17 +1,11 @@
 """
-Speech for the voice entity: saying a reply, and knowing how much of it was heard.
+Speech for the voice entity: saying a reply, and knowing how much of it was heard (see
+"Output path and interruption" in `docs/voice-spec.md`).
 
-Speech is generated several times faster than it plays, so the client always holds
-audio it has not played yet, and drops it when the user interrupts. What the user
-actually heard is worked out here from two things:
-
-- Cartesia's word timings: when each word ends within its utterance's audio.
-- `Playback`: the server's picture of the client's speaker, kept by applying the
-  client's own scheduling rule to every chunk that is sent.
-
-The same timings are what the client shows a reply's words by. Each word is handed on
-with where it starts in the call's speech audio, so the client can show it at the moment
-it is heard (see `Speech`).
+What the user heard is worked out from Cartesia's word timings, and from `Playback`: the
+server's picture of the client's speaker, kept by applying the client's own scheduling
+rule to every chunk that is sent. The same timings place each word the client is shown
+in the call's speech audio (see `Speech`).
 """
 
 import asyncio

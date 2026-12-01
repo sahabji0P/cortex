@@ -2,12 +2,10 @@
 when that way is not set up. And the proxy's ChatGPT account, changed by a sign-in."""
 
 import asyncio
-from collections.abc import MutableMapping
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, cast
 
 import httpx
 import pytest
-from pydantic import BaseModel
 
 from app.adapters.cliproxy_adp import CLIProxyAdapterClass, CLIProxyError, ProxyLogin
 from app.adapters.openai_adp import OpenAIAdapterClass
@@ -16,34 +14,10 @@ from app.entities import providers_ent
 from app.entities.providers_ent import OpenAIRoute, OpenAIRouteSetting, ProviderEntityClass
 from app.routers.providers.models import ProvidersModels
 from app.routers.providers.service import ProvidersServiceV1Class
+from tests.test_darbar import _DocDBFake
 
 if TYPE_CHECKING:
     from app.adapters.docdb_adp import DocDBAdapterClass
-
-
-class _DocDBFake:
-    def __init__(self) -> None:
-        self.documents: dict[str, dict[str, Any]] = {}
-
-    async def get[T: BaseModel](
-        self, collection: type[T], *, filters: MutableMapping[str, Any]
-    ) -> T | None:
-        assert collection is OpenAIRouteSetting
-        document = self.documents.get(filters["id"])
-        return None if document is None else collection.model_validate(document)
-
-    async def update(
-        self,
-        collection: type[BaseModel],
-        filters: MutableMapping[str, Any],
-        update_data: MutableMapping[str, Any],
-        *,
-        upsert: bool = False,
-    ) -> int:
-        assert collection is OpenAIRouteSetting
-        assert upsert
-        self.documents.setdefault(filters["id"], {"_id": filters["id"]}).update(update_data)
-        return 1
 
 
 def _login(name: str, modified: str, *, plan: str = "free", active: bool = True) -> ProxyLogin:
@@ -102,9 +76,8 @@ async def _openai(monkeypatch: pytest.MonkeyPatch, *, api: bool, proxy: bool) ->
     return adapter
 
 
-@pytest.mark.asyncio
 async def test_the_choice_is_kept_and_put_back_at_startup(monkeypatch: pytest.MonkeyPatch) -> None:
-    docdb = _DocDBFake()
+    docdb = _DocDBFake(OpenAIRouteSetting)
     openai = await _openai(monkeypatch, api=True, proxy=True)
     providers = _providers(docdb, openai)
     assert await providers.openai_route() == OpenAIRoute(
@@ -126,9 +99,8 @@ async def test_the_choice_is_kept_and_put_back_at_startup(monkeypatch: pytest.Mo
     assert openai.via == "api"
 
 
-@pytest.mark.asyncio
 async def test_a_way_not_set_up_is_refused_with_409(monkeypatch: pytest.MonkeyPatch) -> None:
-    docdb = _DocDBFake()
+    docdb = _DocDBFake(OpenAIRouteSetting)
     openai = await _openai(monkeypatch, api=True, proxy=False)
     service = ProvidersServiceV1Class(_providers(docdb, openai))
 
@@ -147,13 +119,14 @@ async def test_a_way_not_set_up_is_refused_with_409(monkeypatch: pytest.MonkeyPa
     assert "OPENAI_PROXY_MANAGEMENT_KEY" in refused.value.message
 
 
-@pytest.mark.asyncio
 async def test_a_finished_sign_in_replaces_the_proxys_other_accounts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(providers_ent, "_SIGN_IN_ASK_SECONDS", 0.01)
     proxy = _ProxyFake(_login("old", "t1", plan="team", active=False), _login("kept", "t1"))
-    providers = _providers(_DocDBFake(), await _openai(monkeypatch, api=True, proxy=True), proxy)
+    providers = _providers(
+        _DocDBFake(OpenAIRouteSetting), await _openai(monkeypatch, api=True, proxy=True), proxy
+    )
     service = ProvidersServiceV1Class(providers)
 
     shown = await service.get_openai()
@@ -178,13 +151,14 @@ async def test_a_finished_sign_in_replaces_the_proxys_other_accounts(
     await providers.close()
 
 
-@pytest.mark.asyncio
 async def test_a_failed_sign_in_removes_nothing_and_a_silent_proxy_keeps_the_choice(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(providers_ent, "_SIGN_IN_ASK_SECONDS", 0.01)
     proxy = _ProxyFake(_login("kept", "t1"))
-    providers = _providers(_DocDBFake(), await _openai(monkeypatch, api=True, proxy=True), proxy)
+    providers = _providers(
+        _DocDBFake(OpenAIRouteSetting), await _openai(monkeypatch, api=True, proxy=True), proxy
+    )
 
     _, state = await providers.start_sign_in()
     proxy.status = ("error", "the sign-in was refused")
@@ -200,7 +174,6 @@ async def test_a_failed_sign_in_removes_nothing_and_a_silent_proxy_keeps_the_cho
     assert (route.via, route.manageable, route.accounts) == ("api", True, None)
 
 
-@pytest.mark.asyncio
 async def test_an_answer_that_is_not_the_management_api_is_an_error_not_a_crash() -> None:
     adapter = CLIProxyAdapterClass()
     adapter._client = httpx.AsyncClient(

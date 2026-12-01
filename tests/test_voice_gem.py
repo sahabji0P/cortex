@@ -92,14 +92,6 @@ def test_the_layers_go_from_what_changes_least_to_what_changes_most() -> None:
     assert [layer.text for layer in layers] == [_DARBAR, "You are Gem One.\n\n", ""]
 
 
-def test_a_new_gem_is_told_the_darbar_text_then_its_default_instructions() -> None:
-    gem = _gem(name="Gem One", instructions=DEFAULT_GEM_INSTRUCTIONS)
-
-    text = instructions(gem=gem, model_needs="")
-
-    assert text == _DARBAR + "You are Gem One.\n\n" + _DEFAULT_INSTRUCTIONS + "\n\n"
-
-
 def test_an_anthropic_model_adds_its_note_rule_after_the_gem_as_a_paragraph_of_its_own() -> None:
     model = model_for(_adapters(openai_key=False, anthropic_key=True)["anthropic"], "Haiku 5.5", [])
     gem = _gem(name="Gem One", instructions=DEFAULT_GEM_INSTRUCTIONS)
@@ -111,52 +103,60 @@ def test_an_anthropic_model_adds_its_note_rule_after_the_gem_as_a_paragraph_of_i
     )
 
 
-def test_a_gem_is_named_and_its_own_instructions_follow() -> None:
-    gem = _gem(name="Gem One", instructions="You look after the user's personal finances.")
-
-    text = instructions(gem=gem, model_needs="")
-
-    assert text == (
-        _DARBAR + "You are Gem One.\n\nYou look after the user's personal finances.\n\n"
-    )
+_OWN = "You look after money.\n\n- Never guess a balance.\n-  Ask first."
 
 
-@pytest.mark.parametrize("own", ["", "  ", "\n\n"])
-def test_a_gem_without_instructions_is_only_named(own: str) -> None:
+@pytest.mark.parametrize(
+    ("own", "told"),
+    [
+        # A new gem is given the default instructions.
+        (DEFAULT_GEM_INSTRUCTIONS, _DEFAULT_INSTRUCTIONS + "\n\n"),
+        (
+            "You look after the user's personal finances.",
+            "You look after the user's personal finances.\n\n",
+        ),
+        # A gem without instructions is only named.
+        ("", ""),
+        ("  ", ""),
+        ("\n\n", ""),
+        # Sent as stored, without the space around them.
+        (f"\n  {_OWN}  \n\n", f"{_OWN}\n\n"),
+    ],
+)
+def test_a_gem_is_told_the_darbar_text_then_named_then_its_own_instructions(
+    own: str, told: str
+) -> None:
     gem = _gem(name="Gem One", instructions=own)
 
     text = instructions(gem=gem, model_needs="")
 
-    assert text == _DARBAR + "You are Gem One.\n\n"
-
-
-def test_a_gem_s_instructions_are_sent_as_stored_without_the_space_around_them() -> None:
-    own = "You look after money.\n\n- Never guess a balance.\n-  Ask first."
-    gem = _gem(name="Gem One", instructions=f"\n  {own}  \n\n")
-
-    text = instructions(gem=gem, model_needs="")
-
-    assert text == f"{_DARBAR}You are Gem One.\n\n{own}\n\n"
+    assert text == _DARBAR + "You are Gem One.\n\n" + told
 
 
 # ---- the Darbar text the user wrote
 
 
-def test_a_gem_is_told_the_darbar_text_the_user_wrote_first() -> None:
-    gem = _gem(name="Gem One")
-
-    text = instructions(darbar="Every gem works for one person.", gem=gem, model_needs="")
-
-    assert text == "Every gem works for one person.\n\nYou are Gem One.\n\n"
+_WROTE = "Every gem works for one person.\n\n- Speak Hindi when the user does."
 
 
-@pytest.mark.parametrize("darbar", ["", "  ", "\n\n"])
-def test_an_empty_darbar_text_tells_a_gem_nothing_not_even_a_blank_line(darbar: str) -> None:
+@pytest.mark.parametrize(
+    ("darbar", "told"),
+    [
+        ("Every gem works for one person.", "Every gem works for one person.\n\n"),
+        # An empty one tells a gem nothing, not even a blank line.
+        ("", ""),
+        ("  ", ""),
+        ("\n\n", ""),
+        # Sent without the space around it.
+        (f"\n  {_WROTE}  \n\n", f"{_WROTE}\n\n"),
+    ],
+)
+def test_a_gem_is_told_the_darbar_text_the_user_wrote_first(darbar: str, told: str) -> None:
     gem = _gem(name="Gem One")
 
     text = instructions(darbar=darbar, gem=gem, model_needs="")
 
-    assert text == "You are Gem One.\n\n"
+    assert text == told + "You are Gem One.\n\n"
 
 
 def test_no_darbar_text_is_the_built_in_one() -> None:
@@ -166,16 +166,6 @@ def test_no_darbar_text_is_the_built_in_one() -> None:
         instructions(gem=gem, model_needs="")
     )
     assert instructions(gem=gem, model_needs="").startswith(_DARBAR + "You are Gem One.\n\n")
-
-
-def test_the_darbar_text_is_sent_without_the_space_around_it() -> None:
-    own = "Every gem works for one person.\n\n- Speak Hindi when the user does."
-    gem = _gem(name="Gem One")
-
-    text = instructions(darbar=f"\n  {own}  \n\n", gem=gem, model_needs="")
-
-    assert text.startswith(f"{own}\n\nYou are Gem One.\n\n")
-    assert "\n\n\n" not in text
 
 
 # ---- a conversation held with a gem
@@ -419,24 +409,19 @@ async def _calls() -> tuple[
     return calls, voice, gem, darbar
 
 
-async def test_a_call_with_a_gem_is_opened_with_the_built_in_darbar_text_when_none_is_set() -> None:
-    calls, voice, gem, (_, darbar_db) = await _calls()
-
-    await calls.open(str(gem.id))
-
-    assert voice.darbars == [_DARBAR.removesuffix("\n\n")]
-    assert darbar_db.reads == 1
-
-
-@pytest.mark.parametrize("text", ["", "Every gem works for one person."])
-async def test_a_call_with_a_gem_is_opened_with_the_darbar_text_that_is_set(text: str) -> None:
+@pytest.mark.parametrize("text", [None, "", "Every gem works for one person."])
+async def test_a_call_with_a_gem_is_opened_with_the_darbar_text_that_is_set(
+    text: str | None,
+) -> None:
     calls, voice, gem, (darbar, darbar_db) = await _calls()
-    await darbar.set(text)
+    if text is not None:
+        await darbar.set(text)
     darbar_db.reads = 0
 
     await calls.open(str(gem.id))
 
-    assert voice.darbars == [text]
+    # With none set, the built-in one.
+    assert voice.darbars == [_DARBAR.removesuffix("\n\n") if text is None else text]
     assert darbar_db.reads == 1
 
 

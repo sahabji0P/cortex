@@ -45,12 +45,14 @@ _BUILT_IN = (
 
 
 class _DocDBFake:
-    """Holds the one Darbar document as a plain dict, as the real adapter would.
+    """Holds one collection's documents as plain dicts, as the real adapter would.
 
-    It counts reads, so a test can say how often a call read it.
+    The Darbar's unless told another. It counts reads, so a test can say how often a call
+    read it.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, collection: type[BaseModel] = DarbarSetting) -> None:
+        self.collection = collection
         self.documents: dict[str, dict[str, Any]] = {}
         self.reads = 0
 
@@ -62,7 +64,7 @@ class _DocDBFake:
     async def get[T: BaseModel](
         self, collection: type[T], *, filters: MutableMapping[str, Any]
     ) -> T | None:
-        assert collection is DarbarSetting
+        assert collection is self.collection
         self.reads += 1
         document = self.documents.get(self._id(filters))
         return None if document is None else collection.model_validate(document)
@@ -75,19 +77,17 @@ class _DocDBFake:
         *,
         upsert: bool = False,
     ) -> int:
-        assert collection is DarbarSetting
+        assert collection is self.collection
+        # Every setting is written whole, so the first write makes the document.
+        assert upsert
         # The id comes from the filter, as Mongo's upsert takes it, never from the data.
         assert "_id" not in update_data
         key = self._id(filters)
-        if key not in self.documents:
-            if not upsert:
-                return 0
-            self.documents[key] = {"_id": key}
-        self.documents[key].update(update_data)
+        self.documents.setdefault(key, {"_id": key}).update(update_data)
         return 1
 
     async def delete(self, collection: type[BaseModel], filters: MutableMapping[str, Any]) -> int:
-        assert collection is DarbarSetting
+        assert collection is self.collection
         return 1 if self.documents.pop(self._id(filters), None) else 0
 
 

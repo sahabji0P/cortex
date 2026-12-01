@@ -31,7 +31,7 @@ config ← core ← adapters ← entities ← routers ← main
 | --- | --- |
 | `openai_adp.py` | OpenAI, with the API key or through the proxy |
 | `anthropic_adp.py` | Anthropic's Claude API |
-| `cartesia_stt_adp.py` | Cartesia speech-to-text, which also detects turns |
+| `cartesia_stt_adp.py` | Cartesia speech-to-text, which also detects turns, and the base both Cartesia adapters build their client from |
 | `cartesia_tts_adp.py` | Cartesia text-to-speech, with each word's timing |
 | `parallel_adp.py` | Parallel web search |
 | `mcp_adp.py` | MCP tool servers, over Streamable HTTP, with their sign-in, their icons and their events |
