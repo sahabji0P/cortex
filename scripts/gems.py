@@ -31,7 +31,7 @@ from bson.binary import UuidRepresentation
 from app.adapters.docdb_adp import DocDBAdapterClass
 from app.config import settings
 from app.entities.conversation_store import LogEntry
-from app.entities.gem_ent import GemConfig
+from app.entities.gem_ent import GemConfig, name_key
 
 FORMAT = "cortex-gems"
 VERSION = 1
@@ -151,8 +151,8 @@ async def import_gems(docdb: DocDBAdapterClass, data: Document, *, dry_run: bool
     """Write the file's gems, their workers and their logs, all of them or none.
 
     Returns a line for each gem. Raises `Refused`, having written nothing, if the file
-    is not an export, or anything in it is in the database already. With `dry_run`,
-    it writes nothing either way.
+    is not an export, anything in it is in the database already, or one of its gems
+    would take a name another gem has. With `dry_run`, it writes nothing either way.
     """
     gems, workers, entries = _read(data)
     configs = gems + workers
@@ -171,6 +171,7 @@ async def import_gems(docdb: DocDBAdapterClass, data: Document, *, dry_run: bool
         taken += await docdb.count(LogEntry, filters={"_id": {"$in": batch}})
     if taken:
         problems.append(f"{taken} of the log entries' ids are in the database already")
+    problems += await _names_taken(docdb, gems)
     if problems:
         raise Refused(problems)
     lines = [_line(gem) for gem in data["gems"]]
@@ -190,6 +191,29 @@ async def import_gems(docdb: DocDBAdapterClass, data: Document, *, dry_run: bool
         await _take_out(docdb, owners, entry_ids)
         raise
     return lines
+
+
+async def _names_taken(docdb: DocDBAdapterClass, gems: Sequence[Document]) -> list[str]:
+    """Why the file's gems cannot come in by their names: no two gems have one name, a
+    deleted gem aside (see docs/gems.md). A worker's name is its boss's business."""
+    coming = [gem for gem in gems if gem.get("deleted_at") is None]
+    ids = {gem["_id"] for gem in gems}
+    held = {
+        name_key(found["name"]): found["name"]
+        for found in await docdb.documents(GemConfig, filters={"boss": None, "deleted_at": None})
+        if found["_id"] not in ids
+    }
+    problems = [
+        f"There is a gem called {held[name_key(gem['name'])]} in the database already"
+        for gem in coming
+        if name_key(gem["name"]) in held
+    ]
+    named = {name_key(gem["name"]): gem["name"] for gem in reversed(coming)}
+    problems += [
+        f"The file has more than one gem called {named[key]}"
+        for key in _twice([name_key(gem["name"]) for gem in coming])
+    ]
+    return problems
 
 
 async def _take_out(
