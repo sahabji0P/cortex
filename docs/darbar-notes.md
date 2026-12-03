@@ -28,6 +28,7 @@ Things that came up while planning. One line each, as a reminder. Started 2026-1
 - It goes both ways: a gem can call or message you.
 - Call and chat are a medium between any two: you and a gem, or gem and gem.
 - One agentic loop for call, chat and workers. Only the config differs.
+- No two gems have one name, whatever its case; a deleted gem's name is free. Asked by the owner 2026-12-03.
 - Web search is one tool, `web_search`, on every model. OpenAI models: OpenAI's own search, Parallel if it fails. Claude models: Parallel. Built 2026-11-30.
 - A gem is defined by a GemConfig: in the database, treated like a config file.
 - No cap on tool rounds in one reply. No fuse either: watch first, build if it loops.
