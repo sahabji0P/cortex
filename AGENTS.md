@@ -45,7 +45,9 @@ What that means in practice:
   picture, instructions, model, whether it speaks first, and its tools. Its voice and
   speed are kept but no call uses them yet, so the app shows them as "coming soon".
   A gem made with blank instructions is given the default ones (how to talk in a call
-  and how to write), and the app shows what comes back.
+  and how to write), and the app shows what comes back. No two gems have one name,
+  whatever its case: making or renaming a gem with another's name is a 409, which the
+  app shows.
 - **A gem's `tools` are the built-in ones only.** A connection's tools are not named
   on the gem. Who may use them is said on the connection: the gems it is open to, and
   for one tool a narrower list. A new connection is open to no gem. The app's connections page is the only place
