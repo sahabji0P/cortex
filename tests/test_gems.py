@@ -408,6 +408,29 @@ async def test_a_deleted_gems_name_is_free_again() -> None:
     assert {worker.id for worker in workers} == {again.id, reader.id}
 
 
+async def test_no_two_gems_have_one_name_whatever_its_case() -> None:
+    gems, docdb = _gems()
+    first = await gems.create(name="Gem Two")
+    other = await gems.create(name="Gem Three")
+
+    with pytest.raises(ConflictError, match="a gem called Gem Two already"):
+        await gems.create(name="  gem two ")
+    with pytest.raises(ConflictError, match="a gem called Gem Two already"):
+        await gems.update(str(other.id), {"name": "GEM TWO"})
+    # A gem keeps its own name, in another case too, and a save that keeps it is fine.
+    assert (await gems.update(str(first.id), {"name": "gem two"})).name == "gem two"
+    assert (await gems.update(str(other.id), {"name": "Gem Three", "description": "x"})).name
+    # A worker's name is not a gem's, so a gem may take it.
+    await gems.create_worker(first, "Reader")
+    await gems.create(name="reader")
+    # Two gems stored with one name before this rule can still be saved, but not renamed
+    # onto each other.
+    _put(docdb, name="Twin")
+    twin = _put(docdb, name="Twin")
+    assert (await gems.update(str(twin["_id"]), {"name": "Twin", "description": "y"})).name
+    assert len(await gems.list_all()) == 5
+
+
 @pytest.mark.parametrize("gem_id", [str(ObjectId()), "not-an-id", ""])
 async def test_a_missing_or_malformed_id_is_not_found(gem_id: str) -> None:
     gems, _ = _gems()

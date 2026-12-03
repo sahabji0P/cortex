@@ -331,9 +331,15 @@ def _left_out(gem_id: Any, why: ValidationError) -> None:
     _log.warning("deleted gem %s: its config cannot be read, so it is not listed: %s", gem_id, why)
 
 
+def name_key(name: str) -> str:
+    """What a name is known by: two gems, or two workers of a gem, are told apart by more
+    than their case."""
+    return name.strip().casefold()
+
+
 def _same_name(one: str, other: str) -> bool:
-    """Whether two names are one worker's name: told apart by more than their case."""
-    return one.strip().casefold() == other.strip().casefold()
+    """Whether two names are one name (see `name_key`)."""
+    return name_key(one) == name_key(other)
 
 
 class GemEntityClass:
@@ -347,6 +353,8 @@ class GemEntityClass:
         self._workers_changed: list[Callable[[str, str], None]] = []
         # One for each gem, by its id: see `lock`.
         self._locks: dict[str, asyncio.Lock] = {}
+        # Held from the check that no other gem has a name until the gem is saved with it.
+        self._naming = asyncio.Lock()
 
     def lock(self, gem_id: str) -> asyncio.Lock:
         """The gem's lock. A delete holds it, and so does whatever makes a worker or a
@@ -382,7 +390,10 @@ class GemEntityClass:
         voice: str | None = None,
         speech_speed: float = 1.0,
     ) -> GemConfig:
-        """Make a gem. Instructions left out or blank are the defaults."""
+        """Make a gem. Instructions left out or blank are the defaults.
+
+        Raises `ConflictError` if another gem has that name.
+        """
         now = datetime.now(UTC)
         gem = GemConfig.model_validate(
             {
@@ -405,7 +416,9 @@ class GemEntityClass:
                 "updated_at": now,
             }
         )
-        return await self._docdb.insert(gem)
+        async with self._naming:
+            await self._check_name_free(gem)
+            return await self._docdb.insert(gem)
 
     async def create_worker(self, boss: GemConfig, name: str) -> GemConfig:
         """Make one of a gem's workers, named as the gem named it.
@@ -502,6 +515,17 @@ class GemEntityClass:
             if worker.boss is not None
         ]
 
+    async def gem_named(self, name: str) -> GemConfig | None:
+        """The gem of that name, whatever its case, if there is one. A worker is not one,
+        nor a deleted gem: its name is free."""
+        return next((gem for gem in await self.list_all() if _same_name(gem.name, name)), None)
+
+    async def _check_name_free(self, gem: GemConfig) -> None:
+        """Raise `ConflictError` if a gem other than this one has its name."""
+        named = await self.gem_named(gem.name)
+        if named is not None and named.id != gem.id:
+            raise ConflictError(f"There is a gem called {named.name} already")
+
     async def worker_named(self, boss_id: str, name: str) -> GemConfig | None:
         """The gem's worker of that name, whatever its case, if it has one."""
         return next(
@@ -520,7 +544,14 @@ class GemEntityClass:
         """Change only the fields given. `updated_at` moves even when nothing else does.
 
         Instructions are stored as they are sent: blank ones mean the user removed them.
+        Raises `ConflictError` for a name another gem has, or another worker of its boss.
         """
+        if "name" in changes:
+            async with self._naming:
+                return await self._update(gem_id, changes)
+        return await self._update(gem_id, changes)
+
+    async def _update(self, gem_id: str, changes: Mapping[str, Any]) -> GemConfig:
         if unknown := set(changes) - _EDITABLE:
             raise ValueError(f"These fields of a gem cannot be changed: {sorted(unknown)}")
         if "tools" in changes:
@@ -546,6 +577,9 @@ class GemEntityClass:
                 "updated_at": datetime.now(UTC),
             }
         )
+        # Only a new name is checked: a save that keeps it never fails for it.
+        if current.boss is None and not _same_name(current.name, updated.name):
+            await self._check_name_free(updated)
         # The whole config is written, not just the changed fields. A config read in an
         # older shape is then stored in the current one, never half of each.
         document = updated.model_dump(by_alias=True, exclude={"id"})
