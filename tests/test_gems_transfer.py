@@ -263,6 +263,32 @@ async def test_an_id_in_the_database_already_refuses_the_whole_import() -> None:
     assert target.collections == before
 
 
+async def test_a_gem_that_would_take_a_name_another_gem_has_refuses_the_import() -> None:
+    # No two gems have one name, whatever its case. A deleted gem's name is free, and a
+    # worker's is only its boss's business.
+    world = _World()
+    gone = {**_config("Gone"), "deleted_at": _AT}
+    world.source.collections["Gems"] += [gone, {**_config("Twin"), "deleted_at": _AT}]
+    world.source.collections["Gems"] += [_config("twin"), _config("TWIN")]
+    data = await _export(world, [])
+    target = _DocDB()
+    target.collections["Gems"] = [
+        _config("boss"),
+        {**_config("Other"), "deleted_at": _AT},
+        _config("Gone"),
+        _config("reader", ObjectId()),
+    ]
+
+    with pytest.raises(Refused) as refused:
+        await import_gems(_db(target), data, dry_run=False)
+
+    assert refused.value.problems == [
+        "There is a gem called boss in the database already",
+        "The file has more than one gem called twin",
+    ]
+    assert len(target.collections["Gems"]) == 4
+
+
 async def test_a_dry_run_writes_nothing() -> None:
     world = _World()
     data = await _export(world, [])
