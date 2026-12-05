@@ -12,7 +12,7 @@ it. It is in [`app/entities/gem_ent.py`](../app/entities/gem_ent.py).
 | Field | Meaning |
 | --- | --- |
 | `version` | the version of the config's shape, 5 today. Every stored config carries it |
-| `name` | what the gem is called: required, trimmed, at most 100 characters |
+| `name` | what the gem is called: required, trimmed, at most 100 characters. No other gem has it, whatever its case (a deleted gem aside): another gem's name is a 409 when a gem is made or renamed. A save that keeps a gem's name never fails for it |
 | `description` | one line on what the gem is for, shown under its name. The model is not told it. May be empty; at most 200 characters |
 | `image` | the gem's picture, as one value the backend does not read: today the app's built-in face and colour, later perhaps the address of a picture. Null for none; at most 500 characters |
 | `instructions` | plain text saying who the gem is and how it behaves. A gem made with none, or blank ones, is given the default instructions: how to talk in a call and how to write. After that they are stored as they are sent, so blank means the user removed them. At most 20,000 characters |
@@ -124,8 +124,9 @@ uv run python -m scripts.gems import gems.json --db other        # into another 
   A gem moved to another machine has no watches there, and may use none of its
   connections until the user opens them to it.
 - **An import is all or nothing.** It refuses, writing nothing, if any gem or worker in
-  the file is in the database already or has log entries there, and says which. So one
-  file cannot be imported twice into the same database. It writes the logs first, then
+  the file is in the database already or has log entries there, or if a gem of the file
+  that is not deleted has the name of a gem in the database, or of another in the file,
+  and says which. So one file cannot be imported twice into the same database. It writes the logs first, then
   the configs, and takes out what it wrote if a write fails part-way, or the import is
   interrupted (Ctrl-C). If that fails too, it names every gem and worker of the file
   whose config and log entries may be left, to delete by hand.
@@ -152,11 +153,11 @@ uv run python -m scripts.gems import gems.json --db other        # into another 
 
 | Route | Does |
 | --- | --- |
-| `POST /v1/gems` | makes a gem (201) |
+| `POST /v1/gems` | makes a gem (201). Another gem's name is a 409 |
 | `GET /v1/gems` | lists them in the order they were made. Changing a gem does not move it. A worker is not listed, nor a deleted gem |
 | `GET /v1/gems/deleted` | lists the deleted gems, the latest deleted first. A worker is not listed |
 | `GET /v1/gems/{gem_id}` | one gem, deleted or not |
-| `PATCH /v1/gems/{gem_id}` | changes only the fields sent. Only `model`, `image` and `voice` may be null |
+| `PATCH /v1/gems/{gem_id}` | changes only the fields sent. Only `model`, `image` and `voice` may be null. A new name that another gem has is a 409 |
 | `DELETE /v1/gems/{gem_id}` | deletes it (204), and its workers with it, and keeps them with their logs (see [Deleting a gem](#deleting-a-gem)) |
 | `GET /v1/gems/{gem_id}/workers` | its workers, the newest first (see [the contract](chat-contract.md#workers)). Every route here works with a worker's id. A worker's name is its own among its boss's workers: a save that takes another's is a 409 |
 | `GET /v1/gems/{gem_id}/chat` | its conversation so far, calls included |

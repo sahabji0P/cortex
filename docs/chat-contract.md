@@ -17,7 +17,11 @@ The names of the routes (`/v1/link`, `/v1/darbar`) are working names.
   only, and not those deleted: a worker is listed by its gem's
   `GET /v1/gems/{gem_id}/workers`, and every other route of a gem works with a worker's
   id (see [Workers](#workers)). A deleted gem is kept, with its log, and listed by
-  `GET /v1/gems/deleted` (see [A deleted gem](#a-deleted-gem)). A gem made with
+  `GET /v1/gems/deleted` (see [A deleted gem](#a-deleted-gem)). No two gems have one
+  name, whatever its case: a `POST /v1/gems`, or a `PATCH` that renames a gem, with
+  another gem's name is a 409, `{"code": "conflict", "message": "There is a gem called
+  {name} already"}`. A deleted gem's name is free, and a worker's is its own among its
+  gem's workers. A gem made with
   `instructions` blank or left out is given the default instructions, which come back in
   the answer; a change stores `instructions` as sent, so blank means none.
 - A gem's log, everything that happened with it: `GET /v1/gems/{gem_id}/log` (see
