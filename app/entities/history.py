@@ -2,11 +2,26 @@
 What joins a gem's history, by the same rules in a call and in writing.
 
 Everything is added to the history once it is final, and nothing in it is changed
-afterwards (see docs/architecture.md, "What a gem remembers"). What the user says is
-added when they have said it, as an item of its own (`said`): said again before a reply
-got through, it is one more user item, and the next reply answers both. In a call,
-speech recognition often splits one sentence in two, and the model reads the halves
-together.
+afterwards. The history is what the model is sent on every request, the same in a call
+and in writing. Nothing is stored at the provider. Its rules:
+
+1. It holds what was delivered, not what was generated. A reply joins it once it was
+   heard or read in full, or cut off: then it is the words that got through, ending in
+   "…". A reply cut before any of it got through leaves no reply.
+2. Every tool call keeps a valid result. An interruption does not stop a call: it gets a
+   placeholder, and the real result is added later as a stub call and its result
+   (`late_results.py`). A result waiting when the user's turn ends goes in ahead of it.
+3. Nothing the model was sent is changed afterwards, so each request starts with the whole
+   of the one before and the prompt cache holds. Only at a cold start are long old tool
+   results sent expired, never what is stored (`cold_start.py`).
+4. When the user asks, everything is sent summed up: a summary of ours, then only what
+   was remembered after it (`compaction.py`). A worker is also summed up when its gem
+   asks, or past its line.
+
+What the user says is added when they have said it, as an item of its own (`said`):
+said again before a reply got through, it is one more user item, and the next reply
+answers both. In a call, speech recognition often splits one sentence in two, and the
+model reads the halves together.
 
 Late results (see `late_results.py`) are added after everything else, as stub calls
 with their results (`told`). When the user's turn ends while results wait, they are
@@ -24,8 +39,8 @@ tool call showed, and what a call's result stands for.
 A line of ours says when a call starts and when it ends (`mode_line`), and another gives
 the date and the time (`time_line`, `time_due`), outside the instructions so a prompt
 cache holds. Both are written only when the next turn needs them, and stored like
-everything else. When each is written: docs/chat-contract.md ("The time") and the
-table in docs/voice-spec.md ("What the server writes into the history").
+everything else. When each is written: docs/chat-contract.md ("The time"), and
+`mode_line` and `time_due`.
 """
 
 import html
