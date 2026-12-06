@@ -106,7 +106,7 @@ told the worker changed.
 When a task ends, its boss is told what came of it as an event, through the sink every
 watch hands its events to ([`events_ent.py`](../app/entities/events_ent.py)). So it
 never cuts a reply, waits for the boss's next turn, and wakes a quiet boss, in writing or
-in a call (see [the architecture](architecture.md#one-conversation)).
+in a call (see the architecture).
 
 | How it ended | The boss is told |
 | --- | --- |
