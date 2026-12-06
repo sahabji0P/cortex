@@ -2,7 +2,7 @@
 MCP events: the kinds of event a gem's connections serve, and running a watch on one.
 
 The connections' side of a watch (`McpEvents` in `gem_event.py`). Which delivery runs
-it, its cursors, its retries and when it stops are in docs/connections.md ("Events").
+it, its cursors, its retries and when it stops are in `McpEventsEntityClass` below.
 """
 
 import asyncio

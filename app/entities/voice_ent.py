@@ -13,8 +13,8 @@ cuts the one in progress, model and speech. The reply's loop is `loop.py`: speec
 surface it is delivered on. Speech is made faster than it plays, so a reply joins the
 history only once it was heard in full or cut off, as the words heard ending in "…".
 A late tool result or an event never cuts a reply: it waits for the next quiet moment,
-or goes in ahead of the user's next turn. All of it in full, and why:
-docs/voice-spec.md.
+or goes in ahead of the user's next turn. The history's rules are in
+`history.py`.
 """
 
 import asyncio

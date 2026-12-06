@@ -467,8 +467,8 @@ class ConversationEntityClass:
 
     async def log_sent(self, gem_id: str, seq: int) -> dict[str, Any]:
         """Everything the request written down as entry `seq` was sent, with the model,
-        instructions and tools in force, rebuilt from the log (see docs/observability.md,
-        "A request holds a count, not a copy").
+        instructions and tools in force, rebuilt from the log (docs/chat-contract.md,
+        "A gem's log").
 
         `exact` is False if the items do not come to the count the request wrote down:
         an entry before it was lost. Raises `NotFoundError` if `seq` is not a request of

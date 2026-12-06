@@ -8,7 +8,7 @@ was shown, and the list stays the same from one request to the next, for the pro
 cache. Who may use a connection is said on it, and checked when a reply or a call
 starts and again at each tool call. A server lets us in by a header, or by a sign-in in
 the browser (`begin_sign_in`, `finish_sign_in`) whose pass is renewed without the user
-and never leaves this backend. All of it in full: docs/connections.md.
+and never leaves this backend.
 """
 
 import asyncio

@@ -1,7 +1,6 @@
 """
-How a provider's models are reached, and the proxy's ChatGPT account (see "OpenAI through
-a ChatGPT login" in `docs/models.md`). Only OpenAI has a choice: straight with the API
-key, or through a proxy.
+How a provider's models are reached, and the proxy's ChatGPT account. Only OpenAI has a
+choice: straight with the API key, or through a proxy.
 
 The user's choice is one document in the `Providers` collection. It is put back on the
 adapter when the backend starts, unless that way is no longer set up.

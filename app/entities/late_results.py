@@ -3,7 +3,7 @@ Late results: tool calls that outlive the reply that made them, the same in a ca
 writing.
 
 What the model sees in each case, from the placeholder to the stub that carries the late
-result, is the spec's ("Tool calls under interruption" in `docs/voice-spec.md`).
+result, is made by `history.stubs` and `history.told`, and rule 2 in `history.py`.
 
 A gem holds one `LateResults`, whether its calls were made in a call or in writing (see
 `conversation_ent.py`). What is the call's or chat's own is when a waiting result is
