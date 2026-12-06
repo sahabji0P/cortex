@@ -67,3 +67,11 @@ What "delete" means for the losing text:
 
 Which docs each run opened (from the transcripts, not the system prompt), tokens and cost
 per run, and where a condition's text helped or hurt.
+
+## Amendment 1 (2026-12-06, 02:20 IST, before any run was graded)
+
+All 18 first runs ended on the account's usage limit (HTTP 429 `usage_limit_reached`):
+6 after about 3 minutes, 12 at their first request. That is the harness failing, in
+every condition alike, not a subject's outcome, so all 18 are void and none was graded.
+They are run again from fresh copies. "No re-runs" stands for a subject's own crash or
+timeout.
