@@ -73,7 +73,7 @@ open when it begins, and made and stored even with none. It begins with `chat.ta
    waited for.
 3. The worker's next request is built as any gem's is, and its turn's number is taken.
    The boss's log gets `worker.sent`, naming that turn, and the turn opens `by` `boss`,
-   naming that entry (see [Observability](observability.md#who-caused-what)).
+   naming that entry (see Observability).
 4. The task is the message the turn answers: a user message whose source is `boss`. It
    is given the time first, when one is due, in the time zone the app last sent the boss.
    That zone is kept in memory only: after a restart, until the app sends it again, the

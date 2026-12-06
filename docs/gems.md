@@ -164,7 +164,7 @@ uv run python -m scripts.gems import gems.json --db other        # into another 
 | `POST /v1/gems/{gem_id}/reset` | resets it (204): it starts again, knowing nothing from before. Its config and its log stay. 409 while it is in a call (see [the contract](chat-contract.md#post-v1gemsgem_idreset)) |
 | `POST /v1/gems/{gem_id}/compact` | compacts its conversation now, as only the user does for a gem (a worker is also compacted before a task: see [Workers](workers.md#compacting-a-worker)): everything it remembers so far is sent as a summary from then on (200, with `summary` and `through`). 409 in a call or with nothing to compact, 502 if the summary could not be written, 500 if it could not be stored (see [the contract](chat-contract.md#post-v1gemsgem_idcompact)) |
 | `GET /v1/gems/{gem_id}/context` | where its context stands: its estimated size, when its cache expires, when to offer a compaction, and what keeping the conversation and compacting it would cost (see [the contract](chat-contract.md#get-v1gemsgem_idcontext)) |
-| `GET /v1/gems/{gem_id}/log` | its log (see [Observability](observability.md)) |
+| `GET /v1/gems/{gem_id}/log` | its log (see Observability) |
 
 The Darbar text is read and set at `/v1/darbar` (see
 [the contract](chat-contract.md#the-darbar-text-v1darbar)). Ids go out as strings, and a

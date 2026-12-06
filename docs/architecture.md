@@ -255,4 +255,4 @@ delivers (`delivers`). The fields are in
 Everything that happens with a gem is written down in one list, in order: what it
 remembers, and every turn, request, tool call and change in between. What the gem
 remembers is those entries. The log is the base for anything that looks at what a gem
-did, and has a page of its own: [Observability](observability.md).
+did, and has a page of its own: Observability.

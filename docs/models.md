@@ -150,7 +150,7 @@ same tool either way, and what a search returns never names the service behind i
   ([measured](voice-spec.md#measured-in-live-runs)).
 - **If that fails** (an error, no answer, or 20 seconds gone), Parallel's search is used,
   and the failure is written to the backend's log as a warning. Each try is written to
-  the gem's log as it ends (`search.ran`, see [Observability](observability.md)): which
+  the gem's log as it ends (`search.ran`, see Observability): which
   service ran it, how it went, why it failed, and what it cost ([Cost](#cost)), so a
   fallback shows as two.
 - **On an Anthropic model** a search is always Parallel's.
@@ -176,7 +176,7 @@ which is kept by hand and dated.
 - **To change a price**, change it in the table and move `PRICED` on.
 
 A request's tokens and cost are written to the gem's log
-([Observability](observability.md)). Speech is not costed yet.
+(Observability). Speech is not costed yet.
 
 A web search is costed by each try (`search.ran`), from the same table, dated the same:
 

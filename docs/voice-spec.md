@@ -358,7 +358,7 @@ words in the call (and with a tool result before it, if the written part ended i
   call's opening and close, each reply's turn, each request and each tool call are
   written to the gem's log as they happen, and the log keeps its promises in a call
   too: it adds nothing to the wait for a reply's first word, and the model is sent the
-  same without it ([Observability](observability.md#what-it-promises)).
+  same without it (Observability).
 
 ## The instructions
 
@@ -603,7 +603,7 @@ measurements, not guarantees. All but scenario 17 and the deferred tools were ru
   a gem keeps to its call rules in a call and its writing rules in writing is to be
   tried out.
 - **The log does not show all of a call yet**
-  ([what it leaves out](observability.md#what-it-does-not-show-yet)): listening and
+  (what it leaves out): listening and
   speaking above all. For a reply cut while the model was still producing, Anthropic
   says what it read at the start of the reply, which could be kept; whether OpenAI says
   anything before the end is to be checked.
