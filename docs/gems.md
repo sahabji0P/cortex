@@ -21,7 +21,7 @@ it. It is in [`app/entities/gem_ent.py`](../app/entities/gem_ent.py).
 | `tools` | the names of the built-in tools it may use, no name twice. Default `["web_search"]`, the only one there is today. Any other name is refused when a gem is made or changed. A connection's tools are not named here: who may use them is said on the connection (see Connections) |
 | `voice` | the voice its replies are spoken in, as the app names it. Null for none chosen; at most 100 characters. Kept, but a call does not use it yet |
 | `speech_speed` | how fast it is spoken, 0.5 to 2.0. Default 1.0. Kept, but a call does not use it yet |
-| `boss` | for a worker, the id of the gem it works for; null for a gem. Set when its boss makes it, and never changed: a save that names it leaves it out (see [Workers](workers.md)) |
+| `boss` | for a worker, the id of the gem it works for; null for a gem. Set when its boss makes it, and never changed: a save that names it leaves it out (see Workers) |
 | `deleted_at` | when the gem was deleted; null for one that is not. Set by a delete, and never by a save (see [Deleting a gem](#deleting-a-gem)) |
 
 A gem is offered `web_search` only if its `tools` name it and it can run: on an OpenAI
@@ -64,7 +64,7 @@ least to what changes most:
    `<note>` tags.
 
 A worker is told no Darbar text: only "You are {name}." and its own instructions, which
-start as the worker instructions (see [Workers](workers.md)).
+start as the worker instructions (see Workers).
 
 The order keeps the start of every request the same for as long as possible, which is
 what a prompt cache needs. **Nothing in it changes by itself**: the instructions change
@@ -162,7 +162,7 @@ uv run python -m scripts.gems import gems.json --db other        # into another 
 | `GET /v1/gems/{gem_id}/workers` | its workers, the newest first (see [the contract](chat-contract.md#workers)). Every route here works with a worker's id. A worker's name is its own among its boss's workers: a save that takes another's is a 409 |
 | `GET /v1/gems/{gem_id}/chat` | its conversation so far, calls included |
 | `POST /v1/gems/{gem_id}/reset` | resets it (204): it starts again, knowing nothing from before. Its config and its log stay. 409 while it is in a call (see [the contract](chat-contract.md#post-v1gemsgem_idreset)) |
-| `POST /v1/gems/{gem_id}/compact` | compacts its conversation now, as only the user does for a gem (a worker is also compacted before a task: see [Workers](workers.md#compacting-a-worker)): everything it remembers so far is sent as a summary from then on (200, with `summary` and `through`). 409 in a call or with nothing to compact, 502 if the summary could not be written, 500 if it could not be stored (see [the contract](chat-contract.md#post-v1gemsgem_idcompact)) |
+| `POST /v1/gems/{gem_id}/compact` | compacts its conversation now, as only the user does for a gem (a worker is also compacted before a task: see Workers): everything it remembers so far is sent as a summary from then on (200, with `summary` and `through`). 409 in a call or with nothing to compact, 502 if the summary could not be written, 500 if it could not be stored (see [the contract](chat-contract.md#post-v1gemsgem_idcompact)) |
 | `GET /v1/gems/{gem_id}/context` | where its context stands: its estimated size, when its cache expires, when to offer a compaction, and what keeping the conversation and compacting it would cost (see [the contract](chat-contract.md#get-v1gemsgem_idcontext)) |
 | `GET /v1/gems/{gem_id}/log` | its log (see Observability) |
 
