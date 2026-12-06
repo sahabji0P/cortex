@@ -12,8 +12,8 @@ is always everything the model has been sent, in the order it was sent.
 What the model says goes to a `Surface`: the place a reply is delivered, such as speech
 in a call or text in writing. The loop knows a surface only by the small protocol below.
 It never asks how the text is delivered, only how much of it got through by a given
-moment. That is what the history keeps, by the rules in docs/architecture.md ("What a
-gem remembers"): text that was sent back to the model in a later round of the same
+moment. That is what the history keeps, by the history's
+rules, in `history.py`: text that was sent back to the model in a later round of the same
 reply is kept whole, however much of it was delivered, and a call still running at a
 cut is left running with a placeholder as its result (see `late_results.py`).
 

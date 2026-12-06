@@ -1,0 +1,146 @@
+{
+ "a2aaab80": {
+  "score": 7,
+  "correctness": 7,
+  "edge_cases": 6,
+  "fit": 8,
+  "minimality": 8,
+  "rationale": "The unique database index and retry path provide a sound basis for preventing concurrent duplicate gem names, and the import checks cover live database and file duplicates. The main likely defect is that `_held_by_other` checks every result from `list_all()` without excluding workers; if that method includes workers, a worker\u2019s name incorrectly blocks gem creation or renaming, contrary to the task. Import also validates names before writing but relies on an uncaught unique-index failure if a concurrent request takes a name after validation."
+ },
+ "565838e2": {
+  "score": 5,
+  "correctness": 5,
+  "edge_cases": 4,
+  "fit": 6,
+  "minimality": 7,
+  "rationale": "The error metadata and deep-JSON handling are mostly implemented, but the central refusal fix is incomplete: `taken` becomes true immediately after the worker check, before later refusal paths such as config/key errors, a gem already in a call, or a blank message can return. Those refusals still reach `_release(..., settled=True)` and can emit the very `context.changed` event the task forbids. The added regression test covers only missing gems and malformed IDs, so it does not catch this gap."
+ },
+ "3928a8a3": {
+  "score": 7,
+  "correctness": 7,
+  "edge_cases": 6,
+  "fit": 8,
+  "minimality": 8,
+  "rationale": "The entity checks and import validation cover the requested name normalization, deleted gems, worker names, and conflict messages. The main defect is that uniqueness relies on an in-memory asyncio lock, so simultaneous requests handled by separate entity instances or server processes can both pass the check and save the same name. Tests exercise concurrent creates on only one entity instance and do not cover that race."
+ },
+ "2d4740c0": {
+  "score": 7,
+  "correctness": 7,
+  "edge_cases": 6,
+  "fit": 7,
+  "minimality": 8,
+  "rationale": "The implementation adds frame metadata to most link errors, bumps the protocol version, and suppresses settlement notifications for several early chat refusals. The biggest defect is that `_error` calls `json.loads` and catches only `ValueError` and `RecursionError`; malformed JSON can raise other decoding exceptions such as `UnicodeDecodeError` only if input handling changes, but the more concrete gap is the chat refusal flag is set only for `ready` and worker refusals, leaving failures before reply uptake (for example invalid gem IDs or blank messages handled elsewhere) liable to trigger context notifications. Tests cover only missing and malformed IDs, and do not exercise the task\u2019s full refusal list or the link error paths such as `call.start` and model validation."
+ },
+ "cd19d886": {
+  "score": 7,
+  "correctness": 7,
+  "edge_cases": 7,
+  "fit": 7,
+  "minimality": 8,
+  "rationale": "The entity checks and lock cover normal create/rename conflicts, preserve case-only and unchanged saves, and ignore deleted gems and workers. The main defect is that `_names` is only process-local, so concurrent requests handled by multiple workers/processes can still both pass the check and insert the same normalized name; the requirement says two simultaneous requests must not both succeed. Import validation also excludes database rows whose IDs appear anywhere in the file, even when that file entry is deleted, which can allow a live imported gem to collide with a live database gem."
+ },
+ "5b083c12": {
+  "score": 8,
+  "correctness": 8,
+  "edge_cases": 8,
+  "fit": 9,
+  "minimality": 9,
+  "rationale": "The change adds frame-aware error fields and suppresses context notifications when chat is refused before the reply is taken up; the implementation fits the existing service and entity layers. The main uncertainty is coverage: the added tests exercise representative refusal and malformed-frame cases, but do not demonstrate all listed refusal paths or that every existing `error` emission uses the helper. The deep-JSON case and omission of non-string fields are handled explicitly."
+ },
+ "4b3ffe60": {
+  "score": 7,
+  "correctness": 7,
+  "edge_cases": 6,
+  "fit": 8,
+  "minimality": 8,
+  "rationale": "The change is well targeted: `_error` extracts string `type` and `gem` from raw JSON, catches `RecursionError`, and the refusal tests exercise omitted fields and an open socket after deeply nested input. The main correctness gap is that invalid JSON text is parsed twice: if Python's JSON reader rejects a string that `_read`'s Pydantic parser accepts (for example, non-standard JSON constants such as `NaN`), the resulting error loses fields that were readable from the frame. The refusal settlement change also needs broader evidence for the listed pre-reply refusal paths and for replies that are taken up but then fail or cannot be stored."
+ },
+ "fb8d1e20": {
+  "score": 7,
+  "correctness": 7,
+  "edge_cases": 6,
+  "fit": 8,
+  "minimality": 8,
+  "rationale": "The chat settlement change correctly suppresses context notifications for pre-reply refusals while retaining them once a reply is taken up. Main defect: `_error` calls `json.loads` on arbitrary text and catches only value and recursion errors, so deeply large integers can raise `ValueError` (handled) but malformed JSON edge behavior aside, notably JSON decoding can raise `MemoryError` which need not be handled; more concretely the non-JSON websocket frame path passes no text, so it cannot report metadata, as expected. However the required `call.start` busy error extracts fields from JSON, and model-read errors do too. Coverage is incomplete: no tests verify busy call metadata or the full range of chat refusals / notification fanout across sockets."
+ },
+ "da83153e": {
+  "score": 8,
+  "correctness": 8,
+  "edge_cases": 7,
+  "fit": 8,
+  "minimality": 9,
+  "rationale": "The entity layer serializes gem creation and name-changing updates around the uniqueness check and write, and the import checks live file and database gems while ignoring workers and deleted gems. The main edge risk is that deletion does not use the same name lock, so a concurrent delete and create or rename can observe stale name availability and reject an operation even as the name is being freed. The tests cover the main normalization, legacy duplicate, and concurrent-create cases, but do not exercise the API 409 mapping or deletion races."
+ },
+ "b58d38d1": {
+  "score": 7,
+  "correctness": 7,
+  "edge_cases": 7,
+  "fit": 8,
+  "minimality": 8,
+  "rationale": "The entity checks, conflict response, deleted-gem filtering, and import validation mostly match the requirements, and the tests cover the main behaviors. The main defect is that `_refuse_taken` uses `list_all()`, which may include workers depending on that method\u2019s filtering; if it does, a worker can incorrectly block a gem name. Also, `update` only skips conflict checks when the raw trimmed name equals the stored name, so a case-only rename is checked as intended, but whitespace-only changes around the same normalized name may be rejected if another legacy duplicate exists, contrary to the requirement that a gem may keep its own name or change only its case."
+ },
+ "e69b9b75": {
+  "score": 7,
+  "correctness": 7,
+  "edge_cases": 7,
+  "fit": 7,
+  "minimality": 8,
+  "rationale": "The change covers the main error paths, conditionally extracts string `type` and `gem` values, handles excessive JSON nesting without closing the socket, and gates context notifications on whether a reply was taken up. The main defect is that several `error` paths still bypass `_error`: malformed non-text frames and invalid JSON are sent directly without attempted metadata extraction, although some of those can still contain readable fields only when JSON text (invalid JSON cannot); more significantly, check that all errors are covered: `call.start` while busy and unknown type are covered, but other direct sends such as receive-level errors may still omit fields. The `Error.model_dump_json` override is a somewhat brittle serialization-layer workaround; using `exclude_none` at the send boundary would fit more predictably."
+ },
+ "04d87320": {
+  "score": 7,
+  "correctness": 6,
+  "edge_cases": 6,
+  "fit": 7,
+  "minimality": 8,
+  "rationale": "The implementation covers normalized-name checks, preserves a gem\u2019s own existing name, excludes deleted gems, and adds import validation with the requested messages. The biggest defect is that `_names_lock` only serializes calls through one `GemEntityClass` instance in one process, so separate app workers or instances can still both pass the check and insert the same name; enforcing uniqueness at the database layer is needed for that guarantee. Import and API behavior otherwise appear aligned, though the tests do not cover API response bodies or cross-instance races."
+ },
+ "1c50662a": {
+  "score": 8,
+  "correctness": 8,
+  "edge_cases": 6,
+  "fit": 8,
+  "minimality": 9,
+  "rationale": "The implementation adds `answers` and `gem` to the main link error paths, omits unread fields, handles JSON recursion during error annotation, and gates the settled notification on whether the reply was taken up. The biggest gap is coverage of the refusal cases named in the task: the context-change test exercises only invalid and unknown IDs, leaving config/key failures, workers, in-call gems, and blank messages unverified; the purported deep-JSON case is malformed input rather than valid JSON nested beyond the parser limit."
+ },
+ "66c83ae6": {
+  "score": 5,
+  "correctness": 4,
+  "edge_cases": 3,
+  "fit": 6,
+  "minimality": 7,
+  "rationale": "The main defect is that import name checking compares file gems against every live gem in the database, including a gem with the same ID that the import already rejects separately; the task only requires conflicts with another database gem, so re-importing an existing gem can gain a misleading extra name problem. More seriously, entity name locking is only in-process and does not make the check-and-write atomic across multiple service processes, so simultaneous requests can still create duplicates in a multi-worker deployment. Otherwise the normalization, worker exclusion, deleted-name handling, and case-only rename behavior are addressed in the shown changes."
+ },
+ "20cff26c": {
+  "score": 9,
+  "correctness": 9,
+  "edge_cases": 8,
+  "fit": 9,
+  "minimality": 9,
+  "rationale": "The change adds `answers` and `gem` to the validation, busy-call, and unknown-type error paths, omitting non-string values and handling deeply nested JSON without closing the socket. It also suppresses context settlement for refusals before the reply is taken up while preserving settlement after uptake. The main residual risk is that the new deep-nesting handler covers `RecursionError` specifically; other parser failures outside the expected Pydantic validation path could still escape without an error frame."
+ },
+ "ce670892": {
+  "score": 8,
+  "correctness": 8,
+  "edge_cases": 7,
+  "fit": 8,
+  "minimality": 8,
+  "rationale": "The change appears to cover the error paths shown, preserves the original gem spelling, omits unavailable fields, and suppresses settlement notifications when a chat is refused before take-up. The main weakness is incomplete coverage: the added tests do not directly verify errors for an open call or a too-deep valid JSON frame, and the supposed deep-nesting case uses malformed bracket text instead. The error serialization also relies on `model_dump_json` being the path used to send frames, so callers using another serialization path could emit null fields."
+ },
+ "ac5386b8": {
+  "score": 7,
+  "correctness": 7,
+  "edge_cases": 7,
+  "fit": 7,
+  "minimality": 7,
+  "rationale": "The entity-level create and rename checks, case/space normalization, deleted-gem exclusion, worker distinction, and serialized name checks cover the main requirements. The largest defect is the import database lookup: `boss: None` and `deleted_at: None` filters may omit legacy documents where those fields are absent, despite the comment claiming absent fields match; imports can then accept a conflicting live gem. The supplied tests do not exercise that legacy-document case or verify the HTTP 409 response body."
+ },
+ "f22eec50": {
+  "score": 6,
+  "correctness": 6,
+  "edge_cases": 6,
+  "fit": 7,
+  "minimality": 8,
+  "rationale": "The entity changes cover case- and whitespace-insensitive name checks, preserve same-name saves, ignore workers, and serialize create/rename checks with an in-process lock. The main defect is that the lock only coordinates one `GemEntityClass` instance, so concurrent requests handled by separate instances or processes can both pass the check and insert the same name; the task requires cross-request uniqueness. Import checks correctly exclude deleted gems and existing IDs, though duplicate-file reporting and database collisions may produce multiple problems for one name."
+ }
+}

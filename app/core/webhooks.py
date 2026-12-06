@@ -1,9 +1,9 @@
 """
 Webhook secrets and signatures, as the open Standard Webhooks scheme makes them.
 
-The headers and what is signed are in docs/watches.md ("Signing"). Which key a signature
-is made with is the caller's: a connection's server signs with the bytes of its `whsec_`
-secret, a plain webhook with whatever its secret stands for.
+The headers and what is signed are in `standard_webhook_id` and what follows it. Which
+key a signature is made with is the caller's: a connection's server signs with the bytes
+of its `whsec_` secret, a plain webhook with whatever its secret stands for.
 """
 
 import base64

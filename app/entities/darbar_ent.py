@@ -1,5 +1,5 @@
 """
-The Darbar text: what every gem is told first (see "The Darbar text" in `docs/gems.md`).
+The Darbar text: what every gem is told first.
 
 It is one document in the `Darbar` collection. When there is none, the built-in text in
 `instructions.py` is used, so going back to it is deleting the document.

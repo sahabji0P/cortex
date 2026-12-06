@@ -12,8 +12,8 @@ unless `--db` names another on the same server:
 A gem comes with its workers and every entry of their logs, exactly as stored and with
 their ids. Every gem means the deleted ones too, with their `deleted_at`: a backup keeps
 everything, and a deleted gem is imported deleted. What is copied and what is not, what
-an import refuses, and what a backend running on the database sees: docs/gems.md,
-"Backing up and moving gems".
+an import refuses, and what a backend running on the database sees:
+the functions below.
 """
 
 import argparse
@@ -195,7 +195,7 @@ async def import_gems(docdb: DocDBAdapterClass, data: Document, *, dry_run: bool
 
 async def _names_taken(docdb: DocDBAdapterClass, gems: Sequence[Document]) -> list[str]:
     """Why the file's gems cannot come in by their names: no two gems have one name, a
-    deleted gem aside (see docs/gems.md). A worker's name is its boss's business."""
+    deleted gem aside. A worker's name is its boss's business."""
     coming = [gem for gem in gems if gem.get("deleted_at") is None]
     ids = {gem["_id"] for gem in gems}
     held = {
@@ -293,7 +293,7 @@ async def _main(argv: Sequence[str]) -> int:
         description=(
             "Export gems with their workers and logs, or import them. Connections and "
             "watches are not exported. Import writes nothing if any gem in the file is in "
-            "the database already. See docs/gems.md."
+            "the database already."
         ),
     )
     commands = parser.add_subparsers(dest="command", required=True)
@@ -320,7 +320,7 @@ async def _main(argv: Sequence[str]) -> int:
             "any of them is in the database already, a deleted gem too. A deleted gem comes "
             "in deleted. A backend running on the database "
             "need not stop, but reads the events waiting for a gem, and tells a gem of a "
-            "worker's lost task, only when it starts. See docs/gems.md."
+            "worker's lost task, only when it starts."
         ),
     )
     importing.add_argument("file", type=Path)

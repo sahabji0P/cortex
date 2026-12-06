@@ -3,8 +3,8 @@ Chat entity: written chat with the gems, one reply at a time for each gem.
 
 The database is the truth, not the connection: every reply is made by the shared loop
 (see `written_ent.py`) from the gem's config, the Darbar text and its conversation as
-they are stored now, and what was delivered is added back (see docs/architecture.md,
-"One conversation"). What is kept in memory, the reply in progress and the calls still
+they are stored now, and what was delivered is added back (see
+`history.py`). What is kept in memory, the reply in progress and the calls still
 running, is in `conversation_ent.py`. While a call holds the gem, a message gets
 `chat.error`.
 

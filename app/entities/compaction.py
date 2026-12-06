@@ -25,7 +25,7 @@ sent the items its next request would be, then `END`, which asks nothing: the jo
 the instructions and `SCHEMA` alone. The code writes the summary from the fields
 (`written`), with identifiers and the user's words copied exactly from the part it
 replaces. That reads the whole of it, so it runs off the event loop (see
-`compaction_ent.py`). Rule 4 of docs/architecture.md says the rest.
+`compaction_ent.py`). Rule 4 in `history.py` says the rest.
 """
 
 import json

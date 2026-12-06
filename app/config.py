@@ -32,7 +32,7 @@ class Settings(BaseSettings):
     # The public https address of this backend, such as a tunnel to the user's Mac, with
     # no path. A watch's webhook is posted to `{public_url}/v1/hooks/{token}`, so it has
     # to be reachable from where the events come from. The tunnel should let through only
-    # `/v1/hooks/` (see `docs/watches.md`). Empty = no watch can be given a webhook.
+    # `/v1/hooks/` (`app/routers/hooks`). Empty = no watch can be given a webhook.
     public_url: str = ""
 
     # The model a gem answers with, in a call or in writing, when its config names none:

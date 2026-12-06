@@ -1,7 +1,7 @@
 """
 MCP adapter: the tool servers a gem can be connected to, reached over Streamable HTTP:
 their tools, their events (SEP-3415), their icons, and the steps of their sign-in that
-talk to the outside. What each does is in docs/connections.md.
+talk to the outside.
 
 A client is kept open for each server and shared by every call to it: the protocol's
 newer versions want a tool listed before it is called, and its older ones open with a

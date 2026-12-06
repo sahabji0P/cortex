@@ -4,8 +4,7 @@ and in writing.
 
 An event a watch of the gem's caught (see `gem_event.py`) is written down in the gem's
 log as it comes in (`event.came`), and waits here until an `event.received` delivers it
-at the gem's next turn (see `history.event_told`, and docs/architecture.md, "One
-conversation", for when).
+at the gem's next turn (see `history.event_told`).
 
 A gem holds one `PendingEvents`, whether it is in a call or not (see
 `conversation_ent.py`). What is the call's or chat's own is when the events are told: a

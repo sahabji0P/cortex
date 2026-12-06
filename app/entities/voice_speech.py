@@ -1,6 +1,5 @@
 """
-Speech for the voice entity: saying a reply, and knowing how much of it was heard (see
-"Output path and interruption" in `docs/voice-spec.md`).
+Speech for the voice entity: saying a reply, and knowing how much of it was heard.
 
 What the user heard is worked out from Cartesia's word timings, and from `Playback`: the
 server's picture of the client's speaker, kept by applying the client's own scheduling

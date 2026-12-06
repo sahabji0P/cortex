@@ -1,7 +1,6 @@
 """
 Watches: what a gem watches for (MCP events, webhooks, timers), kept in `Watches`, the
-running of each, the fuse, and the gem's tools for them. What they do is in
-docs/watches.md.
+running of each, the fuse, and the gem's tools for them.
 
 The database is the truth: every change reads the watch again, and writes only the
 fields it owns. What is kept in memory is only what runs, the fuse's count and a

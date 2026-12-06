@@ -63,7 +63,7 @@ Plain HTTP routes save and load gems, connections and settings.
 What a gem remembers follows the same rules in a call and in writing: it holds what was
 delivered, not what the model generated, every tool call keeps a valid result, and
 nothing the model was sent is changed afterwards, so a prompt cache stays valid.
-[Architecture](docs/architecture.md#what-a-gem-remembers) says them in full.
+`app/entities/history.py` says them in full.
 
 ## Observability
 
@@ -100,8 +100,8 @@ seq turn kind               of note
   table kept in the repo. Unknown is null, never zero.
 - **Live**: send `log.watch` on the socket and each entry arrives as it is written.
 
-[Observability](docs/observability.md) has the whole trace, the promises the log keeps,
-what it does not show yet, and how to read it.
+Every kind of entry and its fields are in the contract's
+["A gem's log"](docs/chat-contract.md#a-gems-log).
 
 ## Getting started
 
@@ -129,12 +129,12 @@ Settings are read from the environment, or from `.env`, by
 | `CARTESIA_API_KEY` | calls: speech-to-text and text-to-speech | none |
 | `OPENAI_API_KEY` | the OpenAI models | none |
 | `ANTHROPIC_API_KEY` | the Anthropic models (a Claude API key, from platform.claude.com) | none |
-| `PARALLEL_API_KEY` | the `web_search` tool: always on an Anthropic model, and when OpenAI's own search fails on an OpenAI model ([Models](docs/models.md#web-search)). Without it an Anthropic model is not offered the tool | none |
+| `PARALLEL_API_KEY` | the `web_search` tool: always on an Anthropic model, and when OpenAI's own search fails on an OpenAI model. Without it an Anthropic model is not offered the tool | none |
 | `VOICE_MODEL` | the model of a gem that names none | `6 Luna` |
-| `OPENAI_PROXY_URL`, `OPENAI_PROXY_KEY` | OpenAI through a proxy on a ChatGPT login ([Models](docs/models.md#openai-through-a-chatgpt-login)) | none |
+| `OPENAI_PROXY_URL`, `OPENAI_PROXY_KEY` | OpenAI through a proxy on a ChatGPT login | none |
 | `OPENAI_PROXY_MANAGEMENT_KEY` | changing the proxy's ChatGPT account from the app | none |
 | `BACKEND_URL` | where the browser comes back to after a connection's sign-in | `http://127.0.0.1:8000` |
-| `PUBLIC_URL` | a gem's webhooks: the public https address of this backend, such as a tunnel to the Mac. Expose only `/v1/hooks/` ([Watches](docs/watches.md#exposing-only-the-hooks)) | none: no webhooks |
+| `PUBLIC_URL` | a gem's webhooks: the public https address of this backend, such as a tunnel to the Mac. Expose only `/v1/hooks/` | none: no webhooks |
 | `MONGODB_URL`, `MONGODB_DB_NAME` | the database | `mongodb://localhost:27017`, `cortex` |
 | `ENVIRONMENT`, `DEBUG` | `local`, `staging` or `production`; `DEBUG` opens the API to any web origin | `local`, `true` |
 | `SECRET_KEY` | the secret each MCP event webhook is signed with, which is made from it | see `.env.example` |
@@ -162,17 +162,10 @@ FastAPI also serves its own schema at `/docs` while the backend runs.
 
 | Document | What it covers |
 | --- | --- |
-| [docs/architecture.md](docs/architecture.md) | How the code is layered, the loop, one conversation, and what a gem remembers |
-| [docs/observability.md](docs/observability.md) | A gem's log: what it records, what it answers, what it promises, and how to read or watch it |
-| [docs/gems.md](docs/gems.md) | A gem's config, its versions, what a gem is told (the Darbar text and its instructions), and backing up and moving gems |
-| [docs/models.md](docs/models.md) | The models, how the two providers differ, the ChatGPT proxy, and cost |
-| [docs/connections.md](docs/connections.md) | MCP tool servers: permissions, the copy of their tools, deferred tools, browser sign-in, and watching their events |
-| [docs/watches.md](docs/watches.md) | What wakes a gem: MCP events, webhooks and timers, how each runs, and the fuse against a gem waking itself in a loop |
-| [docs/workers.md](docs/workers.md) | A gem's workers: what one is, the gem's tools for them, how a task runs, is compacted, is stopped and is answered, and what a reset, a delete and a restart do |
 | [docs/chat-contract.md](docs/chat-contract.md) | The contract with the app: every route, frame and field, and the rules for a call's audio |
-| [docs/voice-spec.md](docs/voice-spec.md) | What a call does and what the model is sent, rule by rule, with what was measured live and the known gaps. [voice-context.excalidraw](docs/voice-context.excalidraw) is the same as a picture |
+| [docs/voice-context.excalidraw](docs/voice-context.excalidraw) | A call, as a picture |
 | [docs/darbar-notes.md](docs/darbar-notes.md) | The plan: the project's words, what is decided, what comes next, what is put off |
-| [AGENTS.md](AGENTS.md) | Rules for working on this repo: what the app mirrors, which doc owns what, how to commit |
+| [AGENTS.md](AGENTS.md) | For agents: the checks to run. The checks hold the rules |
 
 ## Project layout
 
@@ -189,8 +182,7 @@ scripts/        checks against real models, and tools, run by hand
 docs/           the documents above
 ```
 
-[Architecture](docs/architecture.md#layers) says how the layers import each other, and
-[what each file holds](docs/architecture.md#where-the-code-is).
+`tests/test_layers.py` holds how the layers may import each other.
 
 ## Development
 
@@ -211,8 +203,7 @@ prints PASS or CHECK for each behaviour: context, search, cut replies, late resu
 cancelling, noise, a sentence split in two, another language, failures and spoken style.
 
 To back up gems with their conversations, or move them to another database or machine,
-run `uv run python -m scripts.gems export --out gems.json` and `... import gems.json`
-([Gems](docs/gems.md#backing-up-and-moving-gems)).
+run `uv run python -m scripts.gems export --out gems.json` and `... import gems.json`.
 
 ## Contributing
 

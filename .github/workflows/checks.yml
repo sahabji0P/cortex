@@ -2,6 +2,7 @@ name: checks
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
 
@@ -18,6 +19,11 @@ jobs:
       - run: uv run ruff format --check app tests scripts
       - run: uv run pyright
       - run: uv run pytest -q
-      - name: every commit says a contract change, and passes by itself
+      - name: every commit passes by itself, and a contract change is said
         if: github.event_name == 'pull_request'
-        run: python scripts/check_commits.py --each-passes origin/${{ github.base_ref }} HEAD
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          printf '%s' "$PR_BODY" > "$RUNNER_TEMP/pr-body.md"
+          python scripts/check_commits.py --each-passes --pr-body "$RUNNER_TEMP/pr-body.md" \
+            origin/${{ github.base_ref }} HEAD

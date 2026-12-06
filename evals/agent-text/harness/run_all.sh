@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# RUNROOT: put the runs in a neutral directory (e.g. /tmp/ab-runs), never under a path that names the project.
 E="$(cd "$(dirname "$0")" && pwd)"
 target=$(date -j -f "%Y-%m-%d %H:%M" "$(date +%Y-%m-%d) 06:42" +%s); now=$(date +%s)
 [ "$target" -gt "$now" ] && sleep $(( target - now ))

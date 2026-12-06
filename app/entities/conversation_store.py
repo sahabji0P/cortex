@@ -6,8 +6,8 @@ remembers (`REMEMBERED`) hold each item exactly as a model is sent it, and the g
 conversation is those entries since the latest `gem.reset`, in order, and nothing else:
 every reply and every call starts from them, which is what makes the database the truth.
 A `cache.cold` or a `context.compacted` changes how what came before it is sent, never
-what is stored. Every kind and its fields are in docs/chat-contract.md ("A gem's log"),
-and what the log promises in docs/observability.md. A deleted gem's log is kept, as its
+what is stored. Every kind and its fields are in docs/chat-contract.md ("A gem's log").
+A deleted gem's log is kept, as its
 config is (see `GemEntityClass.delete`).
 """
 
