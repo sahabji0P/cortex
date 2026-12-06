@@ -59,7 +59,7 @@ mic ─▶ speech to text ─▶ conversation ─▶ model ─▶ text to speech
 - **The tools are the gem's.** (Enforced) `web_search`, when the gem's tools name it and
   it can run (on OpenAI it is OpenAI's own search first, which is slower:
   [measured](#measured-in-live-runs); see Models), and the tools of the connections open to the gem, as they were
-  when the call opened (see [Connections](connections.md)). With any of them comes
+  when the call opened (see Connections). With any of them comes
   `cancel_tool_call`. Otherwise the model has no tools. A connection's tool is run like
   a search: left running at an interruption, its result told late.
 - **A tool closed to the gem during the call is refused.** (Enforced) The tool list does
