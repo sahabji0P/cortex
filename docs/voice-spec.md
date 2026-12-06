@@ -58,7 +58,7 @@ mic ─▶ speech to text ─▶ conversation ─▶ model ─▶ text to speech
   call.
 - **The tools are the gem's.** (Enforced) `web_search`, when the gem's tools name it and
   it can run (on OpenAI it is OpenAI's own search first, which is slower:
-  [measured](#measured-in-live-runs); see [Models](models.md#web-search)), and the tools of the connections open to the gem, as they were
+  [measured](#measured-in-live-runs); see Models), and the tools of the connections open to the gem, as they were
   when the call opened (see [Connections](connections.md)). With any of them comes
   `cancel_tool_call`. Otherwise the model has no tools. A connection's tool is run like
   a search: left running at an interruption, its result told late.
@@ -291,7 +291,7 @@ Set per request:
 - **OpenAI:** nothing is stored at the provider.
 - **Anthropic:** caching is asked for up to the end of the request, and on a request of
   more than 18 blocks also at a second mark 18 blocks back (see
-  [Caching](models.md#caching)). Haiku 5.5 runs with
+  Caching). Haiku 5.5 runs with
   thinking off, Sonnet 5.5 is set as near to off as it allows, and Opus 5.5 is asked for
   as little thinking as it will do.
 
@@ -551,7 +551,7 @@ measurements, not guarantees. All but scenario 17 and the deferred tools were ru
 - **A round of many calls keeps the cache** (Anthropic). On Haiku 5.5, the request after
   a round of 12 calls read nothing with only the mark at its end, and wrote the whole
   conversation again (4,968 tokens). With the second mark (see
-  [Caching](models.md#caching)) it read 4,255 and wrote the 712 new ones, and the request
+  Caching) it read 4,255 and wrote the 712 new ones, and the request
   after it read all of it and wrote 14.
 - **A compaction is one structured call, and the next request starts cold** (in writing,
   27 November 2026). A short made-up conversation of two messages, with a search that

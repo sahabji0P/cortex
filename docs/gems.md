@@ -26,7 +26,7 @@ it. It is in [`app/entities/gem_ent.py`](../app/entities/gem_ent.py).
 
 A gem is offered `web_search` only if its `tools` name it and it can run: on an OpenAI
 model when OpenAI is set up, on an Anthropic model when `PARALLEL_API_KEY` is set (which
-search runs is in [Models](models.md#web-search)). With it come the tools of the
+search runs is in Models). With it come the tools of the
 connections open to it. With any tool comes
 `cancel_tool_call`. A stored config that names a tool which has since gone still loads:
 it is just not offered.
