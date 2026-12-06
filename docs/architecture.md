@@ -72,7 +72,7 @@ config ← core ← adapters ← entities ← routers ← main
 | `tools.py` | the tools a model may call, each a small object, and which a gem is offered |
 | `connection_ent.py` | the tool servers, which gem may use which, and signing in to them |
 | `gem_event.py` | what wakes a gem: an event, and the shapes that cross between a watch's source and the gem |
-| `watch_ent.py` | a gem's watches: kept, run (MCP events, webhooks, timers), the fuse, and the gem's tools for them ([Watches](watches.md)) |
+| `watch_ent.py` | a gem's watches: kept, run (MCP events, webhooks, timers), the fuse, and the gem's tools for them (Watches) |
 | `mcp_events_ent.py` | the kinds of event a gem's connections serve, and running a watch on one |
 | `worker_ent.py` | a gem's workers: its tools for them, which tasks are sent and refused, stopping one, telling the gem each answer, and tasks lost to a restart ([Workers](workers.md)) |
 | `gem_ent.py` | a gem's config and its versions, a worker's among them |
