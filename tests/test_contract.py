@@ -30,7 +30,7 @@ _ROOT = Path(__file__).resolve().parent.parent
 _SNAPSHOT = _ROOT / "tests" / "contract.json"
 _CONTRACT_DOC = _ROOT / "docs" / "chat-contract.md"
 # The app's code cites these sections of the contract by heading.
-_CITED_HEADINGS = ("Connections", "A gem's log")
+_CITED_HEADINGS = ("Calls", "Compaction", "Connections", "A gem's log")
 
 
 def _routes() -> list[str]:
@@ -176,6 +176,18 @@ def test_every_link_and_repo_path_in_the_docs_exists() -> None:
             if not (_ROOT / target.rstrip("/.")).exists():
                 broken.append(f"{doc.relative_to(_ROOT)}: `{target}`")
     assert not broken, f"these lead nowhere: {broken}"
+
+
+def test_every_doc_the_code_points_at_exists() -> None:
+    """A comment or message in code that names a doc names one that is there."""
+    broken = [
+        f"{path.relative_to(_ROOT)}: {target}"
+        for folder in ("app", "scripts", "tests")
+        for path in sorted((_ROOT / folder).rglob("*.py"))
+        for target in re.findall(r"\b(docs/[\w.-]+\.md|AGENTS\.md|README\.md)", path.read_text())
+        if not (_ROOT / target).exists()
+    ]
+    assert not broken, f"these point at a doc that is not there: {broken}"
 
 
 if __name__ == "__main__":
