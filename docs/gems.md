@@ -79,7 +79,7 @@ lines of ours in the conversation instead:
   [the contract](chat-contract.md#the-time)).
 
 The texts in full, as the code has them, are in
-[the spec](voice-spec.md#the-instructions).
+the spec.
 
 ## The Darbar text
 

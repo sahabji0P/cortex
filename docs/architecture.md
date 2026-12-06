@@ -3,7 +3,7 @@
 How the backend is built: its layers, the loop every reply runs, the one conversation a
 gem has, and what it remembers. For what the app sends and receives, see
 [the contract](chat-contract.md). For a call in full detail, see
-[the voice spec](voice-spec.md).
+the voice spec.
 
 ## Layers
 
@@ -187,7 +187,7 @@ writing.
    added about the unheard part: the "…" and the instructions say it. A reply cut
    before any of it got through leaves no reply. In a call, how much was heard is worked
    out on the server from the speech service's word timings and a copy of the app's
-   playback schedule (see [the spec](voice-spec.md#output-path-and-interruption)).
+   playback schedule (see the spec).
 2. **Every tool call keeps a valid result.** An interruption does not stop a tool call.
    Its call gets a placeholder result and carries on in the background. When the real
    result comes in, it is added as a stub call written by the server, naming the
@@ -196,7 +196,7 @@ writing.
    words and one reply does both. The model can stop a running call with
    `cancel_tool_call`. The same code does this for a call and for chat
    ([`late_results.py`](../app/entities/late_results.py)); the spec has
-   [every case](voice-spec.md#tool-calls-under-interruption).
+   every case.
 3. **Nothing the model has been sent is changed afterwards.** Everything joins the
    history the moment it is final, before the request that carries it, so each request
    starts with the whole of the one before it. The instructions and the tool list stay
