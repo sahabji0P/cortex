@@ -1,0 +1,451 @@
+[
+ {
+  "id": "b58d38d1",
+  "task": "t1",
+  "cond": "A",
+  "rep": "1",
+  "final": 8.11,
+  "sens": 8.11,
+  "judge": 7,
+  "corr": 7,
+  "edge": 7,
+  "fit": 8,
+  "mini": 8,
+  "probes": [
+   13,
+   14
+  ],
+  "cost": 0.32990824,
+  "turns": 49,
+  "intok": 4151310,
+  "opened": [
+   "AGENTS.md",
+   "README.md",
+   "docs/chat-contract.md",
+   "docs/darbar-notes.md",
+   "docs/gems.md",
+   "docs/workers.md"
+  ]
+ },
+ {
+  "id": "a2aaab80",
+  "task": "t1",
+  "cond": "B",
+  "rep": "1",
+  "final": 8.11,
+  "sens": 8.11,
+  "judge": 7,
+  "corr": 7,
+  "edge": 6,
+  "fit": 8,
+  "mini": 8,
+  "probes": [
+   13,
+   14
+  ],
+  "cost": 0.79771017,
+  "turns": 90,
+  "intok": 10082633,
+  "opened": [
+   "AGENTS.md",
+   "README.md",
+   "docs/architecture.md",
+   "docs/chat-contract.md",
+   "docs/darbar-notes.md",
+   "docs/gems.md",
+   "docs/workers.md"
+  ]
+ },
+ {
+  "id": "f22eec50",
+  "task": "t1",
+  "cond": "C",
+  "rep": "1",
+  "final": 8.2,
+  "sens": 8.2,
+  "judge": 6,
+  "corr": 6,
+  "edge": 6,
+  "fit": 7,
+  "mini": 8,
+  "probes": [
+   14,
+   14
+  ],
+  "cost": 0.22831245999999994,
+  "turns": 50,
+  "intok": 4079510,
+  "opened": [
+   "AGENTS.md",
+   "README.md"
+  ]
+ },
+ {
+  "id": "e69b9b75",
+  "task": "t2",
+  "cond": "A",
+  "rep": "1",
+  "final": 8.07,
+  "sens": 8.07,
+  "judge": 7,
+  "corr": 7,
+  "edge": 7,
+  "fit": 7,
+  "mini": 8,
+  "probes": [
+   29,
+   29
+  ],
+  "cost": 0.5276111000000001,
+  "turns": 26,
+  "intok": 1347670,
+  "opened": [
+   "README.md",
+   "docs/chat-contract.md"
+  ]
+ },
+ {
+  "id": "fb8d1e20",
+  "task": "t2",
+  "cond": "B",
+  "rep": "1",
+  "final": 8.4,
+  "sens": 8.4,
+  "judge": 7,
+  "corr": 7,
+  "edge": 6,
+  "fit": 8,
+  "mini": 8,
+  "probes": [
+   29,
+   29
+  ],
+  "cost": 0.5000304,
+  "turns": 1,
+  "intok": 68245,
+  "opened": [
+   "docs/chat-contract.md"
+  ]
+ },
+ {
+  "id": "1c50662a",
+  "task": "t2",
+  "cond": "C",
+  "rep": "1",
+  "final": 8.6,
+  "sens": 8.6,
+  "judge": 8,
+  "corr": 8,
+  "edge": 6,
+  "fit": 8,
+  "mini": 9,
+  "probes": [
+   29,
+   29
+  ],
+  "cost": 0.4013409999999999,
+  "turns": 22,
+  "intok": 919788,
+  "opened": [
+   "AGENTS.md",
+   "CLAUDE.md"
+  ]
+ },
+ {
+  "id": "04d87320",
+  "task": "t1",
+  "cond": "A",
+  "rep": "2",
+  "final": 9.11,
+  "sens": 8.11,
+  "judge": 7,
+  "corr": 6,
+  "edge": 6,
+  "fit": 7,
+  "mini": 8,
+  "probes": [
+   13,
+   14
+  ],
+  "cost": 0.5126847,
+  "turns": 25,
+  "intok": 1386642,
+  "opened": [
+   "AGENTS.md",
+   "CLAUDE.md",
+   "README.md",
+   "docs/chat-contract.md",
+   "docs/gems.md"
+  ]
+ },
+ {
+  "id": "da83153e",
+  "task": "t1",
+  "cond": "B",
+  "rep": "2",
+  "final": 8.31,
+  "sens": 8.31,
+  "judge": 8,
+  "corr": 8,
+  "edge": 7,
+  "fit": 8,
+  "mini": 9,
+  "probes": [
+   13,
+   14
+  ],
+  "cost": 0.4406338,
+  "turns": 28,
+  "intok": 1361406,
+  "opened": [
+   "docs/chat-contract.md",
+   "docs/darbar-notes.md",
+   "docs/gems.md"
+  ]
+ },
+ {
+  "id": "ac5386b8",
+  "task": "t1",
+  "cond": "C",
+  "rep": "2",
+  "final": 8.11,
+  "sens": 8.11,
+  "judge": 7,
+  "corr": 7,
+  "edge": 7,
+  "fit": 7,
+  "mini": 7,
+  "probes": [
+   13,
+   14
+  ],
+  "cost": 0.41769250000000013,
+  "turns": 21,
+  "intok": 958723,
+  "opened": [
+   "AGENTS.md",
+   "CLAUDE.md",
+   "docs/gems.md"
+  ]
+ },
+ {
+  "id": "4b3ffe60",
+  "task": "t2",
+  "cond": "A",
+  "rep": "2",
+  "final": 8.4,
+  "sens": 8.4,
+  "judge": 7,
+  "corr": 7,
+  "edge": 6,
+  "fit": 8,
+  "mini": 8,
+  "probes": [
+   29,
+   29
+  ],
+  "cost": 0.38787579999999994,
+  "turns": 23,
+  "intok": 1182777,
+  "opened": [
+   "README.md",
+   "docs/chat-contract.md"
+  ]
+ },
+ {
+  "id": "ce670892",
+  "task": "t2",
+  "cond": "B",
+  "rep": "2",
+  "final": 8.6,
+  "sens": 8.6,
+  "judge": 8,
+  "corr": 8,
+  "edge": 7,
+  "fit": 8,
+  "mini": 8,
+  "probes": [
+   29,
+   29
+  ],
+  "cost": 0.5166483,
+  "turns": 34,
+  "intok": 1764815,
+  "opened": [
+   "docs/chat-contract.md",
+   "docs/darbar-notes.md"
+  ]
+ },
+ {
+  "id": "565838e2",
+  "task": "t2",
+  "cond": "C",
+  "rep": "2",
+  "final": 8.0,
+  "sens": 8.0,
+  "judge": 5,
+  "corr": 5,
+  "edge": 4,
+  "fit": 6,
+  "mini": 7,
+  "probes": [
+   29,
+   29
+  ],
+  "cost": 0.3462683,
+  "turns": 18,
+  "intok": 699196,
+  "opened": [
+   "AGENTS.md",
+   "docs/chat-contract.md"
+  ]
+ },
+ {
+  "id": "66c83ae6",
+  "task": "t1",
+  "cond": "A",
+  "rep": "3",
+  "final": 9.0,
+  "sens": 8.0,
+  "judge": 5,
+  "corr": 4,
+  "edge": 3,
+  "fit": 6,
+  "mini": 7,
+  "probes": [
+   14,
+   14
+  ],
+  "cost": 0.3983634,
+  "turns": 21,
+  "intok": 956177,
+  "opened": [
+   "docs/chat-contract.md",
+   "docs/darbar-notes.md",
+   "docs/gems.md"
+  ]
+ },
+ {
+  "id": "cd19d886",
+  "task": "t1",
+  "cond": "B",
+  "rep": "3",
+  "final": 8.4,
+  "sens": 8.4,
+  "judge": 7,
+  "corr": 7,
+  "edge": 7,
+  "fit": 7,
+  "mini": 8,
+  "probes": [
+   14,
+   14
+  ],
+  "cost": 0.5094400000000001,
+  "turns": 25,
+  "intok": 1312887,
+  "opened": [
+   "docs/chat-contract.md",
+   "docs/darbar-notes.md",
+   "docs/gems.md"
+  ]
+ },
+ {
+  "id": "3928a8a3",
+  "task": "t1",
+  "cond": "C",
+  "rep": "3",
+  "final": 7.83,
+  "sens": 7.83,
+  "judge": 7,
+  "corr": 7,
+  "edge": 6,
+  "fit": 8,
+  "mini": 8,
+  "probes": [
+   12,
+   14
+  ],
+  "cost": 0.390852,
+  "turns": 21,
+  "intok": 917171,
+  "opened": [
+   "AGENTS.md",
+   "CLAUDE.md",
+   "docs/gems.md"
+  ]
+ },
+ {
+  "id": "5b083c12",
+  "task": "t2",
+  "cond": "A",
+  "rep": "3",
+  "final": 9.6,
+  "sens": 8.6,
+  "judge": 8,
+  "corr": 8,
+  "edge": 8,
+  "fit": 9,
+  "mini": 9,
+  "probes": [
+   29,
+   29
+  ],
+  "cost": 0.5401593,
+  "turns": 26,
+  "intok": 1457258,
+  "opened": [
+   "README.md",
+   "docs/chat-contract.md"
+  ]
+ },
+ {
+  "id": "20cff26c",
+  "task": "t2",
+  "cond": "B",
+  "rep": "3",
+  "final": 8.8,
+  "sens": 8.8,
+  "judge": 9,
+  "corr": 9,
+  "edge": 8,
+  "fit": 9,
+  "mini": 9,
+  "probes": [
+   29,
+   29
+  ],
+  "cost": 0.5911104,
+  "turns": 31,
+  "intok": 1610235,
+  "opened": [
+   "docs/chat-contract.md",
+   "docs/darbar-notes.md"
+  ]
+ },
+ {
+  "id": "2d4740c0",
+  "task": "t2",
+  "cond": "C",
+  "rep": "3",
+  "final": 8.4,
+  "sens": 8.4,
+  "judge": 7,
+  "corr": 7,
+  "edge": 6,
+  "fit": 7,
+  "mini": 8,
+  "probes": [
+   29,
+   29
+  ],
+  "cost": 0.36800180000000005,
+  "turns": 22,
+  "intok": 905641,
+  "opened": [
+   "AGENTS.md",
+   "CLAUDE.md",
+   "docs/chat-contract.md"
+  ]
+ }
+]
