@@ -155,6 +155,7 @@ Things that came up while planning. One line each, as a reminder. Started 2026-1
 - At most 4 of a gem's workers work at once.
 - Built: send_worker, stop_worker, the answer as an event, the workers route, worker.changed.
 - Built: compact for a task, a worker compacted by itself past 150,000 tokens (`by` auto), workers(), worker_activity(), context_tokens.
+- Built: send_worker's `model`. `same` (the gem's), or a model's name, for a new worker only. A worker's model is fixed for its gem: another model is another worker. No fallback: a wrong name, or a model with no key, is refused.
 
 ### Watches: not ruled yet (the owner's to decide)
 

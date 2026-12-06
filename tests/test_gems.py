@@ -572,6 +572,18 @@ async def test_a_worker_is_made_with_its_bosss_model_and_tools_and_the_worker_in
     assert await gems.get(str(worker.id)) == worker
 
 
+async def test_a_worker_is_made_with_the_model_asked_for_and_none_that_is_not_offered() -> None:
+    gems, _ = _gems()
+    boss = await gems.create(name="Gem Two", model="Opus 5.5")
+
+    worker = await gems.create_worker(boss, "reader", model="Haiku 5.5")
+
+    assert worker.model == "Haiku 5.5"
+    with pytest.raises(ValidationError):
+        await gems.create_worker(boss, "writer", model=cast("Any", "Haiku 1"))
+    assert [made.id for made in await gems.workers_of(str(boss.id))] == [worker.id]
+
+
 async def test_the_gem_list_holds_gems_and_a_gems_workers_are_listed_newest_first() -> None:
     gems, docdb = _gems()
     boss = await gems.create(name="Gem Two")

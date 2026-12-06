@@ -212,6 +212,7 @@ class ChatEntityClass:
         self._workers = workers
         if workers is not None:
             workers.run_tasks_with(self.work)
+            workers.check_models_with(self.unusable)
         # The latest message to each gem, by `gem_key`: its id as the client spelled it,
         # and its client. A late result, or an event, is told to that client.
         self._latest: dict[str, tuple[str, Deliver]] = {}
@@ -384,11 +385,17 @@ class ChatEntityClass:
             # As when a newer cortex wrote it.
             return "the gem's config cannot be read"
         name = gem.model or settings.voice_model
+        if (why := self.unusable(name)) is not None:
+            return why
+        return Ready(gem, self._openai if is_openai(name) else self._anthropic, name)
+
+    def unusable(self, name: ModelName) -> str | None:
+        """Why no reply can be made with the model: its provider has no key. Or None."""
         llm: LLM = self._openai if is_openai(name) else self._anthropic
-        if not llm.configured:
-            provider = "OpenAI" if is_openai(name) else "Anthropic"
-            return f"no {provider} key is set, so {name} cannot be used"
-        return Ready(gem, llm, name)
+        if llm.configured:
+            return None
+        provider = "OpenAI" if is_openai(name) else "Anthropic"
+        return f"no {provider} key is set, so {name} cannot be used"
 
     async def _write(
         self,

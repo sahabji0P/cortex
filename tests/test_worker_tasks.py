@@ -169,13 +169,17 @@ async def _world(
 
 
 def _send_worker(
-    task: str, call_id: str = "call_1", worker: str = "reader", context: str = "continue"
+    task: str,
+    call_id: str = "call_1",
+    worker: str = "reader",
+    context: str = "continue",
+    model: str = "same",
 ) -> list[Any]:
     call = _Item(
         type="function_call",
         call_id=call_id,
         name="send_worker",
-        arguments=json.dumps({"worker": worker, "task": task, "context": context}),
+        arguments=json.dumps({"worker": worker, "task": task, "context": context, "model": model}),
     )
     return [_starts(call), _completed(call)]
 
@@ -514,6 +518,70 @@ async def test_a_task_sent_with_compact_compacts_the_worker_first_then_runs() ->
     [_, sent] = [e for e in await world.log(world.boss.id) if e["kind"] == "worker.sent"]
     assert (sent["context"], sent["worker_turn"]) == ("compact", 2)
     assert _kinds(await world.log(world.boss.id), "compaction.started") == []
+
+
+async def test_a_worker_made_with_a_model_is_answered_by_it_and_keeps_it() -> None:
+    world = await _world(
+        boss=[
+            _send_worker("Find the train times.", model="6.1 Terra"),
+            _said("Asked."),
+            _said("The 9:10."),
+            _send_worker("Now the buses.", "call_2", model="6.1 Sol"),
+            _said("It keeps its model."),
+        ],
+        worker=[_said("The 9:10.")],
+    )
+
+    world.chat.send(str(world.boss.id), "Trains?", world.client.deliver)
+    await _until(lambda: len(world.boss_model.requests) == 3)
+    worker = await world.worker()
+    await _quiet(world, world.boss.id, worker.id)
+    world.chat.send(str(world.boss.id), "And buses?", world.client.deliver)
+    await _until(lambda: len(world.boss_model.requests) == 5)
+    await _quiet(world, world.boss.id, worker.id)
+
+    # The worker answers with the model it was made with, and its boss with its own.
+    assert [request["model"] for request in world.worker_model.requests] == ["6.1 Terra"]
+    assert {request["model"] for request in world.boss_model.requests} == {"6 Luna"}
+    # A task that names another model for it is refused, and nothing is sent or changed.
+    assert world.boss_model.requests[4]["input"][-1] == {
+        "type": "function_call_output",
+        "call_id": "call_2",
+        "output": (
+            "reader works with 6.1 Terra, and that cannot be changed here: send it with "
+            "`same`, or use a new name for a worker with 6.1 Sol"
+        ),
+    }
+    assert (await world.worker()).model == "6.1 Terra"
+    assert _kinds(await world.log(worker.id), "turn.opened", "settings.changed") == [
+        ("settings.changed", None),
+        ("turn.opened", "boss"),
+    ]
+
+
+async def test_no_worker_is_made_with_a_model_whose_provider_has_no_key() -> None:
+    world = await _world(
+        boss=[
+            _send_worker("Find the train times.", model="Haiku 5.5"),
+            _said("That model cannot be used."),
+        ],
+        worker=[],
+    )
+
+    world.chat.send(str(world.boss.id), "Trains?", world.client.deliver)
+    await _until(lambda: len(world.boss_model.requests) == 2)
+    await _quiet(world, world.boss.id)
+
+    assert world.boss_model.requests[1]["input"][-1] == {
+        "type": "function_call_output",
+        "call_id": "call_1",
+        "output": (
+            "no Anthropic key is set, so Haiku 5.5 cannot be used: name another model, "
+            "or `same` for yours"
+        ),
+    }
+    assert await world.gems.workers_of(str(world.boss.id)) == []
+    assert world.worker_model.requests == []
 
 
 async def test_a_task_runs_on_the_whole_conversation_when_its_compaction_fails() -> None:

@@ -12,7 +12,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from bson import ObjectId
@@ -24,6 +24,7 @@ from app.entities.conversation_store import ConversationStoreClass, LogEntry
 from app.entities.gem_ent import GemConfig, GemEntityClass
 from app.entities.gem_event import GemEvent
 from app.entities.gem_log import Cause
+from app.entities.model import MODELS
 from app.entities.tools import Toolbox
 from app.entities.worker_ent import LOST, MOST_WORKING, Task, Worked, WorkerEntityClass
 from app.entities.written_ent import CallSeen, Progress
@@ -118,8 +119,14 @@ class _World(SimpleNamespace):
     def tools(self, gem: GemConfig | None = None) -> Toolbox:
         return Toolbox(self.workers.tools_for(gem or self.boss))
 
-    async def send(self, worker: str, task: str = "Find it.", context: str = "continue") -> str:
-        arguments = json.dumps({"worker": worker, "task": task, "context": context})
+    async def send(
+        self,
+        worker: str,
+        task: str = "Find it.",
+        context: str = "continue",
+        model: str = "same",
+    ) -> str:
+        arguments = json.dumps({"worker": worker, "task": task, "context": context, "model": model})
         result = await self.tools().run("send_worker", arguments, show=print, call_id="call_1")
         await asyncio.sleep(0)
         return result
@@ -230,6 +237,75 @@ async def test_a_task_makes_its_worker_runs_at_once_and_its_answer_is_told_to_it
     # Made, started, and ended: each told.
     await _until(lambda: len(world.told) == 3)
     assert world.told == [(str(world.boss.id), str(worker.id))] * 3
+
+
+async def test_a_new_worker_is_made_with_the_model_its_task_names_or_its_bosss() -> None:
+    world = await _world()
+
+    await world.send("reader", model="Haiku 5.5")
+    await world.send("writer")
+
+    reader = await world.gems.worker_named(str(world.boss.id), "reader")
+    writer = await world.gems.worker_named(str(world.boss.id), "writer")
+    assert reader is not None and writer is not None
+    assert (reader.model, writer.model) == ("Haiku 5.5", "Opus 5.5")
+    await _until(lambda: len(world.turns) == 2)
+    assert [turn.task.worker.model for turn in world.turns] == ["Haiku 5.5", "Opus 5.5"]
+
+
+async def test_a_worker_keeps_its_model_and_a_task_that_names_another_is_refused() -> None:
+    world = await _world()
+    await world.send("reader", model="Haiku 5.5")
+    await _until(lambda: len(world.turns) == 1)
+    world.turns[0].end(Worked("done", "Found.", 7))
+    await _until(lambda: len(world.sink.events) == 1)
+
+    # `same` is its own model, not its boss's, and so is its own by name.
+    await world.send("reader")
+    await _until(lambda: len(world.turns) == 2)
+    assert world.turns[1].task.worker.model == "Haiku 5.5"
+    world.turns[1].end(Worked("done", "Found.", 9))
+    await _until(lambda: len(world.sink.events) == 2)
+    assert (await world.send("reader", model="Haiku 5.5")).startswith("Sent to reader.")
+    await _until(lambda: len(world.turns) == 3)
+    world.turns[2].end(Worked("done", "Found.", 11))
+    await _until(lambda: len(world.sink.events) == 3)
+
+    result = await world.send("reader", model="Sonnet 5.5")
+
+    assert result == (
+        "reader works with Haiku 5.5, and that cannot be changed here: send it with "
+        "`same`, or use a new name for a worker with Sonnet 5.5"
+    )
+    assert len(world.turns) == 3
+    reader = await world.gems.worker_named(str(world.boss.id), "reader")
+    assert reader is not None and reader.model == "Haiku 5.5"
+
+
+async def test_no_worker_is_made_with_a_model_that_cannot_be_used() -> None:
+    world = await _world()
+    world.workers.check_models_with(lambda name: "no key is set" if name == "Haiku 5.5" else None)
+
+    result = await world.send("reader", model="Haiku 5.5")
+
+    assert result == "no key is set: name another model, or `same` for yours"
+    assert world.turns == []
+    assert await world.gems.workers_of(str(world.boss.id)) == []
+    # Another model makes it, and so does its boss's.
+    assert (await world.send("reader", model="Sonnet 5.5")).startswith("Sent to reader.")
+    assert (await world.send("writer")).startswith("Sent to writer.")
+
+
+async def test_a_task_can_name_every_model_and_all_its_arguments_are_required() -> None:
+    world = await _world()
+
+    [send, *_] = world.workers.tools_for(world.boss)
+
+    properties = cast("dict[str, dict[str, Any]]", send.spec.parameters["properties"])
+    assert properties["model"]["enum"] == ["same", *(m.name for m in MODELS)]
+    # A strict tool's every argument is required.
+    assert send.spec.strict
+    assert send.spec.parameters["required"] == list(properties)
 
 
 async def test_a_worker_still_working_is_refused_another_task() -> None:
@@ -525,6 +601,7 @@ async def test_a_worker_is_offered_no_tools_for_workers() -> None:
         ({"task": "x"}, "Name the worker"),
         ({"worker": "reader", "task": " "}, "Say what the task is"),
         ({"worker": "reader", "task": "x", "context": "squash"}, "`context` is one of"),
+        ({"worker": "reader", "task": "x", "model": "Haiku 1"}, "`model` is one of: same, "),
         ({"worker": "x" * 101, "task": "x"}, "No worker can be called"),
     ],
 )
@@ -535,6 +612,7 @@ async def test_a_task_that_cannot_be_sent_says_why(arguments: dict[str, str], sa
 
     assert result.startswith(f"send_worker failed: {said}")
     assert world.turns == []
+    assert await world.gems.workers_of(str(world.boss.id)) == []
 
 
 async def test_a_gems_workers_are_listed_with_what_each_does() -> None:
@@ -570,10 +648,10 @@ async def test_the_workers_tool_says_what_each_does_its_size_and_its_age() -> No
     assert idle is not None
 
     assert listed.splitlines() == [
-        f'- reader (id {reader.id}): working. Latest task: "Find the train times. …" '
-        "Context: about 12,400 tokens. Last active 3 minutes ago.",
-        f"- idle one (id {idle.id}): idle. No task yet. Context: about 12,400 tokens. "
-        "Not active yet.",
+        f'- reader (id {reader.id}, Opus 5.5): working. Latest task: "Find the train '
+        'times. …" Context: about 12,400 tokens. Last active 3 minutes ago.',
+        f"- idle one (id {idle.id}, Opus 5.5): idle. No task yet. Context: about 12,400 "
+        "tokens. Not active yet.",
     ]
     # Size and age only: never the cache or a cost.
     assert "cache" not in listed and "$" not in listed

@@ -11,6 +11,11 @@ in writing:
 
 - `send_worker` sends one a task. A name the gem has not used yet makes a new worker,
   with the worker instructions and the gem's model and built-in tools as they are then.
+  `model` names another model for a new worker, which is made with it. `same`, or none,
+  gives a new worker the gem's model. A worker there already keeps the model it has: the
+  gem cannot change it, and a task that names another for it is refused, as the tool's
+  result. So is one that names a model that cannot be used (`check_models_with`: its
+  provider has no key), and no worker is made. A name that is no model is refused too.
   The task runs in the background, and the tool's result says so at once. `context`
   says whether the worker carries on from what it did before (`continue`), starts
   again, reset first (`fresh`), or carries on from a summary of it, compacted first
@@ -69,16 +74,17 @@ from app.core.times import ago, lasted
 from app.entities.compaction import WORKER_COMPACT_OVER, Compacted
 from app.entities.conversation_ent import ConversationEntityClass, Settled
 from app.entities.conversation_store import ConversationStoreClass, LogEntry
-from app.entities.gem_ent import GemConfig, GemEntityClass
+from app.entities.gem_ent import GemConfig, GemEntityClass, GemModelName
 from app.entities.gem_event import EVENT_TEXT_LIMIT, EventSink, GemEvent
 from app.entities.gem_log import CompactedBy
-from app.entities.model import ToolSpec
+from app.entities.model import MODELS, ToolSpec
 from app.entities.tools import Tool
 from app.entities.written_ent import Progress
 
 __all__ = [
     "LOST",
     "MOST_WORKING",
+    "CheckModel",
     "Compactions",
     "Context",
     "Listener",
@@ -113,6 +119,9 @@ _ARGUMENTS = 120
 # summary of it.
 type Context = Literal["continue", "fresh", "compact"]
 _CONTEXTS: tuple[Context, ...] = ("continue", "fresh", "compact")
+# What `send_worker` takes as `model`: `_SAME_MODEL`, or the name of a model.
+_SAME_MODEL = "same"
+_MODELS: tuple[str, ...] = (_SAME_MODEL, *(info.name for info in MODELS))
 
 # Told the boss's id and the worker's of each worker made, started, ended, compacted,
 # reset, saved or deleted. It may raise: that is not passed on.
@@ -174,6 +183,8 @@ class Working(Protocol):
 
 # Runs a task as a turn of the worker's conversation. Returns at once.
 type RunTask = Callable[[Task], Working]
+# Why no reply can be made with a model (its provider has no key), or None if one can.
+type CheckModel = Callable[[GemModelName], str | None]
 
 
 class Measured(Protocol):
@@ -262,8 +273,17 @@ _SEND_WORKER = ToolSpec(
                     "before, in place of all of it."
                 ),
             },
+            "model": {
+                "type": "string",
+                "enum": list(_MODELS),
+                "description": (
+                    "The model a new worker is made with. same: your model. A worker you "
+                    "have already keeps the model it was made with, so send it same: for "
+                    "another model, make a new worker under a new name."
+                ),
+            },
         },
-        "required": ["worker", "task", "context"],
+        "required": ["worker", "task", "context", "model"],
         "additionalProperties": False,
     },
 )
@@ -271,7 +291,7 @@ _SEND_WORKER = ToolSpec(
 _WORKERS = ToolSpec(
     name="workers",
     description=(
-        "List all your workers, one line each: its name and id, whether it is working, its "
+        "List all your workers, one line each: its name, id and model, whether it is working, its "
         "latest task, how much it holds (its context, in tokens), and when it was last "
         "active. To see what one worker is doing right now, use worker_activity instead."
     ),
@@ -330,6 +350,8 @@ class WorkerEntityClass:
         self._sink = sink
         # What runs a task: chat, once it is made (`run_tasks_with`).
         self._run: RunTask | None = None
+        # Why a model cannot be used, once chat is made (`check_models_with`).
+        self._unusable: CheckModel | None = None
         # What compacts a worker before a task, once it is made (`compact_with`).
         self._compactions: Compactions | None = None
         # Each worker that works now, by its id.
@@ -345,6 +367,10 @@ class WorkerEntityClass:
     def run_tasks_with(self, run: RunTask) -> None:
         """What runs a worker's task: chat, which writes a turn of its conversation."""
         self._run = run
+
+    def check_models_with(self, unusable: CheckModel) -> None:
+        """What says why a new worker cannot be made with a model: chat, which has the keys."""
+        self._unusable = unusable
 
     def compact_with(self, compactions: Compactions) -> None:
         """What compacts a worker before a task, and measures it: the compactions."""
@@ -436,6 +462,10 @@ class WorkerEntityClass:
             raise ValueError("Say what the task is, in `task`")
         if context not in _CONTEXTS:
             raise ValueError(f"`context` is one of: {', '.join(_CONTEXTS)}")
+        asked = given.get("model") or _SAME_MODEL
+        if asked not in _MODELS:
+            raise ValueError(f"`model` is one of: {', '.join(_MODELS)}")
+        model = None if asked == _SAME_MODEL else cast("GemModelName", asked)
         if self._run is None:
             raise RuntimeError("no task can be run here")
         key = str(boss.id)
@@ -458,10 +488,20 @@ class WorkerEntityClass:
                 )
             made = worker is None
             if worker is None:
+                why = None if model is None or self._unusable is None else self._unusable(model)
+                if why is not None:
+                    # Said now, not as the first task of a worker that can never begin one.
+                    return f"{why}: name another model, or `{_SAME_MODEL}` for yours"
                 try:
-                    worker = await self._gems.create_worker(boss, name)
+                    worker = await self._gems.create_worker(boss, name, model=model)
                 except (ValidationError, ConflictError) as err:
                     raise ValueError(f"No worker can be called {name.strip()!r}") from err
+            elif model is not None and model != worker.model:
+                has = "the default model" if worker.model is None else worker.model
+                return (
+                    f"{worker.name} works with {has}, and that cannot be changed here: send "
+                    f"it with `{_SAME_MODEL}`, or use a new name for a worker with {model}"
+                )
             since = self._conversations.log.latest(boss.id)
             running = self._working[str(worker.id)] = _Running(key, text, datetime.now(UTC), since)
         if made:
@@ -778,8 +818,10 @@ def _listed(states: list[WorkerState]) -> str:
             if state.last_active_at is None
             else f"Last active {ago(state.last_active_at)}."
         )
+        model = "" if state.worker.model is None else f", {state.worker.model}"
         lines.append(
-            f"- {state.worker.name} (id {state.worker.id}): {state.state}. {task} {size} {active}"
+            f"- {state.worker.name} (id {state.worker.id}{model}): {state.state}. "
+            f"{task} {size} {active}"
         )
     return "\n".join(lines)
 

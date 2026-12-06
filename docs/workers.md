@@ -20,8 +20,10 @@ in the background, and answers it. Every frame and field the app reads is in
   is given that name, the worker instructions (`WORKER_INSTRUCTIONS` in
   [`gem_ent.py`](../app/entities/gem_ent.py): you work for a gem, you get a task, you do
   it with your tools, your last message is your answer and all your gem sees), and the
-  model and built-in tools its boss has then. From there they are its own, to change
-  as a gem's are. Its name is its own among its boss's workers only, whatever its case.
+  model and built-in tools its boss has then, or the model its boss names for it
+  ([below](#the-model-of-a-worker)). From there they are its own, the user's to change
+  as a gem's are: its boss's model can change and its own stays. Its name is its own
+  among its boss's workers only, whatever its case.
 - **It is not told the Darbar text**
   ([`instructions.py`](../app/entities/instructions.py)): only its own instructions.
 - **It may use exactly the connections its boss may use**, with the same narrowings for
@@ -35,18 +37,19 @@ in the background, and answers it. Every frame and field the app reads is in
 Every gem that is not a worker is offered four tools for its workers, in a call and in
 writing, after its tools to watch with:
 
-- **`send_worker(worker, task, context)`** sends a task. `worker` is a short name the
-  boss picks (a new one makes the worker), `task` the brief in plain words, and
-  `context` `continue`, `fresh` or `compact`. It returns at once: "Sent to reader. Its
-  answer comes back to you as an event." It is refused, as its result, while that
-  worker is working ("reader is still working on its last task: stop it, or wait for
-  its answer"), and while four of the gem's workers are (`MOST_WORKING`). What is
+- **`send_worker(worker, task, context, model)`** sends a task. `worker` is a short
+  name the boss picks (a new one makes the worker), `task` the brief in plain words,
+  `context` `continue`, `fresh` or `compact`, and `model` `same` or the name of a model
+  (see [The model of a worker](#the-model-of-a-worker)). It returns at once: "Sent to
+  reader. Its answer comes back to you as an event." It is refused, as its result, while
+  that worker is working ("reader is still working on its last task: stop it, or wait
+  for its answer"), and while four of the gem's workers are (`MOST_WORKING`). What is
   decided (which worker, whether it works, how many do) is decided under one lock for
   each boss (the gem entity's, which a delete holds too), so tool calls made in one
   round cannot make the same worker twice or pass the four.
 - **`stop_worker(worker)`** stops one. Its result says it stopped, once its task's turn
   is stored. Nothing else tells the boss.
-- **`workers()`** lists them, a line each: its name and id, `idle`, `working` or `compacting`, the first line
+- **`workers()`** lists them, a line each: its name, id and model, `idle`, `working` or `compacting`, the first line
   of its latest task, the size of its context in tokens (the estimate
   [`GET /context`](chat-contract.md#get-v1gemsgem_idcontext) gives), and how long ago
   it was last active. Size and age only: never its cache or its cost.
@@ -60,6 +63,30 @@ writing, after its tools to watch with:
   its reply in memory ([`written_ent.py`](../app/entities/written_ent.py)): the text of a
   request still running is in no log yet. Idle: its latest task and the last 1,500
   characters of its last answer, from its log.
+
+### The model of a worker
+
+A worker's model is picked when it is made, and its boss cannot change it after.
+`send_worker`'s `model` is `same`, or a model's name: any that
+[`GET /v1/voice/models`](chat-contract.md) lists.
+
+| `model` | A new worker | One the boss has already |
+| --- | --- | --- |
+| `same` | Is made with its boss's model, as it is then | Is sent the task, with the model it has |
+| Its own model's name | | Is sent the task |
+| Another model's name | Is made with that model | Refused: "reader works with Haiku 5.5, and that cannot be changed here: send it with `same`, or use a new name for a worker with Sonnet 5.5" |
+
+- **For another model, the boss makes another worker**, under a new name. A worker is
+  a name and a model: a slip in `model` is a refusal, never a worker quietly moved to
+  another model, with its whole context sent again uncached.
+- **A name that is no model is refused**, as the tool's result, with the names that are.
+  The boss's model is never used in its place: the boss can send again in the same reply.
+- **No worker is made with a model whose provider has no key.** The tool's result says
+  so ("no Anthropic key is set, so Haiku 5.5 cannot be used: name another model, or
+  `same` for yours"). Chat, which holds the keys, says which
+  ([`chat_ent.py`](../app/entities/chat_ent.py), `unusable`).
+- **The user can change it**, as a gem's: through the gem routes, with the worker's id.
+  It then starts cold, as a gem does.
 
 ## How a task runs
 

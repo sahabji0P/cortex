@@ -1345,9 +1345,10 @@ tools for them are `send_worker`, `stop_worker`, `workers` (a list of them) and
 Deleting a gem deletes its workers, and each is kept as the gem is (see
 [A deleted gem](#a-deleted-gem)): its gem's `/workers` still lists them. A worker deleted
 on its own leaves its gem's list. A worker's config is a gem's, with `boss` its gem's
-id (null for a gem), its instructions the worker instructions it was made with, and its
-model and built-in tools its gem's when it was made. It uses the connections its gem may
-use; a worker's id cannot be named in a connection's `gems`.
+id (null for a gem), its instructions the worker instructions it was made with, its
+built-in tools its gem's when it was made, and its model its gem's then, or the one its
+gem named as it made it (see [Workers](workers.md#the-model-of-a-worker)). It uses the
+connections its gem may use; a worker's id cannot be named in a connection's `gems`.
 
 A worker, as `GET /v1/gems/{gem_id}/workers` answers:
 
