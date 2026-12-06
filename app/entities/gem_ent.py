@@ -420,12 +420,15 @@ class GemEntityClass:
             await self._check_name_free(gem)
             return await self._docdb.insert(gem)
 
-    async def create_worker(self, boss: GemConfig, name: str) -> GemConfig:
+    async def create_worker(
+        self, boss: GemConfig, name: str, *, model: GemModelName | None = None
+    ) -> GemConfig:
         """Make one of a gem's workers, named as the gem named it.
 
-        It is given `WORKER_INSTRUCTIONS`, and the model and built-in tools its boss has
-        now. Raises `ValueError` for a name that cannot be one, and `ConflictError` if
-        the gem has a worker of that name already, or is a worker itself.
+        It is given `WORKER_INSTRUCTIONS`, the built-in tools its boss has now, and
+        `model`, or with none its boss's model now. Raises `ValueError` for a name or a
+        model that cannot be one, and `ConflictError` if the gem has a worker of that
+        name already, or is a worker itself.
         """
         if boss.boss is not None:
             raise ConflictError("A worker has no workers of its own")
@@ -437,7 +440,7 @@ class GemEntityClass:
                 "version": GEM_CONFIG_VERSION,
                 "name": name,
                 "instructions": WORKER_INSTRUCTIONS,
-                "model": _MODEL_TO_SAVE.validate_python(boss.model),
+                "model": _MODEL_TO_SAVE.validate_python(model or boss.model),
                 # A tool the boss has that has since gone is not given.
                 "tools": [tool for tool in boss.tools if tool in GEM_TOOL_NAMES],
                 "boss": str(boss.id),
