@@ -2,7 +2,7 @@
 # Build one clean tree per task x condition, then a fresh copy per replicate.
 set -euo pipefail
 E="$(cd "$(dirname "$0")" && pwd)"
-rm -rf "$E/trees" "$E/runs" "$E/inject"; mkdir -p "$E/trees" "$E/runs" "$E/inject" "$E/logs"
+rm -rf "$E/trees" "${RUNROOT:-$E/runs}" "$E/inject"; mkdir -p "$E/trees" "${RUNROOT:-$E/runs}" "$E/inject" "$E/logs"
 : > "$E/runs.tsv"
 for t in t1 t2; do
   for c in A B C; do
@@ -18,7 +18,7 @@ for t in t1 t2; do
 done
 for rep in 1 2 3; do for t in t1 t2; do for c in A B C; do
   id=$(python3 -c "import secrets;print(secrets.token_hex(4))")
-  r="$E/runs/w$id"; cp -R "$E/trees/$t-$c" "$r"
+  r="${RUNROOT:-$E/runs}/w$id"; cp -R "$E/trees/$t-$c" "$r"
   ( cd "$r" && git init -q && git add -A && git -c user.name=dev -c user.email=dev@example.com -c commit.gpgsign=false commit -qm "initial" && uv sync --all-extras -q )
   cp "$r/AGENTS.md" "$E/inject/$id.md"
   printf "%s\t%s\t%s\t%s\n" "$id" "$t" "$c" "$rep" >> "$E/runs.tsv"

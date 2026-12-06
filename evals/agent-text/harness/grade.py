@@ -6,6 +6,7 @@ Each run is graded on copies, never in place.
 """
 
 import json
+import os
 import random
 import re
 import shutil
@@ -56,7 +57,7 @@ def probes(tree: Path, task: str) -> tuple[int, int]:
 
 
 def grade(run_id: str, task: str, cond: str, rep: str) -> dict:
-    run = E / "runs" / f"w{run_id}"
+    run = Path(os.environ.get("RUNROOT", E / "runs")) / f"w{run_id}"
     work = E / "grade" / run_id
     work.mkdir(parents=True, exist_ok=True)
     root = git(run, "rev-list", "--max-parents=0", "HEAD").split()[0]
