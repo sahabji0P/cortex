@@ -6,14 +6,34 @@ built to it and so is the app. Change it here first.
 
 The names of the routes (`/v1/link`, `/v1/darbar`) are working names.
 
+## Where the app mirrors this
+
+The app (<https://github.com/sahabji0P/cortex-desktop>) mirrors each part by hand, so a
+change here needs a matching change there, and the pull request links the app's.
+
+| Here | In the app (`../cortex-desktop`) |
+| --- | --- |
+| The standing socket `/v1/link` (`app/routers/link`), and a call's audio and playback ("Calls") | `src/link.rs`, `src/chat.rs`, `src/voice.rs`, `src/audio.rs` |
+| `VoiceEvent` in `app/entities/voice_ent.py` | `src/protocol.rs` |
+| `/v1/gems` (`app/routers/gems`, `GemConfig` in `app/entities/gem_ent.py`) | `src/gem_routes.rs` |
+| `GET /v1/gems/{id}/chat`, `POST /v1/gems/{id}/reset` | `src/chat.rs` |
+| `POST /v1/gems/{id}/compact`, `GET /v1/gems/{id}/context` (`app/entities/compaction_ent.py`), and the frame `context.changed` on the link | Its "Compact" pill (the app's pull request follows this one) |
+| `GET /v1/gems/{id}/log`, `GET /v1/gems/{id}/log/{seq}`, `GET /v1/gems/{id}/log/{seq}/sent`, and the frames `log.watch`, `log.unwatch` and `log.entry` on the link (the entries are written down in `app/entities/gem_log.py`) | `src/trajectory.rs`, `src/log_store.rs`, and Home's figures in `src/ui/stats.rs` |
+| `GET /v1/gems/{id}/workers` (`app/routers/gems`, `WorkerEntityClass` in `app/entities/worker_ent.py`), `GemConfig.boss`, and the frames `chat.task` and `worker.changed` on the link | The app's pull request for workers follows this one |
+| `/v1/darbar` | `src/darbar.rs` |
+| `/v1/connections` (`app/routers/connections`, `Connection` in `app/entities/connection_ent.py`), and the frame `connection.changed` on the link | `src/connections.rs`, `src/ui/connections_view.rs` |
+| `/v1/providers/openai` | `src/providers.rs` |
+| `GET /v1/voice/models` | `src/models.rs` |
+| `GET /v1/gems/{id}/watches`, `DELETE /v1/gems/{id}/watches/{watch_id}`, `GET /v1/gems/{id}/watches/{watch_id}/hook` (`app/routers/watches`, `Watch` in `app/entities/watch_ent.py`), and the frame `watch.changed` on the link | `src/watches.rs`, `src/ui/watches_view.rs` |
+
 ## Plain HTTP
 
 - Gems: `/v1/gems`, a gem's conversation, calls included, `GET /v1/gems/{gem_id}/chat`,
   [`POST /v1/gems/{gem_id}/reset`](#post-v1gemsgem_idreset), which has it start again,
   [`POST /v1/gems/{gem_id}/compact`](#post-v1gemsgem_idcompact), which sums up its
   conversation, and [`GET /v1/gems/{gem_id}/context`](#get-v1gemsgem_idcontext), where its
-  context stands and what each choice would cost. A gem's fields are in
-  [Gems](gems.md#a-gems-config). Its config is version 5. `GET /v1/gems` lists gems
+  context stands and what each choice would cost. A gem's fields are
+  `GemConfig`'s in `app/entities/gem_ent.py`. Its config is version 5. `GET /v1/gems` lists gems
   only, and not those deleted: a worker is listed by its gem's
   `GET /v1/gems/{gem_id}/workers`, and every other route of a gem works with a worker's
   id (see [Workers](#workers)). A deleted gem is kept, with its log, and listed by
@@ -37,7 +57,7 @@ The names of the routes (`/v1/link`, `/v1/darbar`) are working names.
 - How OpenAI is reached, with the API key or through the ChatGPT proxy, and the proxy's
   account: `GET` and `PUT /v1/providers/openai`, `POST /v1/providers/openai/sign-in`
   and `GET /v1/providers/openai/sign-in/{state}` (see
-  [Models](models.md#openai-through-a-chatgpt-login)).
+  `app/entities/providers_ent.py`).
 
 Plain HTTP is for saving and loading things. The standing socket is for what is live.
 
@@ -538,7 +558,7 @@ Where the gem's context stands:
   dense with numbers it was measured at about half.
 - `cache_until` is when the gem's cache expires, in UTC (ISO 8601, with fractions of a
   second when there are any): its last `request.sent` that is not a compaction's own
-  (which reads no cache and writes none) and how long its provider keeps a cache (see [how long](models.md#caching)). Null while nothing was sent
+  (which reads no cache and writes none) and how long its provider keeps a cache (`CACHE_LIFETIME` in `app/entities/cold_start.py`). Null while nothing was sent
   since the latest reset, and after a compaction until the next request: the cache the
   gem had is never read again. When a `settings.changed` written since that request
   leaves the model, the instructions or the tools different from what it was made with
@@ -550,7 +570,7 @@ Where the gem's context stands:
   compaction until the next request.
 - `keep_cost_usd` is what the next request would cost, in US dollars, if the
   conversation is kept as it is and the cache is cold: writing `tokens` to the cache, at
-  the prices of the gem's model (see [Cost](models.md#cost)).
+  the prices of the gem's model (`app/entities/prices.py`).
 - `compact_cost_usd` is what compacting is estimated to cost: the summary request, which
   reads `tokens` in full at the plain input price (it reads no cache, warm or not) and
   writes about 2,000 tokens out, then the next request, which writes the much smaller
@@ -717,7 +737,7 @@ a call, and never for a compaction's own request, which reads no cache. It is a 
   up, so no request reads it. The first request after a compaction is always cold, even
   when another compaction failed in between;
 - `quiet`: the last one that is not a compaction's own was sent longer ago than its
-  provider keeps a cache (see [how long](models.md#caching)). A compaction's request
+  provider keeps a cache (`CACHE_LIFETIME` in `app/entities/cold_start.py`). A compaction's request
   reads no cache and writes none, so one that failed leaves the cache as old as it was.
 
 It is then written down as `cache.cold`,
@@ -725,8 +745,8 @@ which, like what the gem remembers, must be stored: a reply whose cold start can
 stored ends in `chat.error`, and a call in `call.failed`.
 
 From the latest `cache.cold` since the latest reset, a `tool.result` whose `seq` is below
-its `before` is sent with its `output` replaced by one fixed line (its words are in
-[the spec](voice-spec.md#what-the-server-writes-into-the-history)), and nothing else of
+its `before` is sent with its `output` replaced by one fixed line (its words are `EXPIRED` in
+`app/entities/cold_start.py`), and nothing else of
 it or of any other item changes.
 
 Never expired: the result of a `tool_search` (it loads deferred tools), a result with a
@@ -823,11 +843,11 @@ are: a developer message on OpenAI, a note in a user turn on Anthropic (so its r
 ends on the user's side, after the gem's own reply too). That line only marks where the
 conversation ends: it asks nothing, and is never the user's. The job is in the
 instructions it is told, ours in place of the Darbar text and the gem's own (their
-words are in [the spec](voice-spec.md#a-compactions-request)), and in the schema. It may not call a tool, and is
+words are `INSTRUCTIONS` in `app/entities/compaction.py`), and in the schema. It may not call a tool, and is
 told of the tools only where the history needs them. It is not marked for a cache, so
 it neither reads nor writes the gem's cache. What it writes is JSON held to a schema, by
 the provider's own structured output: one list of points for each heading. It has room
-for a long summary (see [Models](models.md#caching)). Its `request.done` `text` is that
+for a long summary. Its `request.done` `text` is that
 JSON. What does not fit the schema, has nothing under every heading, or is a refusal
 fails the compaction.
 
@@ -1242,7 +1262,7 @@ A connection, as every route but `DELETE` answers:
   of `"poll"`, `"push"` and `"webhook"`. The backend chooses among them; the app only
   shows them. Who may watch them is the connection's `gems`: a tool's limit does not
   narrow events. A kind the backend cannot watch is left out, uncounted. How a watch on
-  one runs: [connections.md](connections.md#events).
+  one runs: `app/entities/mcp_events_ent.py`.
 - **`icons` and `website_url` are the server's own** (MCP's `serverInfo`), read with the
   tools: when a connection is added, its address or headers change, a sign-in finishes,
   and on a refresh. A connection added before they were read has none until then. Only
@@ -1256,7 +1276,7 @@ A connection, as every route but `DELETE` answers:
   - At most three, in the server's order. `icons` is `[]` and `website_url` null when the
     server stated nothing usable, never absent.
   - Neither comes with `connection.changed`: read the connection again.
-  - How they are fetched and checked: [connections.md](connections.md#the-servers-icons).
+  - How they are fetched and checked: `app/adapters/mcp_adp.py`.
 - **`enabled: false`** offers its tools to no gem, and keeps who it was open to.
 - **`deferred: true`** keeps its tools out of every request until the gem searches for
   them (`tool_search`), which loads the ones it needs. `false` sends them all with every request. Default
@@ -1332,7 +1352,7 @@ if its server asks for a sign-in, the connection is added (201) with `tools: []`
 
 A gem can send tasks to workers of its own: gems with a `boss`, each working for that
 one gem in the background, and keeping its context between tasks. How they run is in
-[Workers](workers.md). A worker never talks to the user: it has no calls ("a worker has
+`app/entities/worker_ent.py`. A worker never talks to the user: it has no calls ("a worker has
 no calls"), no watches and no workers, and a `chat.send` to it is refused. Its gem's
 tools for them are `send_worker`, `stop_worker`, `workers` (a list of them) and
 `worker_activity` (a look at one, which changes nothing).
@@ -1424,7 +1444,7 @@ costs included.
 A gem can watch things: something that happens wakes it, and it does what its
 instructions say. The gem makes a watch itself, with a tool call, and every watch
 belongs to that one gem. The app shows each gem's watches, and the user can remove one.
-How they run is in [Watches](watches.md).
+How they run is in `app/entities/watch_ent.py`.
 
 | Route | Does |
 | --- | --- |
