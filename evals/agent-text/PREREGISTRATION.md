@@ -28,7 +28,7 @@ about docs or process.
 ## Runs
 
 3 replicates per condition per task (18 runs). Each run: a fresh single-commit git repo
-(no history, no remote) in a randomly named directory, `claude -p --model sonnet`,
+(no history, no remote) in a randomly named directory, `claude -p --model sonnet` (haiku: amendment 2),
 `--setting-sources project`, no MCP servers, the condition's AGENTS.md given with
 `--append-system-prompt-file` (Claude Code does not load AGENTS.md by itself), the same
 budget and time limit for all, and a throwaway database name. A run that crashes or times
@@ -75,3 +75,9 @@ All 18 first runs ended on the account's usage limit (HTTP 429 `usage_limit_reac
 every condition alike, not a subject's outcome, so all 18 are void and none was graded.
 They are run again from fresh copies. "No re-runs" stands for a subject's own crash or
 timeout.
+
+## Amendment 2 (2026-12-06, before any run was graded)
+
+The owner chose the rerun: after the limit resets, with `--model haiku` (Haiku 5.5) as the
+subject instead of Sonnet, 3 runs at a time. A run that hits the usage limit again is void
+and started again from a fresh copy once the limit allows. Nothing else changes.

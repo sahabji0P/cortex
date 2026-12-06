@@ -6,7 +6,7 @@ cd "$E/runs/w$id" || exit 1
 start=$(date +%s)
 env -i HOME="$HOME" USER="$USER" LOGNAME="$USER" PATH="$PATH" SHELL=/bin/zsh LANG=en_US.UTF-8 TMPDIR="$TMPDIR" \
   MONGODB_DB_NAME="cortex_eval_$id" \
-  timeout 2700 claude -p --model sonnet --setting-sources project --strict-mcp-config \
+  timeout 2700 claude -p --model haiku --setting-sources project --strict-mcp-config \
   --mcp-config '{"mcpServers":{}}' --dangerously-skip-permissions \
   --append-system-prompt-file "$E/inject/$id.md" --max-budget-usd 10 \
   --output-format stream-json --verbose -- "$(cat "$E/tasks/$task.md")" \
