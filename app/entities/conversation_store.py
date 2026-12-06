@@ -14,7 +14,7 @@ config is (see `GemEntityClass.delete`).
 import contextlib
 from collections.abc import Sequence
 from datetime import datetime
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Literal
 
 from bson import ObjectId
 from pydantic import BaseModel, ConfigDict, Field
@@ -38,6 +38,7 @@ __all__ = [
     "ConversationStoreClass",
     "Kept",
     "LogEntry",
+    "LogKind",
     "Remembered",
     "as_shown",
     "kind_of",
@@ -47,9 +48,41 @@ __all__ = [
 
 _COLLECTION = "GemLog"
 
+# Every kind of entry the backend writes. Writing one not named here fails pyright, and
+# `tests/test_contract.py` fails until docs/chat-contract.md ("A gem's log") names it.
+# An entry read back keeps `kind: str`: a log may hold kinds an older backend wrote.
+type LogKind = Literal[
+    "user.said",
+    "note.written",
+    "gem.said",
+    "tool.called",
+    "tool.result",
+    "event.received",
+    "gem.reset",
+    "cache.cold",
+    "context.compacted",
+    "event.came",
+    "settings.changed",
+    "call.opened",
+    "call.closed",
+    "turn.opened",
+    "turn.closed",
+    "request.sent",
+    "request.done",
+    "search.ran",
+    "tool.started",
+    "tool.done",
+    "tool.backgrounded",
+    "compaction.started",
+    "compaction.ended",
+    "watch.added",
+    "watch.removed",
+    "worker.sent",
+]
+
 # The kinds of entry that are what a gem remembers. An entry of any other kind is never
 # sent to a model.
-REMEMBERED: tuple[str, ...] = (
+REMEMBERED: tuple[LogKind, ...] = (
     "user.said",
     "note.written",
     "gem.said",
@@ -59,24 +92,28 @@ REMEMBERED: tuple[str, ...] = (
 )
 
 # The kind of entry that resets a gem: its conversation starts again after it.
-RESET = "gem.reset"
+RESET: LogKind = "gem.reset"
 
 # The kind of entry that says a conversation started cold (see `cold_start.py`).
-COLD = "cache.cold"
+COLD: LogKind = "cache.cold"
 
 # The kind of entry that says a conversation was compacted (see `compaction.py`).
-COMPACTED = "context.compacted"
+COMPACTED: LogKind = "context.compacted"
 
 # The kind of entry that says an event came in, for a watch of the gem's.
-EVENT_CAME = "event.came"
+EVENT_CAME: LogKind = "event.came"
 
 # The kind of entry that remembers an event, as the gem is told it.
-EVENT_RECEIVED = "event.received"
+EVENT_RECEIVED: LogKind = "event.received"
 
-_KIND_BY_ROLE = {"user": "user.said", "developer": "note.written", "assistant": "gem.said"}
+_KIND_BY_ROLE: dict[str, LogKind] = {
+    "user": "user.said",
+    "developer": "note.written",
+    "assistant": "gem.said",
+}
 
 
-def kind_of(item: Item, source: Source | None = None) -> str:
+def kind_of(item: Item, source: Source | None = None) -> LogKind:
     """The kind of entry that remembers this item, written by `source`.
 
     An event is told to the gem as a user message, but it is not the user's: its kind
