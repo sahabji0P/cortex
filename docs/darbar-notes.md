@@ -146,7 +146,7 @@ Things that came up while planning. One line each, as a reminder. Started 2026-1
 - The app shows a webhook's address and secret only when asked, from a route of its own. Never in the list.
 - Removing a watch does not remove the webhook at the sender: the gem does it if it has the tool, else the user.
 
-### Workers (decided 2026-11-30, see workers.md)
+### Workers (decided 2026-11-30, see `worker_ent.py`)
 
 - A worker is a gem config with a boss. Its log, cache, compaction and cost are a gem's.
 - One boss each. No calls, no watches, no workers, and it never talks to the user yet.
