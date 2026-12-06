@@ -78,6 +78,6 @@ timeout.
 
 ## Amendment 2 (2026-12-06, before any run was graded)
 
-The owner chose the rerun: after the limit resets, with `--model haiku` (Haiku 5.5) as the
+The owner chose the rerun: after the limit resets, with `--model claude-haiku-5-5` (Haiku 5.5) as the
 subject instead of Sonnet, 3 runs at a time. A run that hits the usage limit again is void
 and started again from a fresh copy once the limit allows. Nothing else changes.
