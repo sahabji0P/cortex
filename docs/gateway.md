@@ -32,7 +32,7 @@ Agents are kept in the `Agents` collection, one document each:
 | --- | --- |
 | `name` | what the user calls it: required, trimmed, at most 100 characters. No two agents have one name, whatever its case |
 | `token_hash` | the SHA-256 of its token. The token itself is never kept |
-| `last_used_at`, `last_directory`, `last_client` | when it last asked for its tools or called one, the directory that request named (cleaned, null when none), and its `User-Agent`, cut to 200 characters. Null until then |
+| `last_used_at`, `last_directory`, `last_client` | when it last asked for its tools or called one, the directory that request named (cleaned, cut to 1,000 characters, null when none), and its `User-Agent`, cut to 200 characters. Null until then |
 | `created_at`, `updated_at` | when it was added, and when it was last renamed or given a new token |
 
 - **A token** is `cortex_` followed by 43 random characters. It is sent once, in the

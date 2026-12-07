@@ -75,7 +75,7 @@ when all of these hold, read when it asks for the list and again at every call:
 An agent that may use a connection may use all its tools: a tool's limit is for gems.
 
 **The paths.** Each is absolute, at most 1,000 characters, and stored cleaned (no
-trailing slash, no `.` or `..`). One given twice is kept once, and a connection keeps at
+trailing slash, no `.` or `..`, no spaces or line ends around it). One given twice is kept once, and a connection keeps at
 most 50. `~` is not expanded: the app sends full paths. They are compared by their parts, as text: `/work/app` is inside
 `/work`, `/workshop` is not, and a path through a symlink is a different path. The
 directory is what the agent says it is ([Security](gateway.md#security)).
