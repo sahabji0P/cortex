@@ -3,7 +3,9 @@
 A connection is a tool server the user has added: an [MCP](https://modelcontextprotocol.io)
 server reached by its address, over Streamable HTTP. Its tools are offered to the gems
 it is open to, next to web search, in a call and in writing, and they are run the same
-way: by the one loop, carrying on in the background when a reply is cut.
+way: by the one loop, carrying on in the background when a reply is cut. They are also
+offered to the coding agents outside Cortex it is open to, through
+[the gateway](gateway.md).
 
 This page says how the backend treats a connection. Its routes, the shape the app reads
 and the `connection.changed` frame are in
@@ -24,20 +26,23 @@ Connections are kept in the `Connections` collection, one document each:
 | `oauth` | for a connection that signs in through the browser: how its server is signed in to, as the server's metadata says (the sign-in server, its addresses, the scope asked for). Null for one that does not sign in |
 | `oauth_client` | this backend's registration as a client of the sign-in server, with its secret if it was given one, and the address the browser was registered to come back to |
 | `oauth_tokens` | the pass: what lets us in, what renews it, and when it runs out (null when the sign-in server did not say). Null when a sign-in is needed |
-| `enabled` | off, no gem is offered its tools, and who it was open to is kept. Default on |
-| `deferred` | on, its tools are not sent with every request: a gem finds and loads them with `tool_search` when it needs one (see [Deferred tools](#deferred-tools)). Off, all of them are sent in full with every request. Default on |
+| `enabled` | off, no gem and no agent is offered its tools, and who it was open to is kept. Default on |
+| `deferred` | on, its tools are not sent with every request: a gem finds and loads them with `tool_search` when it needs one (see [Deferred tools](#deferred-tools)). Off, all of them are sent in full with every request. Default on. It is for gems only |
 | `gems` | the gems it is open to: `"all"`, or a list of gem ids. **A new connection is open to none** until the user says which |
+| `agents` | the [gateway](gateway.md)'s agents it is open to: `"all"`, or a list of agent ids. **A new connection is open to none** |
+| `directories` | where an agent has to be working to be offered it: a list of absolute paths, empty for anywhere (see [Agents and directories](#agents-and-directories)) |
 | `tools` | a copy of the tools the server listed when it was last asked: each one's name, title, description and schema |
 | `events` | a copy of the kinds of event the server serves (see [Events](#events)), made with the tools: each one's name, description, deliveries and schema |
 | `icons`, `website_url` | how the server shows itself, as it stated when its tools were last copied (see [The server's icons](#the-servers-icons)). Empty and null when it stated nothing |
-| limits | for one tool, the gems it is open to. A limit only narrows: the tool is offered to a gem when the connection is open to the gem and the limit names it too. A limit that names no gem turns the tool off for everyone. A tool with no limit is open to whoever the connection is |
+| limits | for one tool, the gems it is open to. It says nothing to agents. A limit only narrows: the tool is offered to a gem when the connection is open to the gem and the limit names it too. A limit that names no gem turns the tool off for everyone. A tool with no limit is open to whoever the connection is |
 
 ## Who may use what
 
 **It is said on the connection, not on the gem.** A gem's own `tools` name the built-in
-tools only. Which gems may use a connection, and for one tool a narrower list, is the
-whole permission layer for now. There is no "ask first" yet (see the
-[notes](darbar-notes.md)). It is checked twice:
+tools only. Which gems and which agents may use a connection, for one tool a narrower
+list of gems, and for agents the directories, is the whole permission layer for now.
+There is no "ask first" yet (see the [notes](darbar-notes.md)). For a gem it is checked
+twice:
 
 - **When a reply or a call starts**, it decides which tools the gem is told of. A written
   reply reads it every time, so a change applies from the next message. A call reads it
@@ -55,9 +60,31 @@ provider refuses a history with calls of a tool it is not told of, so such a too
 still declared, with the description "This tool is not available to you now." and an
 empty schema, and a call of it is answered with the same words.
 
+### Agents and directories
+
+A connection has a second audience: the agents of [the gateway](gateway.md), apart from
+its gems. Opening it to one opens nothing to the other. An agent is offered a connection
+when all of these hold, read when it asks for the list and again at every call:
+
+- the connection is on,
+- its `agents` is `"all"` or names the agent,
+- its `directories` is empty, or the agent is working in one of those directories or
+  inside one. An agent that names no directory is offered only the connections whose
+  `directories` is empty.
+
+An agent that may use a connection may use all its tools: a tool's limit is for gems.
+
+**The paths.** Each is absolute, at most 1,000 characters, and stored cleaned (no
+trailing slash, no `.` or `..`, no spaces or line ends around it). One given twice is kept once, and a connection keeps at
+most 50. `~` is not expanded: the app sends full paths. They are compared by their parts, as text: `/work/app` is inside
+`/work`, `/workshop` is not, and a path through a symlink is a different path. The
+directory is what the agent says it is ([Security](gateway.md#security)).
+
+Deleting an agent takes it out of every connection.
+
 ## The copy of a server's tools
 
-**A gem is offered the copy, never the server's list of the moment.** The copy is made
+**A gem or an agent is offered the copy, never the server's list of the moment.** The copy is made
 when the connection is added, again when its address or headers change, and when the
 user asks (`POST /v1/connections/{id}/refresh`). So the descriptions a model reads are
 the ones the user was shown: a server cannot reword a tool, or add one, behind the
@@ -128,7 +155,8 @@ host for one:
 - **Arguments.** The model's arguments go to the server as they are. The tool's schema is
   the server's, so it is sent to the model with `strict` off, and the arguments are the
   model's best effort.
-- **The result comes back as text**: text parts as they are, a link as its name and
+- **A gem's result comes back as text** (an agent's is handed on whole, see
+  [the gateway](gateway.md#running-a-call)): text parts as they are, a link as its name and
   address, a picture or a sound as a line saying it is not shown. A result longer than
   20,000 characters is cut there, with a line saying how long it was: a result is kept
   whole in the conversation and sent with every request after it.
@@ -285,6 +313,9 @@ no frame carries it.
 Any page in the user's browser could open that link, as it is a plain `GET` on
 localhost. All it can do is show the user the server's own sign-in page, which the user
 has to finish: the pass comes back to this backend, never to the page.
+
+A call through [the gateway](gateway.md#running-a-call) that is refused for a sign-in is
+answered with the same link, and writes no gem down.
 
 **The gems whose calls were refused are told when the user signs in.** A refused call
 writes its gem down on the connection (`refused_gems`, never sent out of this backend).

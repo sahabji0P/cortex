@@ -14,6 +14,8 @@ Things that came up while planning. One line each, as a reminder. Started 2026-1
 - Granth (proposed): a long document a gem writes, kept in its Bhandar.
 - Vichar Dhara (proposed): the setting that carries a gem's thinking forward.
 - Connection: a tool server (MCP) the user has added. Still "for now".
+- Gateway: the one MCP server Cortex serves to agents.
+- Agent: a coding agent outside Cortex that the user has added to the gateway. Never a gem, as a gem is never an "agent".
 - No name yet: skills, the vault.
 - Cortex: the name of the whole project, which holds one or many gems. Never an assistant.
 
@@ -109,6 +111,8 @@ Things that came up while planning. One line each, as a reminder. Started 2026-1
 - The summary is one plain structured call: our own instructions, JSON per heading; code adds the identifiers and the user's own words. Asked as a note it was refused 9 of 9 on Haiku 5.5; this way 4 of 4 on Haiku and 1 of 1 on Sonnet wrote it. Decided 2026-11-27.
 - The summary request's job is in our instructions and the schema only. The conversation is closed by a line of ours that asks nothing ("End of the conversation."), never a user message: a closing "Summarise the conversation above." was read as the user's on gpt-6-luna. Ruled by the owner 2026-11-29.
 - To watch: on OpenAI, not measured: a structured summary request, what it takes without tools declared, and whether a call of a deferred tool with no search in the history is accepted (on Haiku 5.5 it is).
+- Coding agents on the Mac use your connections through one MCP server of ours, the gateway, with the sign-ins Cortex holds. Built 2026-12-07.
+- Which agents may use a connection, and in which directories, is said on the connection. A new one is open to none. Built 2026-12-07.
 
 ### Watches (decided 2026-11-26)
 
@@ -195,7 +199,19 @@ Things that came up while planning. One line each, as a reminder. Started 2026-1
 - Vault: secrets per gem, and shared ones. The model never sees a secret.
 - Vault: a gem without a secret asks the gem that has it to do the job. The secret is not handed over.
 - Permissions: allow, ask or block, per gem and tool. Built so far: which gems, per connection and per tool. No "ask".
-- Connections by local command (stdio): not until there is a sign-in. A route that starts a command is too open.
+- Connections by local command (stdio): not until there is a sign-in. A route that starts a command is too open. So the gateway reaches none either.
+- Gateway: a narrower list of tools per agent.
+- Gateway: a log of what each agent called, and its cost.
+- Gateway: telling a program that its tool list changed.
+- Gateway: passing a tool's annotations (read-only, destructive) through. A connection's copy does not keep them.
+- Gateway: Cortex starting the agents itself, so each session gets its own token and its directory is known.
+- Gateway: the app writing the programs' config files.
+- Gateway: gems behind it.
+- Gateway: the Cursor editor is untried.
+- Gateway: a call from Cursor is untried. Its command-line agent listed the tools.
+- Gateway: untried, a tool whose name is long under a program's own prefix, and a directory with letters outside Latin-1 sent by a Node program.
+- Gateway: the backend's own routes have no sign-in, so a program on the Mac can open a connection to itself. Agents and directories say what is offered, not what is walled off. Needs a secret only the app holds.
+- A deleted gem is taken out of connections from a list read earlier, with no lock (`forget_gem`). Fixed for agents, not for gems.
 - Connection headers, passes and registrations are kept in the database as given. They move to the vault.
 - A pass running out: a badge in the app only. No pop-up, no notification.
 - Sign-in servers that do not let Cortex register itself (Google's): next, with a client ID, secret and scope the user gives. Scope step-up on a 403: not built.

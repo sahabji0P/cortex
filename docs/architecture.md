@@ -20,7 +20,8 @@ config ← core ← adapters ← entities ← routers ← main
 - **`entities`** hold the logic. They reach the outside only through adapters.
 - **`routers`** are the HTTP and WebSocket endpoints, one folder each, with a
   `controller.py` (the routes), `models.py` (what goes in and out) and `service.py`.
-- **`main`** builds the app and includes every router.
+- **`main`** builds the app, includes every router, and puts the MCP endpoint of
+  [the gateway](gateway.md) at `/v1/gateway/mcp`, which is no router's.
 
 ## Where the code is
 
@@ -42,6 +43,7 @@ config ← core ← adapters ← entities ← routers ← main
 | `cartesia_tts_adp.py` | Cartesia text-to-speech, with each word's timing |
 | `parallel_adp.py` | Parallel web search |
 | `mcp_adp.py` | MCP tool servers, over Streamable HTTP, with their sign-in, their icons and their events |
+| `mcp_gateway_adp.py` | this backend as an MCP server, over Streamable HTTP, for agents outside it ([the gateway](gateway.md)) |
 | `cliproxy_adp.py` | CLIProxyAPI's management API: the proxy's ChatGPT logins |
 | `docdb_adp.py` | MongoDB |
 
@@ -70,7 +72,9 @@ config ← core ← adapters ← entities ← routers ← main
 | `providers_ent.py` | how OpenAI is reached (the API key or the proxy), and the proxy's account |
 | `instructions.py` | what the model is told, in layers |
 | `tools.py` | the tools a model may call, each a small object, and which a gem is offered |
-| `connection_ent.py` | the tool servers, which gem may use which, and signing in to them |
+| `connection_ent.py` | the tool servers, which gem and which agent may use which, and signing in to them |
+| `agent_ent.py` | the agents of [the gateway](gateway.md): each one's name, its token's hash and its latest request |
+| `gateway_ent.py` | what the gateway answers a request with: knowing the agent by its token, noting its latest request, and asking `connection_ent.py` for its tools and its calls |
 | `gem_event.py` | what wakes a gem: an event, and the shapes that cross between a watch's source and the gem |
 | `watch_ent.py` | a gem's watches: kept, run (MCP events, webhooks, timers), the fuse, and the gem's tools for them ([Watches](watches.md)) |
 | `mcp_events_ent.py` | the kinds of event a gem's connections serve, and running a watch on one |
@@ -82,7 +86,8 @@ config ← core ← adapters ← entities ← routers ← main
 
 `link` (the standing socket, which carries chat, calls and the log), `gems`, `watches` (a
 gem's watches), `hooks` (where a watch's webhook is posted, the one route meant to be
-reached from outside), `darbar`, `connections`, `providers` and `voice` (the model list).
+reached from outside), `darbar`, `connections`, `gateway` (the agents of
+[the gateway](gateway.md)), `providers` and `voice` (the model list).
 
 ## The loop, and the surface a reply is delivered on
 

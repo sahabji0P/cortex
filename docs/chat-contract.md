@@ -27,8 +27,10 @@ The names of the routes (`/v1/link`, `/v1/darbar`) are working names.
 - A gem's log, everything that happened with it: `GET /v1/gems/{gem_id}/log` (see
   [A gem's log](#a-gems-log)).
 - The Darbar text: `/v1/darbar`.
-- Connections, the tool servers gems can use, and which gem may use which:
-  `/v1/connections` (see [Connections](#connections-v1connections)).
+- Connections, the tool servers gems can use, and which gem and which agent may use
+  which: `/v1/connections` (see [Connections](#connections-v1connections)).
+- The gateway's agents, the coding agents outside Cortex that may use connections:
+  `/v1/gateway/agents` (see [The gateway](#the-gateway)).
 - A gem's watches, which the gem makes and the user can remove:
   `GET /v1/gems/{gem_id}/watches` and `DELETE /v1/gems/{gem_id}/watches/{watch_id}`, and
   a webhook's address and secret when the user asks to see them:
@@ -1149,21 +1151,22 @@ write takes its place whole. It applies to every conversation opened after the c
 ## Connections: `/v1/connections`
 
 A connection is a tool server (an MCP server) the user has added. Its tools are offered
-to the gems it is open to, in a call and in writing, next to web search. The app is where
-the user adds one, signs in to it, and says who may use it. A tool call of one shows as
+to the gems it is open to, in a call and in writing, next to web search, and to the
+agents it is open to through [the gateway](#the-gateway). The app is where the user adds
+one, signs in to it, and says who may use it. A gem's tool call of one shows as
 `chat.tool` or `call.tool.call`, like a search. One frame about a connection travels on
 the socket: `connection.changed`, when its sign-in changes. Nothing that lets us in ever
 does.
 
 | Route | Does |
 | --- | --- |
-| `POST /v1/connections` | Adds one (201). Body: `name`, `url`, and optionally `headers`, `gems`, `enabled`, `deferred`. The server is asked for its tools before anything is kept: this can take up to 20 seconds to reach it, up to 20 more for each page of tools it lists, and up to 5 more to fetch its icons |
+| `POST /v1/connections` | Adds one (201). Body: `name`, `url`, and optionally `headers`, `gems`, `agents`, `directories`, `enabled`, `deferred`. The server is asked for its tools before anything is kept: this can take up to 20 seconds to reach it, up to 20 more for each page of tools it lists, and up to 5 more to fetch its icons |
 | `GET /v1/connections` | Every connection, in the order they were added |
 | `GET /v1/connections/{id}` | One connection |
-| `PATCH /v1/connections/{id}` | Changes only the fields sent: `name`, `url`, `headers`, `enabled`, `deferred`, `gems`, `tool_gems`. None may be null |
+| `PATCH /v1/connections/{id}` | Changes only the fields sent: `name`, `url`, `headers`, `enabled`, `deferred`, `gems`, `tool_gems`, `agents`, `directories`. None may be null |
 | `POST /v1/connections/{id}/refresh` | Asks the server for its tools again, and keeps what it lists now |
 | `POST /v1/connections/{id}/sign-in` | Begins a sign-in. Answers `{"url": "..."}`: open it in the user's browser. It works once, for 10 minutes |
-| `GET /v1/connections/{id}/sign-in/start` | The link a gem gives the user, opened in the browser: it begins a new sign-in each time and sends the browser on to the server's (302), so it never runs out. A connection signed in to already gets a page that says so (200), and one that cannot be signed in to a page that says why (404, 422 or 502). The app never calls it |
+| `GET /v1/connections/{id}/sign-in/start` | The link a gem or [the gateway](#the-gateway) gives the user, opened in the browser: it begins a new sign-in each time and sends the browser on to the server's (302), so it never runs out. A connection signed in to already gets a page that says so (200), and one that cannot be signed in to a page that says why (404, 422 or 502). The app never calls it |
 | `GET /v1/connections/sign-in/callback` | Where the browser comes back to after signing in. It answers the browser with a small page. The app never calls it |
 | `DELETE /v1/connections/{id}` | Deletes it (204) |
 
@@ -1179,6 +1182,8 @@ A connection, as every route but `DELETE` answers:
   "enabled": true,
   "deferred": true,
   "gems": ["6afdb62efdd277b795ce9401"],
+  "agents": ["6b1d2f44a1c9e05b7d3a9c10"],
+  "directories": ["/work/app"],
   "tools": [
     {
       "name": "find_issues",
@@ -1228,6 +1233,14 @@ A connection, as every route but `DELETE` answers:
 - **`tool_gems` in a `PATCH`** is an object of a tool's `name` (not `offered_as`) to a
   list of gem ids, or to null to lift the limit: `{"tool_gems": {"close_issue": []}}`.
   Only the tools named change.
+- **`agents` is which of [the gateway](#the-gateway)'s agents it is open to**: the string
+  `"all"`, or a list of agent ids. Left out when a connection is added, it is `[]`: open
+  to no agent. It is apart from `gems`, and a tool's limit does not narrow it.
+- **`directories` narrows where agents are offered it**: a list of paths, and `[]` means
+  any directory. Send full paths (`~` is not expanded). Each is kept cleaned, so what
+  comes back may differ from what was sent. The limits on a path and how one is matched
+  are in [Agents and directories](connections.md#agents-and-directories). It says nothing
+  to gems.
 - **`headers` goes in as an object** of name to value, as `{"Authorization": "Bearer
   ..."}`, and comes out as the names only. A value is never sent back, so a `PATCH` with
   `headers` replaces all of them.
@@ -1257,22 +1270,27 @@ A connection, as every route but `DELETE` answers:
     server stated nothing usable, never absent.
   - Neither comes with `connection.changed`: read the connection again.
   - How they are fetched and checked: [connections.md](connections.md#the-servers-icons).
-- **`enabled: false`** offers its tools to no gem, and keeps who it was open to.
+- **`enabled: false`** offers its tools to no gem and no agent, and keeps who it was open
+  to.
 - **`deferred: true`** keeps its tools out of every request until the gem searches for
   them (`tool_search`), which loads the ones it needs. `false` sends them all with every request. Default
   `true`. A search shows
-  as `chat.tool` or `call.tool.call` with the text "Looking for a tool".
+  as `chat.tool` or `call.tool.call` with the text "Looking for a tool". It is for gems
+  only: an agent is sent every tool in full.
 - **When a change applies.** In writing, from the next message. In a call, the tools
   offered are those of when it opened, but a tool closed to the gem during the call is
   refused when it is called.
 - **Failures.** A server that does not answer is a 502, `{"code": "upstream_failed",
   "message": "The server at ... could not be asked for its tools: the server answered
   401: its headers do not let us in"}`, and nothing is added or changed. A gem id that
-  names no gem, or a tool name the connection does not have, is a 422, `{"code":
+  names no gem, an agent id that names no agent, or a tool name the connection does not
+  have, is a 422, `{"code":
   "invalid", "message": "..."}`. A field that breaks a rule (a blank name, an address
-  that is not http or https) is FastAPI's 422, without its `input`: what was sent may
+  that is not http or https, a directory that is not an absolute path) is FastAPI's 422,
+  without its `input`: what was sent may
   hold a header's value. An id that names no connection is a 404.
-- Deleting a gem takes it out of every connection's `gems` and every limit.
+- Deleting a gem takes it out of every connection's `gems` and every limit. Deleting an
+  agent takes it out of every connection's `agents`.
 
 ### Signing in through the browser
 
@@ -1327,6 +1345,76 @@ if its server asks for a sign-in, the connection is added (201) with `tools: []`
   that answers 401 and publishes no sign-in.
 - A new `url` drops the sign-in, and the connection needs one again if the new server
   asks. An `Authorization` header in a `PATCH` drops it too.
+
+## The gateway
+
+The gateway is one MCP server that Cortex serves itself, for coding agents that run
+outside it on the user's Mac. An agent is one such program the user has added: a name and
+a secret token. It is never a gem. Through the gateway an agent uses the connections that
+are open to it. The app is where the user adds an agent, is shown its token, and says on
+each connection which agents may use it and where (`agents` and `directories`, in
+[Connections](#connections-v1connections)). No frame on the socket is about agents: the
+app reads the list when it needs it. How the gateway works is in
+[its own document](gateway.md).
+
+| Route | Does |
+| --- | --- |
+| `GET /v1/gateway/agents` | Every agent, in the order they were added |
+| `POST /v1/gateway/agents` | Adds one (201). Body: `name`. Answers the agent and its `token` |
+| `PATCH /v1/gateway/agents/{id}` | Renames it. Body: `name`. Answers the agent |
+| `POST /v1/gateway/agents/{id}/token` | Gives it a new token. Answers the agent and the `token`. The old one stops working at once |
+| `DELETE /v1/gateway/agents/{id}` | Deletes it (204). Its token stops working, and it is taken out of every connection |
+| `POST /v1/gateway/mcp` | The gateway itself, which agents connect to. The app never calls it |
+
+An agent, as the routes for agents answer it (`DELETE` answers nothing):
+
+```json
+{
+  "id": "6b1d2f44a1c9e05b7d3a9c10",
+  "name": "Agent One",
+  "last_used_at": "2026-12-07T09:40:00Z",
+  "last_directory": "/work/app",
+  "last_client": "example-client/1.0",
+  "created_at": "2026-12-07T09:00:00Z",
+  "updated_at": "2026-12-07T09:00:00Z"
+}
+```
+
+- **`name`** is required, trimmed, and at most 100 characters. No two agents have one
+  name, whatever its case.
+- **`token`** comes only with the answers of `POST /v1/gateway/agents` and
+  `POST /v1/gateway/agents/{id}/token`, beside the fields above: `cortex_` and 43
+  characters. The backend keeps only its hash and never sends it again, so the app shows
+  it then and says it cannot be seen again.
+- **`last_used_at`, `last_directory` and `last_client`** are when the agent last asked
+  the gateway for its tools or called one, the directory that request named, and its
+  `User-Agent`, cut to 200 characters. `last_used_at` is null until then, and can be
+  about a minute behind. `last_directory` is cleaned, cut to 1,000 characters, and null when that
+  request named none; `last_client` is null when it sent no `User-Agent`.
+- **Failures.** An id that names no agent is a 404, `{"code": "not_found", "message":
+  "Agent not found"}`. A name another agent has is a 409, `{"code": "conflict",
+  "message": "There is an agent called {name} already"}`. A blank or too long name is
+  FastAPI's 422.
+
+**What the user gives a program**, once. The lines for each program are in
+[Setting up a program](gateway.md#setting-up-a-program).
+
+- The address: `/v1/gateway/mcp` on the backend, `http://127.0.0.1:8000/v1/gateway/mcp`
+  by default. It is MCP over Streamable HTTP.
+- `Authorization: Bearer <the agent's token>`.
+- `Cortex-Directory: <the directory the program is working in>`, optional.
+
+**What the program gets:**
+
+- The tools of every connection that is on and open to the agent in that directory, each
+  under its `offered_as` name.
+- A call whose server asks for a sign-in Cortex can do is answered with the link to sign
+  in. A connection that did not need a sign-in before becomes `"sign_in_needed"`, and
+  every socket then gets `connection.changed`, as for any sign-in. No gem is woken for it.
+- A change to who may use a connection holds from the agent's next call, but a program
+  [is not told](gateway.md#listing-the-tools) that its tool list changed.
+- A call through the gateway is in no gem's log, and nothing lists what an agent called:
+  only its latest request, above.
 
 ## Workers
 

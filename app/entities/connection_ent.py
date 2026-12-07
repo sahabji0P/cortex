@@ -1,5 +1,5 @@
 """
-Connections: the tool servers gems can use, and which gem may use which.
+Connections: the tool servers gems and agents can use, and which of them may use which.
 
 A connection is one MCP server the user has added, kept in the `Connections` collection
 with a copy of the tools and kinds of event it listed when last asked. A gem is offered
@@ -15,12 +15,14 @@ import asyncio
 import hashlib
 import json
 import logging
+import posixpath
 import re
 import secrets
 import time
 from collections.abc import Awaitable, Callable, Collection, Coroutine, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from pathlib import PurePosixPath
 from typing import Annotated, Any, ClassVar, Literal, cast
 from urllib.parse import urlsplit
 
@@ -40,22 +42,28 @@ from app.adapters.mcp_adp import (
     McpFailure,
     McpListing,
     McpRegistration,
+    McpResult,
     McpServer,
     McpTokens,
     McpTool,
 )
+from app.adapters.mcp_gateway_adp import GatewayTool
 from app.config import settings
 from app.core.errors import InvalidError, NotFoundError, UpstreamError
 from app.core.times import UtcDatetime
+from app.entities.agent_ent import AgentEntityClass
 from app.entities.gem_ent import GemEntityClass
 from app.entities.gem_event import EventSink, GemEvent
 from app.entities.model import ToolSpec
 from app.entities.tools import Tool
 
 __all__ = [
+    "AGENT_UNAVAILABLE",
     "SIGN_IN_CALLBACK_PATH",
     "SIGN_IN_START_PATH",
+    "AgentScope",
     "Connection",
+    "ConnectionDirectories",
     "ConnectionEntityClass",
     "ConnectionEvent",
     "ConnectionHeader",
@@ -68,6 +76,7 @@ __all__ = [
     "Listener",
     "SignInOutcome",
     "ToolLimit",
+    "clean_directory",
     "offered_name",
 ]
 
@@ -75,6 +84,8 @@ _NAME_MAX_LENGTH = 100
 _URL_MAX_LENGTH = 2_000
 _HEADERS_MAX = 20
 _HEADER_VALUE_MAX_LENGTH = 4_000
+_DIRECTORY_MAX_LENGTH = 1_000
+_DIRECTORIES_MAX = 50
 # The key is the start of every one of the connection's tool names, as the model is told
 # them. A tool's name is at most 64 characters, so the key is kept short.
 _KEY_MAX_LENGTH = 20
@@ -109,6 +120,10 @@ _RENEW_BEFORE = timedelta(minutes=1)
 _ERROR_SHOWN_MAX_LENGTH = 100
 
 _log = logging.getLogger(__name__)
+
+# What a call of a tool that cannot be used is answered with: to a gem, and to an agent.
+_UNAVAILABLE = "This tool is not available to you now."
+AGENT_UNAVAILABLE = McpResult(text=_UNAVAILABLE, is_error=True)
 
 # What HTTP allows in a header's name.
 _HEADER_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
@@ -164,12 +179,46 @@ def _check_headers(value: dict[str, str]) -> dict[str, str]:
     return value
 
 
+def clean_directory(value: str | None) -> str | None:
+    """A directory as it is kept and compared, or None if this is not an absolute path.
+
+    Cleaned by its text alone (`posixpath.normpath`): no trailing slash, no `.` or `..`.
+    Nothing on the disk is looked at, so a link is not followed, and `~` is a name like
+    any other.
+    """
+    # The header is stripped where it is read, so what is kept is too.
+    if value is None or not (value := value.strip()).startswith("/"):
+        return None
+    # `normpath` leaves two leading slashes as they are, and by its parts that is
+    # another root than `/`.
+    return f"/{posixpath.normpath(value).lstrip('/')}"
+
+
+def _check_directories(value: list[str]) -> list[str]:
+    kept: dict[str, None] = {}
+    for given in value:
+        directory = clean_directory(given)
+        if directory is None:
+            raise ValueError("A connection's directory is an absolute path, starting with /")
+        if len(directory) > _DIRECTORY_MAX_LENGTH:
+            raise ValueError(
+                f"A connection's directory is at most {_DIRECTORY_MAX_LENGTH} characters"
+            )
+        kept[directory] = None
+    if len(kept) > _DIRECTORIES_MAX:
+        raise ValueError(f"A connection has at most {_DIRECTORIES_MAX} directories")
+    return list(kept)
+
+
 # The rules for each field, shared by the entity and the routes' input.
 type ConnectionName = Annotated[str, AfterValidator(_check_name)]
 type ConnectionUrl = Annotated[str, AfterValidator(_check_url)]
 type ConnectionHeaders = Annotated[dict[str, str], AfterValidator(_check_headers)]
+type ConnectionDirectories = Annotated[list[str], AfterValidator(_check_directories)]
 # The gems something is open to: every gem, or the ones named by id.
 type GemScope = Literal["all"] | list[str]
+# The same for agents, the programs outside Cortex that use the gateway.
+type AgentScope = Literal["all"] | list[str]
 
 
 class ConnectionHeader(BaseModel):
@@ -243,6 +292,12 @@ class Connection(BaseModel):
     # with `tool_search` when it needs one. Off, they are sent in full with every request.
     deferred: bool = True
     gems: GemScope = Field(default_factory=list[str])
+    # The agents it is open to, through the gateway. A tool's limit and `deferred` are
+    # for gems alone: an agent it is open to may use every one of its tools.
+    agents: AgentScope = Field(default_factory=list[str])
+    # Where an agent has to be working to use it: in one of these directories or inside
+    # one. Empty: anywhere.
+    directories: ConnectionDirectories = Field(default_factory=list[str])
     tools: list[ConnectionTool] = Field(default_factory=list[ConnectionTool])
     # How many tools the server listed that were not kept (see `_kept`).
     tools_left_out: int = 0
@@ -322,9 +377,37 @@ class Connection(BaseModel):
         limit = self.limit(tool)
         return limit is None or gem in limit
 
+    def open_to_agent(self, agent: str, directory: str | None) -> bool:
+        """Whether the agent with this id, working in `directory`, may use its tools now.
+
+        A directory is inside another by the parts of its path, not by its text. An
+        agent that names none, or no absolute path, may use only a connection that is
+        for any directory.
+        """
+        if not self.enabled or (self.agents != "all" and agent not in self.agents):
+            return False
+        if not self.directories:
+            return True
+        here = clean_directory(directory)
+        return here is not None and any(
+            PurePosixPath(here).is_relative_to(one) for one in self.directories
+        )
+
 
 # The fields a client may change. `tool_gems` changes the limits, one tool at a time.
-_EDITABLE = frozenset({"name", "url", "headers", "enabled", "deferred", "gems", "tool_gems"})
+_EDITABLE = frozenset(
+    {
+        "name",
+        "url",
+        "headers",
+        "enabled",
+        "deferred",
+        "gems",
+        "agents",
+        "directories",
+        "tool_gems",
+    }
+)
 
 # Told the id of a connection whose sign-in has changed: it needs one now, or one was
 # just made. It may raise: that is not passed on.
@@ -563,7 +646,8 @@ def _cut(text: str) -> str:
 
 
 class ConnectionEntityClass:
-    """Add, read, change and remove connections, and say which tools a gem is offered."""
+    """Add, read, change and remove connections, and say which tools a gem or an agent
+    is offered."""
 
     def __init__(
         self,
@@ -571,11 +655,13 @@ class ConnectionEntityClass:
         docdb: DocDBAdapterClass,
         mcp: McpAdapterClass,
         gems: GemEntityClass,
+        agents: AgentEntityClass,
         events: EventSink | None = None,
     ) -> None:
         self._docdb = docdb
         self._mcp = mcp
         self._gems = gems
+        self._agents = agents
         # Where a sign-in is told to the gems whose calls it refused. None: no gem is.
         self._events = events
         # Sign-ins begun and not yet come back, by their `state`. Kept in memory only:
@@ -603,15 +689,18 @@ class ConnectionEntityClass:
         url: str,
         headers: Mapping[str, str] | None = None,
         gems: GemScope | None = None,
+        agents: AgentScope | None = None,
+        directories: Sequence[str] | None = None,
         enabled: bool = True,
         deferred: bool = True,
     ) -> Connection:
         """Add a connection: its server is asked for its tools, and they are kept.
 
-        It is open to no gem unless `gems` says which. A server that asks for a sign-in
-        this backend can do is kept with no tools, needing a sign-in. Raises
-        `UpstreamError` if the server cannot be reached or does not answer, or refuses
-        us with nothing to sign in by, and nothing is kept then.
+        It is open to no gem unless `gems` says which, and to no agent unless `agents`
+        does. `directories` is empty, for any directory, unless given. A server that
+        asks for a sign-in this backend can do is kept with no tools, needing a sign-in.
+        Raises `UpstreamError` if the server cannot be reached or does not answer, or
+        refuses us with nothing to sign in by, and nothing is kept then.
         """
         now = datetime.now(UTC)
         connection = Connection(
@@ -624,6 +713,8 @@ class ConnectionEntityClass:
             enabled=enabled,
             deferred=deferred,
             gems=await self._scope([] if gems is None else gems),
+            agents=await self._agent_scope([] if agents is None else agents),
+            directories=list(directories or ()),
             checked_at=now,
             created_at=now,
             updated_at=now,
@@ -661,7 +752,7 @@ class ConnectionEntityClass:
         before = await self.get(connection_id)
         fields: dict[str, Any] = {
             field: changes[field]
-            for field in ("name", "url", "enabled", "deferred")
+            for field in ("name", "url", "enabled", "deferred", "directories")
             if field in changes
         }
         if "headers" in changes:
@@ -681,6 +772,8 @@ class ConnectionEntityClass:
             current = await self.get(connection_id)
             if "gems" in changes:
                 fields["gems"] = await self._scope(changes["gems"])
+            if "agents" in changes:
+                fields["agents"] = await self._agent_scope(changes["agents"])
             # Checked as a whole, so a change can never leave a connection that would
             # not load.
             updated = Connection.model_validate(
@@ -912,6 +1005,20 @@ class ConnectionEntityClass:
                 changed = connection.model_copy(update={"gems": gems, "limits": limits})
                 await self._store(changed, {"gems", "limits"})
 
+    async def forget_agent(self, agent_id: str) -> None:
+        """An agent has been deleted: it is taken out of every connection that names it."""
+        for connection in await self.list_all():
+            if connection.agents == "all" or agent_id not in connection.agents:
+                continue
+            # Read again under its lock: who it is open to may have been changed since,
+            # and that change is not to be undone. It may be gone, too.
+            async with self._lock(connection.id):
+                current = await self._docdb.get(Connection, filters={"id": connection.id})
+                if current is None or current.agents == "all" or agent_id not in current.agents:
+                    continue
+                agents = [agent for agent in current.agents if agent != agent_id]
+                await self._store(current.model_copy(update={"agents": agents}), {"agents"})
+
     async def tools_for(self, gem_id: ObjectId) -> list[Tool]:
         """The connections' tools a gem is offered now, always in the same order.
 
@@ -962,7 +1069,7 @@ class ConnectionEntityClass:
             now = await self._docdb.get(Connection, filters={"id": connection.id})
             listed = now is not None and any(one.name == tool.name for one in now.tools)
             if now is None or not listed or not now.open_to(gem, tool.name):
-                return "This tool is not available to you now."
+                return _UNAVAILABLE
             sent = cast("dict[str, object]", given)
             try:
                 result = await self.on_server(
@@ -991,6 +1098,102 @@ class ConnectionEntityClass:
             return text
 
         return Tool(spec, run, shown=lambda arguments: label, connection=connection.name)
+
+    async def tools_for_agent(self, agent_id: str, directory: str | None) -> list[GatewayTool]:
+        """The tools an agent working in `directory` may use now, through the gateway.
+
+        Named and ordered as a gem's are (see `tools_for`), all of them: there is no
+        cap, and a tool's limit and `deferred` say nothing to an agent.
+        """
+        return [
+            GatewayTool(
+                name=offered_name(connection.key, tool.name),
+                title=tool.title,
+                description=tool.description,
+                input_schema=cast("dict[str, object]", json.loads(tool.input_schema)),
+            )
+            for connection, tool in await self._of_agent(agent_id, directory)
+        ]
+
+    async def call_for_agent(
+        self,
+        agent_id: str,
+        directory: str | None,
+        name: str,
+        arguments: Mapping[str, object],
+    ) -> McpResult:
+        """Run an agent's call of the tool it was told of by `name`.
+
+        The connections are read again for every call, so closing one to the agent holds
+        from that moment, and a changed address, header or pass is the one used. The
+        server's result is handed back whole, as it came. A call that cannot be run is
+        answered with a result that is an error, in words of ours: this does not raise
+        for it.
+
+        A gem is told of a sign-in once it is made. An agent is not, so nothing is noted
+        of its call (see `_refused`).
+        """
+        found = next(
+            (
+                (connection, tool)
+                for connection, tool in await self._of_agent(agent_id, directory)
+                if offered_name(connection.key, tool.name) == name
+            ),
+            None,
+        )
+        if found is None:
+            return AGENT_UNAVAILABLE
+        connection, tool = found
+        try:
+            return await self.on_server(
+                connection, lambda server: self._mcp.call_tool(server, tool.name, arguments)
+            )
+        except McpFailure as exc:
+            # As for a gem: a server may ask for a sign-in only when a tool is called,
+            # and its sign-in is found then.
+            if (
+                exc.sign_in_needed
+                and not connection.own_authorization
+                and (connection.signs_in or await self._learn_sign_in(connection, exc.challenge))
+            ):
+                said = (
+                    f"This tool needs the user to sign in to {connection.name}. They can sign "
+                    "in from Connections in Cortex, or by opening this link: "
+                    f"{sign_in_link(connection.id)}"
+                )
+            else:
+                # Why is for the log alone: the words may name the server's address, or
+                # hold a piece of what it answered, and an agent is given neither.
+                _log.warning(
+                    "an agent's call of %s on %s could not be run: %s",
+                    tool.name,
+                    connection.name,
+                    exc.reason,
+                )
+                if exc.sign_in_needed:
+                    # It refused us, and there is no sign-in to send the user to.
+                    said = (
+                        f"The tool could not be run: {connection.name}'s server does not "
+                        "let Cortex in. The user can change what Cortex sends it, from "
+                        "Connections in Cortex."
+                    )
+                else:
+                    said = (
+                        f"The tool could not be run: {connection.name}'s server could not "
+                        "be reached, or did not answer as it should. Cortex's log says why."
+                    )
+            return McpResult(text=said, is_error=True)
+
+    async def _of_agent(
+        self, agent_id: str, directory: str | None
+    ) -> list[tuple[Connection, ConnectionTool]]:
+        """Each tool an agent may use now, with its connection."""
+        return [
+            (connection, tool)
+            for connection in await self.list_all()
+            if connection.open_to_agent(agent_id, directory)
+            for tool in connection.tools
+        ]
 
     async def _ask(self, connection: Connection) -> McpListing | McpAuthServer:
         """The tools the connection's server lists now, or how to sign in to it.
@@ -1247,6 +1450,18 @@ class ConnectionEntityClass:
             if (found := str(ObjectId(gem))) not in ids:
                 ids.append(found)
         return ids
+
+    async def _agent_scope(self, agents: AgentScope) -> AgentScope:
+        """The scope with each agent's id as it is kept. Refuses one that is not there."""
+        if agents == "all":
+            return "all"
+        # As an id is written, so one sent in capitals is the same one.
+        wanted = {str(ObjectId(one)) if ObjectId.is_valid(one) else one: one for one in agents}
+        there = await self._agents.existing(list(wanted))
+        for found, given in wanted.items():
+            if found not in there:
+                raise InvalidError(f"There is no agent with the id {given}")
+        return there
 
     async def _limits(
         self, current: Connection, tool_gems: Mapping[str, Sequence[str] | None]

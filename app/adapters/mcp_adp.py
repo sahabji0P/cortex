@@ -64,6 +64,7 @@ from app.core.webhooks import standard_webhook_id, whsec, whsec_key
 
 __all__ = [
     "EVENTS_EXTENSION",
+    "ContentBlock",
     "McpAbout",
     "McpAdapterClass",
     "McpAuthServer",
@@ -291,10 +292,17 @@ class McpListing:
 
 @dataclass(frozen=True, slots=True)
 class McpResult:
-    """What a call came back with, as text, and whether the tool said it failed."""
+    """What a call came back with, and whether the tool said it failed.
+
+    `text` is the result as text. `content` and `structured` are the result as the server
+    sent it, for a caller that is to be handed it whole: its content blocks, and its
+    structured content (any JSON value), or None.
+    """
 
     text: str
     is_error: bool
+    content: tuple[ContentBlock, ...] = ()
+    structured: object = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -799,7 +807,7 @@ class McpAdapterClass:
     async def call_tool(
         self, server: McpServer, name: str, arguments: Mapping[str, object]
     ) -> McpResult:
-        """Run one call of a tool, and return what it came back with as text.
+        """Run one call of a tool, and return what it came back with, as text and whole.
 
         Raises `McpFailure` if the server cannot be reached, does not answer in time, or
         refuses the call. A tool that ran and failed is returned, with `is_error`.
@@ -808,7 +816,12 @@ class McpAdapterClass:
             result = await client.call_tool(
                 name, dict(arguments), read_timeout_seconds=_CALL_SECONDS
             )
-        return McpResult(text=_text(result), is_error=result.is_error)
+        return McpResult(
+            text=_text(result),
+            is_error=result.is_error,
+            content=tuple(result.content),
+            structured=result.structured_content,
+        )
 
     async def poll_events(
         self,
