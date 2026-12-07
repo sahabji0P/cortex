@@ -19,6 +19,7 @@ from mcp.types import ImageContent, ResourceLink, TextContent
 from starlette.applications import Starlette
 from starlette.routing import Route
 
+from app.adapters import AdapterRegistry
 from app.adapters.mcp_adp import McpResult
 from app.adapters.mcp_gateway_adp import GatewayCaller, GatewayTool, McpGatewayAdapterClass
 
@@ -384,3 +385,33 @@ async def test_closing_before_it_has_opened_is_harmless() -> None:
     after = await _post(_app(gateway), _AGENT)
 
     assert after.status_code == 503
+
+
+async def test_the_adapter_registry_opens_and_closes_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def nothing(_self: object) -> None:
+        pass
+
+    registry = AdapterRegistry()
+    # Every other service stays shut: only the gateway's own opening and closing run.
+    with monkeypatch.context() as patched:
+        for name in (
+            "DocDBAdapterClass",
+            "OpenAIAdapterClass",
+            "AnthropicAdapterClass",
+            "CartesiaSTTAdapterClass",
+            "CartesiaTTSAdapterClass",
+            "ParallelAdapterClass",
+            "McpAdapterClass",
+            "CLIProxyAdapterClass",
+        ):
+            patched.setattr(f"app.adapters.{name}.initialize", nothing)
+            patched.setattr(f"app.adapters.{name}.close", nothing)
+
+        await registry.initialize()
+        registry.McpGateway.serve(_Handler())
+        app = _app(registry.McpGateway)
+        running = await _post(app, _AGENT)
+        await registry.close()
+        closed = await _post(app, _AGENT)
+
+    assert (running.status_code, closed.status_code) == (200, 503)
