@@ -1089,3 +1089,55 @@ async def test_a_socket_that_has_gone_is_no_longer_told(world: _World) -> None:
     await _close(socket, linked)
 
     assert len(listeners) == 1
+
+
+# ---- an agent's calls
+
+
+@pytest.mark.parametrize("url", [_MCP, _OPEN])
+async def test_an_agent_s_refused_call_gives_the_link_and_wakes_no_gem(
+    world: _World, url: str
+) -> None:
+    agent = str((await world.agents.create("Agent One"))[0].id)
+    made = await world.connections.create(name="Tracker", url=url, agents=[agent], gems="all")
+    if url == _MCP:
+        # It asks for a sign-in at once: signed in to, and then the pass stops working.
+        await world.sign_in(made)
+        world.servers.revoke()
+        world.servers.refreshes.clear()
+    # What the sign-in itself told is not what is looked at here.
+    (await _told(world)).clear()
+
+    result = await world.connections.call_for_agent(agent, None, _CLOSE, {"number": 4})
+
+    link = f"http://127.0.0.1:8000/v1/connections/{made.id}/sign-in/start"
+    assert (result.text, result.is_error) == (
+        "This tool needs the user to sign in to Tracker. They can sign in from Connections "
+        f"in Cortex, or by opening this link: {link}",
+        True,
+    )
+    after = await world.get(made)
+    assert after.signs_in and not after.signed_in()
+    assert await _told(world) == [str(made.id)]
+    # An agent's id is never noted as a gem to wake.
+    assert after.refused_gems == []
+    # It is still offered the tools, as a gem is.
+    assert _CLOSE in [t.name for t in await world.connections.tools_for_agent(agent, None)]
+
+    await world.sign_in(after)
+    again = await world.connections.call_for_agent(agent, None, _CLOSE, {"number": 4})
+
+    assert (again.text, again.is_error) == ("Closed #4.", False)
+    assert world.sink.events == []
+
+
+async def test_an_agent_is_not_sent_to_sign_in_where_there_is_no_sign_in(world: _World) -> None:
+    agent = str((await world.agents.create("Agent One"))[0].id)
+    await world.connections.create(name="Tracker", url=_SILENT, agents=[agent])
+
+    result = await world.connections.call_for_agent(agent, None, _CLOSE, {"number": 4})
+
+    assert result.is_error
+    assert result.text == (
+        "The tool could not be run: the server answered 401: its headers do not let us in"
+    )

@@ -1069,6 +1069,130 @@ async def test_a_deleted_connection_is_gone_and_its_client_closed(setup: _Setup)
         await setup.connections.delete(str(made.id))
 
 
+# ---- the tools an agent is offered
+
+
+async def _agent_id(setup: _Setup, name: str = "Agent One") -> str:
+    return str((await setup.agents.create(name))[0].id)
+
+
+async def _agent_names(setup: _Setup, agent: str, directory: str | None = None) -> list[str]:
+    return [tool.name for tool in await setup.connections.tools_for_agent(agent, directory)]
+
+
+async def test_an_agent_is_offered_the_tools_of_the_connections_open_to_it(
+    setup: _Setup,
+) -> None:
+    one, two = await _agent_id(setup), await _agent_id(setup, "Agent Two")
+    await setup.connections.create(name="Tracker", url=_URL, agents=[one])
+    await setup.connections.create(name="Other", url=_URL, agents="all", directories=["/work"])
+    await setup.connections.create(name="Closed", url=_URL, gems="all")
+    await setup.connections.create(name="Off", url=_URL, agents="all", enabled=False)
+    tracker = ["tracker__find_issues", "tracker__close_issue", "tracker__files_read_601e4e"]
+    other = ["other__find_issues", "other__close_issue", "other__files_read_601e4e"]
+
+    # The connections in the order they were added, each one's tools as listed.
+    assert await _agent_names(setup, one, "/work/app") == [*tracker, *other]
+    assert await _agent_names(setup, one, "/home") == tracker
+    assert await _agent_names(setup, one) == tracker
+    assert await _agent_names(setup, two, "/work") == other
+    assert await _agent_names(setup, two) == []
+
+    first = (await setup.connections.tools_for_agent(one, None))[0]
+    assert (first.title, first.description) == (
+        "Find issues",
+        "Find the issues that mention a text.",
+    )
+    assert first.input_schema["type"] == "object"
+    assert first.input_schema["properties"] == {"text": {"title": "Text", "type": "string"}}
+
+
+async def test_a_tool_s_limit_for_gems_does_not_close_it_to_an_agent(setup: _Setup) -> None:
+    agent = await _agent_id(setup)
+    made = await setup.connections.create(name="Tracker", url=_URL, agents=[agent], gems="all")
+    await setup.connections.update(str(made.id), {"tool_gems": {"close_issue": []}})
+
+    assert "tracker__close_issue" in await _agent_names(setup, agent)
+    done = await setup.connections.call_for_agent(
+        agent, None, "tracker__close_issue", {"number": 4}
+    )
+
+    assert (done.text, done.is_error) == ("Closed #4.", False)
+
+
+async def test_an_agent_is_offered_more_tools_than_a_gem_is(setup: _Setup) -> None:
+    agent = await _agent_id(setup)
+    connections = _listing(setup, *(_listed(f"tool_{number}") for number in range(101)))
+    await connections.create(name="Many", url=_URL, agents=[agent], gems="all")
+
+    assert len(await connections.tools_for(setup.one.id)) == 100
+    assert len(await connections.tools_for_agent(agent, None)) == 101
+
+
+async def test_an_agent_s_result_is_handed_back_whole_and_uncut(setup: _Setup) -> None:
+    agent = await _agent_id(setup)
+    await setup.connections.create(name="Tracker", url=_URL, agents=[agent])
+
+    big = await setup.connections.call_for_agent(
+        agent, None, "tracker__files_read_601e4e", {"path": "big"}
+    )
+    failed = await setup.connections.call_for_agent(
+        agent, None, "tracker__close_issue", {"number": -1}
+    )
+
+    assert big.text == "x" * 30_000
+    assert big.content == (TextContent(type="text", text="x" * 30_000),)
+    # The tool's own failure, in its own words.
+    assert failed.is_error and not failed.text.startswith("The tool")
+
+
+async def test_a_tool_closed_to_an_agent_is_refused_from_that_moment(setup: _Setup) -> None:
+    agent = await _agent_id(setup)
+    made = await setup.connections.create(
+        name="Tracker", url=_URL, agents=[agent], directories=["/work"]
+    )
+
+    async def close(directory: str | None = "/work", name: str = "tracker__close_issue") -> str:
+        result = await setup.connections.call_for_agent(agent, directory, name, {"number": 4})
+        assert result.is_error is (result.text != "Closed #4.")
+        return result.text
+
+    refused = "This tool is not available to you now."
+    assert await close() == "Closed #4."
+    assert await close(name="tracker__no_such_tool") == refused
+    # By the name it is offered as, not by its server's.
+    assert await close(name="close_issue") == refused
+    assert await close("/home") == refused
+    assert await close(None) == refused
+
+    await setup.connections.update(str(made.id), {"agents": []})
+    assert await close() == refused
+
+    await setup.connections.update(str(made.id), {"agents": "all", "enabled": False})
+    assert await close() == refused
+
+    await setup.connections.delete(str(made.id))
+    assert await close() == refused
+
+
+async def test_a_server_that_cannot_run_an_agent_s_call_is_answered_with_why(
+    setup: _Setup,
+) -> None:
+    agent = await _agent_id(setup)
+    made = await setup.connections.create(name="Tracker", url=_URL, agents=[agent])
+    del setup.servers.at[_URL]
+    await setup.mcp.forget(made.server)
+
+    result = await setup.connections.call_for_agent(
+        agent, None, "tracker__close_issue", {"number": 4}
+    )
+
+    assert (result.text, result.is_error) == (
+        "The tool could not be run: All connection attempts failed",
+        True,
+    )
+
+
 # ---- the toolbox
 
 

@@ -42,10 +42,12 @@ from app.adapters.mcp_adp import (
     McpFailure,
     McpListing,
     McpRegistration,
+    McpResult,
     McpServer,
     McpTokens,
     McpTool,
 )
+from app.adapters.mcp_gateway_adp import GatewayTool
 from app.config import settings
 from app.core.errors import InvalidError, NotFoundError, UpstreamError
 from app.core.times import UtcDatetime
@@ -56,6 +58,7 @@ from app.entities.model import ToolSpec
 from app.entities.tools import Tool
 
 __all__ = [
+    "AGENT_UNAVAILABLE",
     "SIGN_IN_CALLBACK_PATH",
     "SIGN_IN_START_PATH",
     "AgentScope",
@@ -117,6 +120,10 @@ _RENEW_BEFORE = timedelta(minutes=1)
 _ERROR_SHOWN_MAX_LENGTH = 100
 
 _log = logging.getLogger(__name__)
+
+# What a call of a tool that cannot be used is answered with: to a gem, and to an agent.
+_UNAVAILABLE = "This tool is not available to you now."
+AGENT_UNAVAILABLE = McpResult(text=_UNAVAILABLE, is_error=True)
 
 # What HTTP allows in a header's name.
 _HEADER_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
@@ -1055,7 +1062,7 @@ class ConnectionEntityClass:
             now = await self._docdb.get(Connection, filters={"id": connection.id})
             listed = now is not None and any(one.name == tool.name for one in now.tools)
             if now is None or not listed or not now.open_to(gem, tool.name):
-                return "This tool is not available to you now."
+                return _UNAVAILABLE
             sent = cast("dict[str, object]", given)
             try:
                 result = await self.on_server(
@@ -1084,6 +1091,82 @@ class ConnectionEntityClass:
             return text
 
         return Tool(spec, run, shown=lambda arguments: label, connection=connection.name)
+
+    async def tools_for_agent(self, agent_id: str, directory: str | None) -> list[GatewayTool]:
+        """The tools an agent working in `directory` may use now, through the gateway.
+
+        Named and ordered as a gem's are (see `tools_for`), all of them: there is no
+        cap, and a tool's limit and `deferred` say nothing to an agent.
+        """
+        return [
+            GatewayTool(
+                name=offered_name(connection.key, tool.name),
+                title=tool.title,
+                description=tool.description,
+                input_schema=cast("dict[str, object]", json.loads(tool.input_schema)),
+            )
+            for connection, tool in await self._of_agent(agent_id, directory)
+        ]
+
+    async def call_for_agent(
+        self,
+        agent_id: str,
+        directory: str | None,
+        name: str,
+        arguments: Mapping[str, object],
+    ) -> McpResult:
+        """Run an agent's call of the tool it was told of by `name`.
+
+        The connections are read again for every call, so closing one to the agent holds
+        from that moment, and a changed address, header or pass is the one used. The
+        server's result is handed back whole, as it came. A call that cannot be run is
+        answered with a result that is an error and says why: this does not raise for it.
+
+        A gem is told of a sign-in once it is made. An agent is not, so nothing is noted
+        of its call (see `_refused`).
+        """
+        found = next(
+            (
+                (connection, tool)
+                for connection, tool in await self._of_agent(agent_id, directory)
+                if offered_name(connection.key, tool.name) == name
+            ),
+            None,
+        )
+        if found is None:
+            return AGENT_UNAVAILABLE
+        connection, tool = found
+        try:
+            return await self.on_server(
+                connection, lambda server: self._mcp.call_tool(server, tool.name, arguments)
+            )
+        except McpFailure as exc:
+            # As for a gem: a server may ask for a sign-in only when a tool is called,
+            # and its sign-in is found then.
+            if (
+                exc.sign_in_needed
+                and not connection.own_authorization
+                and (connection.signs_in or await self._learn_sign_in(connection, exc.challenge))
+            ):
+                said = (
+                    f"This tool needs the user to sign in to {connection.name}. They can sign "
+                    "in from Connections in Cortex, or by opening this link: "
+                    f"{sign_in_link(connection.id)}"
+                )
+            else:
+                said = f"The tool could not be run: {exc.reason}"
+            return McpResult(text=said, is_error=True)
+
+    async def _of_agent(
+        self, agent_id: str, directory: str | None
+    ) -> list[tuple[Connection, ConnectionTool]]:
+        """Each tool an agent may use now, with its connection."""
+        return [
+            (connection, tool)
+            for connection in await self.list_all()
+            if connection.open_to_agent(agent_id, directory)
+            for tool in connection.tools
+        ]
 
     async def _ask(self, connection: Connection) -> McpListing | McpAuthServer:
         """The tools the connection's server lists now, or how to sign in to it.
