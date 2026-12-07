@@ -1389,8 +1389,8 @@ An agent, as the routes for agents answer it (`DELETE` answers nothing):
 - **`last_used_at`, `last_directory` and `last_client`** are when the agent last asked
   the gateway for its tools or called one, the directory that request named, and its
   `User-Agent`, cut to 200 characters. `last_used_at` is null until then, and can be
-  about a minute behind. `last_directory` is cleaned, and null when that request named
-  none; `last_client` is null when it sent no `User-Agent`.
+  about a minute behind. `last_directory` is cleaned, cut to 1,000 characters, and null when that
+  request named none; `last_client` is null when it sent no `User-Agent`.
 - **Failures.** An id that names no agent is a 404, `{"code": "not_found", "message":
   "Agent not found"}`. A name another agent has is a 409, `{"code": "conflict",
   "message": "There is an agent called {name} already"}`. A blank or too long name is
