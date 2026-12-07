@@ -29,6 +29,7 @@ from mcp.types import Icon
 from app.adapters.mcp_adp import McpAdapterClass, McpFailure, McpServer
 from app.config import settings
 from app.core.errors import InvalidError, UpstreamError
+from app.entities.agent_ent import AgentEntityClass
 from app.entities.call_ent import CallEntityClass
 from app.entities.connection_ent import Connection, ConnectionEntityClass, SignInOutcome
 from app.entities.darbar_ent import DarbarEntityClass
@@ -301,6 +302,7 @@ class _World(SimpleNamespace):
     mcp: McpAdapterClass
     connections: ConnectionEntityClass
     gems: GemEntityClass
+    agents: AgentEntityClass
     gem: GemConfig
     told: list[str]
     sink: _Sink
@@ -331,7 +333,10 @@ async def _world(servers: _SignInWorld) -> AsyncGenerator[_World]:
     mcp = McpAdapterClass(transport=servers.transport)
     gems = GemEntityClass(adapter)
     sink = _Sink()
-    connections = ConnectionEntityClass(docdb=adapter, mcp=mcp, gems=gems, events=sink)
+    agents = AgentEntityClass(docdb=adapter)
+    connections = ConnectionEntityClass(
+        docdb=adapter, mcp=mcp, gems=gems, agents=agents, events=sink
+    )
     told: list[str] = []
 
     async def listener(connection_id: str) -> None:
@@ -355,6 +360,7 @@ async def _world(servers: _SignInWorld) -> AsyncGenerator[_World]:
         mcp=mcp,
         connections=connections,
         gems=gems,
+        agents=agents,
         gem=await gems.create(name="Gem One", model="6 Luna"),
         told=told,
         sink=sink,
@@ -560,7 +566,10 @@ async def test_the_page_the_browser_is_shown_escapes_what_it_was_sent(world: _Wo
 
 def test_the_callback_always_answers_the_browser_with_a_page() -> None:
     connections = ConnectionEntityClass(
-        docdb=cast("Any", None), mcp=cast("Any", None), gems=cast("Any", None)
+        docdb=cast("Any", None),
+        mcp=cast("Any", None),
+        gems=cast("Any", None),
+        agents=cast("Any", None),
     )
     app.dependency_overrides[get_connections_service_v1] = lambda: ConnectionsServiceV1Class(
         connections

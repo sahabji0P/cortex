@@ -9,6 +9,7 @@ import base64
 import contextlib
 import json
 from collections.abc import AsyncGenerator, Mapping, Sequence
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -25,6 +26,7 @@ from pydantic import ValidationError
 
 from app.adapters.mcp_adp import McpAbout, McpAdapterClass, McpFailure, McpListing, McpServer
 from app.core.errors import InvalidError, NotFoundError, UpstreamError
+from app.entities.agent_ent import AgentEntityClass
 from app.entities.call_ent import CallEntityClass
 from app.entities.chat_ent import ChatEntityClass
 from app.entities.connection_ent import Connection, ConnectionEntityClass, offered_name
@@ -117,6 +119,7 @@ class _Setup(SimpleNamespace):
     icons: "_IconHost"
     mcp: McpAdapterClass
     gems: GemEntityClass
+    agents: AgentEntityClass
     connections: ConnectionEntityClass
     one: GemConfig
     two: GemConfig
@@ -135,13 +138,15 @@ async def setup() -> AsyncGenerator[_Setup]:
     icons = _IconHost()
     mcp = McpAdapterClass(servers.open, transport=icons)
     gems = GemEntityClass(adapter)
+    agents = AgentEntityClass(docdb=adapter)
     made = _Setup(
         docdb=docdb,
         servers=servers,
         icons=icons,
         mcp=mcp,
         gems=gems,
-        connections=ConnectionEntityClass(docdb=adapter, mcp=mcp, gems=gems),
+        agents=agents,
+        connections=ConnectionEntityClass(docdb=adapter, mcp=mcp, gems=gems, agents=agents),
         # No web search: the tools here are the connections' alone.
         one=await gems.create(name="Gem One", model="6 Luna", tools=[]),
         two=await gems.create(name="Gem Two", model="6 Luna", tools=[]),
@@ -579,6 +584,174 @@ async def test_a_deleted_gem_is_taken_out_of_every_connection(setup: _Setup) -> 
     assert (await setup.connections.get(str(open_to_all.id))).gems == "all"
 
 
+# ---- which agents, and where
+
+
+def _open(agents: Any = "all", directories: Sequence[str] = (), **fields: Any) -> Connection:
+    """A connection as far as asking who it is open to goes."""
+    now = datetime.now(UTC)
+    return Connection(
+        key="tracker",
+        name="Tracker",
+        url=_URL,
+        agents=agents,
+        directories=list(directories),
+        checked_at=now,
+        created_at=now,
+        updated_at=now,
+        **fields,
+    )
+
+
+def test_a_connection_is_open_to_the_agents_it_names() -> None:
+    assert _open().open_to_agent("a1", None)
+    assert _open(["a1"]).open_to_agent("a1", None)
+    assert not _open(["a1"]).open_to_agent("a2", None)
+    assert not _open([]).open_to_agent("a1", None)
+    # Off, it is open to nobody.
+    assert not _open(enabled=False).open_to_agent("a1", None)
+
+
+@pytest.mark.parametrize(
+    ("directories", "here", "held"),
+    [
+        (["/work"], "/work", True),
+        (["/work"], "/work/app", True),
+        (["/work"], "/work/app/", True),
+        # By the parts of the path, not by its text.
+        (["/work"], "/workshop", False),
+        (["/work/app"], "/work", False),
+        (["/work"], "/work/../home", False),
+        (["/work"], "/home/../work/app", True),
+        (["/work"], "//work/app", True),
+        (["/other", "/work"], "/work/app", True),
+        (["/"], "/anywhere/at/all", True),
+        # With no directory, or none that is an absolute path, only what is for any.
+        (["/"], None, False),
+        (["/work"], None, False),
+        (["/work"], "work/app", False),
+        (["/work"], "${workspaceFolder}", False),
+        (["/work"], "~/work", False),
+        ([], None, True),
+        ([], "${workspaceFolder}", True),
+        ([], "/anywhere", True),
+    ],
+)
+def test_a_connection_is_open_in_its_directories_and_inside_them(
+    directories: list[str], here: str | None, held: bool
+) -> None:
+    assert _open(directories=directories).open_to_agent("a1", here) is held
+
+
+async def test_a_new_connection_is_open_to_no_agent_and_for_any_directory(
+    setup: _Setup,
+) -> None:
+    made = await setup.connections.create(name="Tracker", url=_URL, gems="all")
+    agent, _ = await setup.agents.create("Agent One")
+
+    assert (made.agents, made.directories) == ([], [])
+    assert not made.open_to_agent(str(agent.id), "/work")
+
+
+async def test_an_agent_that_is_not_there_cannot_be_named(setup: _Setup) -> None:
+    missing = str(ObjectId())
+    # A gem is not an agent.
+    for agents in ([missing], ["not an id"], [str(setup.one.id)]):
+        with pytest.raises(InvalidError, match="There is no agent with the id"):
+            await setup.connections.create(name="Tracker", url=_URL, agents=agents)
+    assert await setup.connections.list_all() == []
+
+    made = await setup.connections.create(name="Tracker", url=_URL)
+    with pytest.raises(InvalidError, match=f"There is no agent with the id {missing}"):
+        await setup.connections.update(str(made.id), {"agents": [missing]})
+    assert await setup.connections.get(str(made.id)) == made
+
+
+async def test_the_agents_named_are_kept_once_in_the_order_given(setup: _Setup) -> None:
+    first = str((await setup.agents.create("Agent One"))[0].id)
+    second = str((await setup.agents.create("Agent Two"))[0].id)
+
+    made = await setup.connections.create(
+        name="Tracker", url=_URL, agents=[second, first, second.upper()]
+    )
+    changed = await setup.connections.update(str(made.id), {"agents": "all"})
+
+    assert made.agents == [second, first]
+    assert changed.agents == "all"
+    assert await setup.connections.get(str(made.id)) == changed
+
+
+async def test_a_connection_s_directories_are_cleaned_and_each_is_kept_once(
+    setup: _Setup,
+) -> None:
+    made = await setup.connections.create(
+        name="Tracker",
+        url=_URL,
+        directories=["/work/two/", "/work/one", "/work/two", "/work/x/../one", "//work/./three"],
+    )
+
+    assert made.directories == ["/work/two", "/work/one", "/work/three"]
+    changed = await setup.connections.update(str(made.id), {"directories": ["/", "/~/"]})
+    assert changed.directories == ["/", "/~"]
+    assert (await setup.connections.get(str(made.id))).directories == ["/", "/~"]
+
+
+@pytest.mark.parametrize(
+    ("directories", "why"),
+    [
+        (["work"], "is an absolute path"),
+        (["~/work"], "is an absolute path"),
+        (["${workspaceFolder}"], "is an absolute path"),
+        ([""], "is an absolute path"),
+        (["/" + "x" * 1_000], "at most 1000 characters"),
+        ([f"/work/{number}" for number in range(51)], "at most 50 directories"),
+    ],
+)
+async def test_a_directory_that_cannot_be_used_is_refused(
+    setup: _Setup, directories: list[str], why: str
+) -> None:
+    with pytest.raises(ValidationError, match=why):
+        await setup.connections.create(name="Tracker", url=_URL, directories=directories)
+    assert await setup.connections.list_all() == []
+
+
+async def test_as_many_directories_as_are_allowed_are_kept(setup: _Setup) -> None:
+    most = [f"/work/{number}" for number in range(50)]
+    longest = "/" + "x" * 999
+
+    # One given twice counts once.
+    made = await setup.connections.create(name="Tracker", url=_URL, directories=[*most, most[0]])
+    long = await setup.connections.create(name="Other", url=_URL, directories=[longest])
+
+    assert (made.directories, long.directories) == (most, [longest])
+
+
+async def test_a_deleted_agent_is_taken_out_of_every_connection(setup: _Setup) -> None:
+    first = str((await setup.agents.create("Agent One"))[0].id)
+    second = str((await setup.agents.create("Agent Two"))[0].id)
+    both = await setup.connections.create(name="Tracker", url=_URL, agents=[first, second])
+    alone = await setup.connections.create(name="Other", url=_URL, agents=[first])
+    everyone = await setup.connections.create(name="Third", url=_URL, agents="all")
+
+    await setup.connections.forget_agent(first)
+
+    assert (await setup.connections.get(str(both.id))).agents == [second]
+    assert (await setup.connections.get(str(alone.id))).agents == []
+    assert (await setup.connections.get(str(everyone.id))).agents == "all"
+
+
+async def test_a_connection_kept_before_agents_is_open_to_none_in_any_directory(
+    setup: _Setup,
+) -> None:
+    await setup.connections.create(name="Tracker", url=_URL, gems="all")
+    document = setup.docdb.collections["Connections"][0]
+    del document["agents"], document["directories"]
+
+    (read,) = await setup.connections.list_all()
+
+    assert (read.agents, read.directories) == ([], [])
+
+
 # ---- the tools a gem is offered
 
 
@@ -875,7 +1048,10 @@ def _listing(setup: _Setup, *listed: Any) -> ConnectionEntityClass:
             return McpListing(list(listed), McpAbout())
 
     return ConnectionEntityClass(
-        docdb=cast("Any", setup.docdb), mcp=cast("Any", _Lists()), gems=setup.gems
+        docdb=cast("Any", setup.docdb),
+        mcp=cast("Any", _Lists()),
+        gems=setup.gems,
+        agents=setup.agents,
     )
 
 
@@ -1366,7 +1542,10 @@ async def test_closing_a_connection_while_its_server_is_asked_is_not_undone(
     made = await setup.connections.create(name="Tracker", url=_URL, gems="all")
     lists = _SlowLists()
     connections = ConnectionEntityClass(
-        docdb=cast("Any", setup.docdb), mcp=cast("Any", lists), gems=setup.gems
+        docdb=cast("Any", setup.docdb),
+        mcp=cast("Any", lists),
+        gems=setup.gems,
+        agents=setup.agents,
     )
     asking = asyncio.create_task(
         connections.refresh(str(made.id))

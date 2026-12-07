@@ -79,12 +79,16 @@ class EntitiesRegistry:
         cls.Events = EventsEntityClass(
             gems=cls.Gems, conversations=cls.Conversations, store=cls.ConversationStore
         )
-        # A sign-in is told to the gems whose calls it refused, as an event.
-        cls.Connections = ConnectionEntityClass(
-            docdb=adapter.DocDB, mcp=adapter.Mcp, gems=cls.Gems, events=cls.Events
-        )
         # The programs outside Cortex that may use the gateway.
         cls.Agents = AgentEntityClass(docdb=adapter.DocDB)
+        # A sign-in is told to the gems whose calls it refused, as an event.
+        cls.Connections = ConnectionEntityClass(
+            docdb=adapter.DocDB,
+            mcp=adapter.Mcp,
+            gems=cls.Gems,
+            agents=cls.Agents,
+            events=cls.Events,
+        )
         # A gem's workers. Their answers come in through the same sink as events, and
         # chat runs their tasks, so it comes after.
         cls.Workers = WorkerEntityClass(
