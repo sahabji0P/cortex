@@ -691,6 +691,9 @@ async def test_a_connection_s_directories_are_cleaned_and_each_is_kept_once(
     )
 
     assert made.directories == ["/work/two", "/work/one", "/work/three"]
+    # Spaces and line ends around one are dropped, as they are from the header.
+    spaced = await setup.connections.update(str(made.id), {"directories": [" /work/one\n"]})
+    assert spaced.directories == ["/work/one"]
     changed = await setup.connections.update(str(made.id), {"directories": ["/", "/~/"]})
     assert changed.directories == ["/", "/~"]
     assert (await setup.connections.get(str(made.id))).directories == ["/", "/~"]
@@ -738,6 +741,29 @@ async def test_a_deleted_agent_is_taken_out_of_every_connection(setup: _Setup) -
     assert (await setup.connections.get(str(both.id))).agents == [second]
     assert (await setup.connections.get(str(alone.id))).agents == []
     assert (await setup.connections.get(str(everyone.id))).agents == "all"
+
+
+async def test_taking_a_deleted_agent_out_does_not_undo_a_change_made_meanwhile(
+    setup: _Setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = str((await setup.agents.create("Agent One"))[0].id)
+    second = str((await setup.agents.create("Agent Two"))[0].id)
+    open_to_both = await setup.connections.create(name="Tracker", url=_URL, agents=[first, second])
+    gone = await setup.connections.create(name="Other", url=_URL, agents=[first])
+    last = await setup.connections.create(name="Third", url=_URL, agents=[first])
+    # What was read before the user closed the first to every agent and deleted the second.
+    read_before = await setup.connections.list_all()
+    await setup.connections.update(str(open_to_both.id), {"agents": []})
+    await setup.connections.delete(str(gone.id))
+
+    async def as_read_before() -> list[Connection]:
+        return read_before
+
+    monkeypatch.setattr(setup.connections, "list_all", as_read_before)
+    await setup.connections.forget_agent(first)
+
+    assert (await setup.connections.get(str(open_to_both.id))).agents == []
+    assert (await setup.connections.get(str(last.id))).agents == []
 
 
 async def test_a_connection_kept_before_agents_is_open_to_none_in_any_directory(

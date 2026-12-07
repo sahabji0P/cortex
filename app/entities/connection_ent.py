@@ -186,7 +186,8 @@ def clean_directory(value: str | None) -> str | None:
     Nothing on the disk is looked at, so a link is not followed, and `~` is a name like
     any other.
     """
-    if value is None or not value.startswith("/"):
+    # The header is stripped where it is read, so what is kept is too.
+    if value is None or not (value := value.strip()).startswith("/"):
         return None
     # `normpath` leaves two leading slashes as they are, and by its parts that is
     # another root than `/`.
@@ -1009,8 +1010,14 @@ class ConnectionEntityClass:
         for connection in await self.list_all():
             if connection.agents == "all" or agent_id not in connection.agents:
                 continue
-            agents = [agent for agent in connection.agents if agent != agent_id]
-            await self._store(connection.model_copy(update={"agents": agents}), {"agents"})
+            # Read again under its lock: who it is open to may have been changed since,
+            # and that change is not to be undone. It may be gone, too.
+            async with self._lock(connection.id):
+                current = await self._docdb.get(Connection, filters={"id": connection.id})
+                if current is None or current.agents == "all" or agent_id not in current.agents:
+                    continue
+                agents = [agent for agent in current.agents if agent != agent_id]
+                await self._store(current.model_copy(update={"agents": agents}), {"agents"})
 
     async def tools_for(self, gem_id: ObjectId) -> list[Tool]:
         """The connections' tools a gem is offered now, always in the same order.
