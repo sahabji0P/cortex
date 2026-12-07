@@ -1615,13 +1615,71 @@ async def test_a_connection_is_deferred_unless_the_user_says_not(setup: _Setup) 
     assert loaded.deferred is False
 
 
+async def test_the_routes_send_and_take_a_connection_s_agents_and_directories(
+    setup: _Setup,
+) -> None:
+    service = ConnectionsServiceV1Class(setup.connections)
+    agent = await _agent_id(setup)
+
+    plain = await service.create_connection(
+        ConnectionsModels.V1.Input.CreateConnection(name="Other", url=_URL)
+    )
+    made = await service.create_connection(
+        ConnectionsModels.V1.Input.CreateConnection(
+            name="Tracker", url=_URL, agents=[agent], directories=["/work/"]
+        )
+    )
+
+    assert (plain.agents, plain.directories) == ([], [])
+    assert (made.agents, made.directories) == ([agent], ["/work"])
+    changed = await service.update_connection(
+        made.id,
+        ConnectionsModels.V1.Input.UpdateConnection(agents="all", directories=["/a", "/b/../a"]),
+    )
+    sent = json.loads(changed.model_dump_json())
+    assert (sent["agents"], sent["directories"]) == ("all", ["/a"])
+    # A change that does not name them leaves them.
+    renamed = await service.update_connection(
+        made.id, ConnectionsModels.V1.Input.UpdateConnection(name="Issues")
+    )
+    assert (renamed.agents, renamed.directories) == ("all", ["/a"])
+    emptied = await service.update_connection(
+        made.id, ConnectionsModels.V1.Input.UpdateConnection(agents=[], directories=[])
+    )
+    assert (emptied.agents, emptied.directories) == ([], [])
+
+
+@pytest.mark.parametrize("method", ["post", "patch"])
+def test_a_directory_that_is_not_absolute_is_a_422(method: str) -> None:
+    # No lifespan, and a service that is never reached: the request is refused first.
+    app.dependency_overrides[get_connections_service_v1] = lambda: None
+    path = "/v1/connections" if method == "post" else f"/v1/connections/{ObjectId()}"
+    answer = TestClient(app).request(
+        method, path, json={"name": "Tracker", "url": _URL, "directories": ["work"]}
+    )
+    app.dependency_overrides.clear()
+
+    assert answer.status_code == 422
+    assert "is an absolute path" in answer.json()["detail"][0]["msg"]
+
+
 def test_a_change_names_only_what_changes_and_nothing_may_be_null() -> None:
     change = ConnectionsModels.V1.Input.UpdateConnection(
         gems="all", tool_gems={"close_issue": None}
     )
 
     assert change.changes() == {"gems": "all", "tool_gems": {"close_issue": None}}
-    for field in ("name", "url", "headers", "gems", "enabled", "deferred", "tool_gems"):
+    for field in (
+        "name",
+        "url",
+        "headers",
+        "gems",
+        "agents",
+        "directories",
+        "enabled",
+        "deferred",
+        "tool_gems",
+    ):
         with pytest.raises(ValidationError, match=f"A connection's {field} cannot be null"):
             ConnectionsModels.V1.Input.UpdateConnection(**{field: None})
 

@@ -40,6 +40,8 @@ class ConnectionsServiceV1Class:
             enabled=connection.enabled,
             deferred=connection.deferred,
             gems=connection.gems,
+            agents=connection.agents,
+            directories=connection.directories,
             tools=[
                 ConnectionsModels.V1.Output.Tool(
                     name=tool.name,
@@ -86,6 +88,8 @@ class ConnectionsServiceV1Class:
             url=payload.url,
             headers=payload.headers,
             gems=payload.gems,
+            agents=payload.agents,
+            directories=payload.directories,
             enabled=payload.enabled,
             deferred=payload.deferred,
         )
