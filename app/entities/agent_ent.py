@@ -30,6 +30,8 @@ __all__ = ["Agent", "AgentEntityClass", "AgentName"]
 _NAME_MAX_LENGTH = 100
 # How much of what a program calls itself is kept.
 _CLIENT_MAX_LENGTH = 200
+# And of the directory it says it is working in.
+_DIRECTORY_MAX_LENGTH = 1_000
 # Every token starts with this, so one found in a file can be told for what it is.
 _TOKEN_PREFIX = "cortex_"
 _TOKEN_BYTES = 32
@@ -181,7 +183,7 @@ class AgentEntityClass:
         stored is old. It never raises: a request is not refused because this failed.
         """
         try:
-            directory = directory or None
+            directory = directory[:_DIRECTORY_MAX_LENGTH] if directory else None
             client = client[:_CLIENT_MAX_LENGTH] if client else None
             now = datetime.now(UTC)
             if (

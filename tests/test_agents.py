@@ -219,6 +219,16 @@ async def test_a_request_that_says_something_else_is_written_down_at_once(
     assert read.last_used_at != first.last_used_at
 
 
+async def test_a_directory_and_a_client_are_kept_no_longer_than_they_may_be() -> None:
+    agents, _ = _agents()
+    made, _ = await agents.create("Agent One")
+
+    await agents.seen(made, "/" + "d" * 5_000, "c" * 5_000)
+    read = await agents.get(str(made.id))
+
+    assert (len(read.last_directory or ""), len(read.last_client or "")) == (1_000, 200)
+
+
 async def test_a_request_from_an_agent_deleted_meanwhile_does_not_bring_it_back() -> None:
     agents, docdb = _agents()
     made, _ = await agents.create("Agent One")
