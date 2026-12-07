@@ -3,15 +3,21 @@
 import asyncio
 import hashlib
 import logging
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 from bson import ObjectId
+from fastapi.routing import APIRoute
+from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from app.core.errors import ConflictError, NotFoundError
 from app.entities.agent_ent import AgentEntityClass
+from app.main import app
+from app.routers.gateway.controller import router
+from app.routers.gateway.service import GatewayServiceV1Class, get_gateway_service_v1
 from tests.test_chat import _DocDB, _docdb
 
 
@@ -269,3 +275,132 @@ async def test_a_delete_tells_who_asked_and_one_that_raises_does_not_stop_it(
     with pytest.raises(NotFoundError):
         await agents.delete(str(one.id))
     assert len(told) == 2
+
+
+# ---- the routes the app manages them with
+
+
+@pytest.fixture
+def routes() -> Iterator[tuple[TestClient, AgentEntityClass]]:
+    """The app's routes, over agents of this test's own.
+
+    The client is never entered, so the app's startup is not run: nothing here reaches a
+    database or starts a watch.
+    """
+    agents, _ = _agents()
+    service = GatewayServiceV1Class(agents)
+    app.dependency_overrides[get_gateway_service_v1] = lambda: service
+    yield TestClient(app), agents
+    app.dependency_overrides.clear()
+
+
+_SENT = {
+    "id",
+    "name",
+    "last_used_at",
+    "last_directory",
+    "last_client",
+    "created_at",
+    "updated_at",
+}
+
+
+def test_the_routes_are_the_ones_a_client_expects() -> None:
+    found = {
+        (method, route.path, route.status_code)
+        for route in router.routes
+        if isinstance(route, APIRoute)
+        for method in route.methods
+    }
+
+    assert found == {
+        ("GET", "/v1/gateway/agents", None),
+        ("POST", "/v1/gateway/agents", 201),
+        ("PATCH", "/v1/gateway/agents/{agent_id}", None),
+        ("POST", "/v1/gateway/agents/{agent_id}/token", None),
+        ("DELETE", "/v1/gateway/agents/{agent_id}", 204),
+    }
+
+
+def test_an_agent_is_added_renamed_given_a_new_token_and_removed(
+    routes: tuple[TestClient, AgentEntityClass],
+) -> None:
+    client, _ = routes
+
+    made = client.post("/v1/gateway/agents", json={"name": " Agent One "})
+    assert made.status_code == 201
+    token = made.json()["token"]
+    agent_id = made.json()["id"]
+    assert set(made.json()) == {*_SENT, "token"}
+    assert made.json()["name"] == "Agent One"
+    assert (made.json()["last_used_at"], made.json()["last_directory"]) == (None, None)
+    assert made.json()["last_client"] is None
+    assert client.post("/v1/gateway/agents", json={"name": "Agent Two"}).status_code == 201
+
+    listed = client.get("/v1/gateway/agents")
+    assert listed.status_code == 200
+    assert [one["name"] for one in listed.json()] == ["Agent One", "Agent Two"]
+    assert all(set(one) == _SENT for one in listed.json())
+    assert token not in listed.text
+
+    renamed = client.patch(f"/v1/gateway/agents/{agent_id}", json={"name": "Agent Three"})
+    assert renamed.status_code == 200
+    assert set(renamed.json()) == _SENT
+    assert renamed.json()["name"] == "Agent Three"
+
+    replaced = client.post(f"/v1/gateway/agents/{agent_id}/token")
+    assert replaced.status_code == 200
+    assert set(replaced.json()) == {*_SENT, "token"}
+    new = replaced.json()["token"]
+    assert new != token
+
+    for answer in (made, listed, renamed, replaced):
+        assert "token_hash" not in answer.text
+        assert _sha(token) not in answer.text and _sha(new) not in answer.text
+
+    removed = client.delete(f"/v1/gateway/agents/{agent_id}")
+    assert removed.status_code == 204 and removed.content == b""
+    assert [one["name"] for one in client.get("/v1/gateway/agents").json()] == ["Agent Two"]
+
+
+def test_an_agent_that_is_not_there_is_a_404(routes: tuple[TestClient, AgentEntityClass]) -> None:
+    client, _ = routes
+
+    for agent_id in ("nope", str(ObjectId())):
+        for answer in (
+            client.patch(f"/v1/gateway/agents/{agent_id}", json={"name": "Agent One"}),
+            client.post(f"/v1/gateway/agents/{agent_id}/token"),
+            client.delete(f"/v1/gateway/agents/{agent_id}"),
+        ):
+            assert answer.status_code == 404
+            assert answer.json() == {"code": "not_found", "message": "Agent not found"}
+
+
+def test_a_name_another_agent_has_is_a_409(routes: tuple[TestClient, AgentEntityClass]) -> None:
+    client, _ = routes
+    client.post("/v1/gateway/agents", json={"name": "Agent One"})
+    two = client.post("/v1/gateway/agents", json={"name": "Agent Two"}).json()
+
+    for answer in (
+        client.post("/v1/gateway/agents", json={"name": "AGENT ONE"}),
+        client.patch(f"/v1/gateway/agents/{two['id']}", json={"name": "agent one"}),
+    ):
+        assert answer.status_code == 409
+        assert answer.json() == {
+            "code": "conflict",
+            "message": "There is an agent called Agent One already",
+        }
+
+
+@pytest.mark.parametrize(
+    "sent", [{}, {"name": None}, {"name": ""}, {"name": "   "}, {"name": "x" * 101}]
+)
+def test_a_name_that_cannot_be_one_is_a_422(
+    routes: tuple[TestClient, AgentEntityClass], sent: dict[str, Any]
+) -> None:
+    client, _ = routes
+    made = client.post("/v1/gateway/agents", json={"name": "Agent One"}).json()
+
+    assert client.post("/v1/gateway/agents", json=sent).status_code == 422
+    assert client.patch(f"/v1/gateway/agents/{made['id']}", json=sent).status_code == 422
+    assert [one["name"] for one in client.get("/v1/gateway/agents").json()] == ["Agent One"]
