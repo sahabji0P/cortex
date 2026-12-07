@@ -57,3 +57,13 @@ async def test_a_gems_workers_are_wired_to_chat_calls_and_the_sink_and_resumed()
     # Their answers come in through the sink every watch hands its events to.
     assert workers._sink is EntitiesRegistry.Events  # pyright: ignore[reportPrivateUsage]
     assert "gems_workers" in adapter.DocDB.indexes
+
+
+async def test_the_gateways_agents_are_kept_and_found_by_their_token() -> None:
+    adapter = _Adapter()
+
+    await EntitiesRegistry.initialize(cast("Any", adapter))
+    made, token = await EntitiesRegistry.Agents.create("Agent One")
+
+    assert await EntitiesRegistry.Agents.by_token(token) == made
+    assert "agents_token_hash" in adapter.DocDB.indexes
