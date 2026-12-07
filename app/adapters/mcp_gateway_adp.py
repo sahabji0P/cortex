@@ -13,7 +13,7 @@ client is never asked for anything, nor told anything unasked.
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from mcp.server import Server, ServerRequestContext
@@ -64,7 +64,8 @@ class GatewayCaller:
     the `User-Agent`: each None when absent or blank.
     """
 
-    token: str | None
+    # Not in what a caller prints as, so it cannot reach a log that way.
+    token: str | None = field(repr=False)
     directory: str | None
     client: str | None
 

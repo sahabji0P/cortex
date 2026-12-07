@@ -252,6 +252,12 @@ async def test_the_handler_is_told_who_sent_each_request(mode: str) -> None:
     assert set(handler.admitted) == {first, second}
 
 
+def test_a_caller_does_not_print_its_token() -> None:
+    caller = GatewayCaller(token="cortex_secret", directory="/work", client="agent/1.0")
+
+    assert "cortex_secret" not in repr(caller) and "/work" in repr(caller)
+
+
 @pytest.mark.parametrize(
     ("headers", "caller"),
     [
