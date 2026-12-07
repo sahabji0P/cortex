@@ -106,9 +106,23 @@ class _Helpers:
         bearer = token.strip() if scheme.lower() == "bearer" else ""
         return GatewayCaller(
             token=bearer or None,
-            directory=headers.get("cortex-directory", "").strip() or None,
+            directory=_Helpers.directory(headers),
             client=headers.get("user-agent") or None,
         )
+
+    @staticmethod
+    def directory(headers: Headers) -> str | None:
+        """The `Cortex-Directory` header, read as UTF-8 where it is that.
+
+        HTTP's headers are read as Latin-1, which garbles a path sent as UTF-8, so the
+        header's own bytes are read. One that is not UTF-8 is read as Latin-1.
+        """
+        raw = next((value for name, value in headers.raw if name == b"cortex-directory"), b"")
+        try:
+            text = raw.decode()
+        except UnicodeDecodeError:
+            text = raw.decode("latin-1")
+        return text.strip() or None
 
     @staticmethod
     def refusal(

@@ -278,6 +278,28 @@ async def test_what_a_request_s_headers_say_of_its_sender(
     assert (told.client or "").split("/")[0] == (caller.client or "")
 
 
+@pytest.mark.parametrize("encoding", ["utf-8", "latin-1"])
+async def test_a_directory_with_letters_outside_ascii_arrives_as_it_was_sent(
+    encoding: str,
+) -> None:
+    handler = _Handler()
+    sent = {
+        "Accept": "application/json, text/event-stream",
+        "Authorization": "Bearer good",
+        "Cortex-Directory": "/work/café".encode(encoding),
+    }
+
+    # Sent as bytes: a header sent as text would be encoded by the client's own choice.
+    async with _served(handler) as app, _http(app) as http:
+        await http.post(_URL, json=_request("tools/list"), headers=sent)
+
+    # What is let in and what is listed are told the same directory.
+    assert [caller.directory for caller in (*handler.admitted, *handler.listed)] == [
+        "/work/café",
+        "/work/café",
+    ]
+
+
 @pytest.mark.parametrize("headers", [{}, {"Authorization": "Bearer stolen"}])
 async def test_a_request_with_no_token_that_is_let_in_gets_401(headers: dict[str, str]) -> None:
     handler = _Handler()
