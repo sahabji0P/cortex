@@ -240,7 +240,8 @@ async def test_a_server_that_cannot_be_reached_is_an_error_result(setup: _Setup,
         listed = await _listed(client)
 
     assert (_text(result), result.is_error) == (
-        "The tool could not be run: All connection attempts failed",
+        "The tool could not be run: Tracker's server could not be reached, or did not "
+        "answer as it should. Cortex's log says why.",
         True,
     )
     assert listed == _TRACKER

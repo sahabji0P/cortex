@@ -1139,5 +1139,6 @@ async def test_an_agent_is_not_sent_to_sign_in_where_there_is_no_sign_in(world: 
 
     assert result.is_error
     assert result.text == (
-        "The tool could not be run: the server answered 401: its headers do not let us in"
+        "The tool could not be run: Tracker's server does not let Cortex in. The user can "
+        "change what Cortex sends it, from Connections in Cortex."
     )

@@ -1127,7 +1127,8 @@ class ConnectionEntityClass:
         The connections are read again for every call, so closing one to the agent holds
         from that moment, and a changed address, header or pass is the one used. The
         server's result is handed back whole, as it came. A call that cannot be run is
-        answered with a result that is an error and says why: this does not raise for it.
+        answered with a result that is an error, in words of ours: this does not raise
+        for it.
 
         A gem is told of a sign-in once it is made. An agent is not, so nothing is noted
         of its call (see `_refused`).
@@ -1161,7 +1162,26 @@ class ConnectionEntityClass:
                     f"{sign_in_link(connection.id)}"
                 )
             else:
-                said = f"The tool could not be run: {exc.reason}"
+                # Why is for the log alone: the words may name the server's address, or
+                # hold a piece of what it answered, and an agent is given neither.
+                _log.warning(
+                    "an agent's call of %s on %s could not be run: %s",
+                    tool.name,
+                    connection.name,
+                    exc.reason,
+                )
+                if exc.sign_in_needed:
+                    # It refused us, and there is no sign-in to send the user to.
+                    said = (
+                        f"The tool could not be run: {connection.name}'s server does not "
+                        "let Cortex in. The user can change what Cortex sends it, from "
+                        "Connections in Cortex."
+                    )
+                else:
+                    said = (
+                        f"The tool could not be run: {connection.name}'s server could not "
+                        "be reached, or did not answer as it should. Cortex's log says why."
+                    )
             return McpResult(text=said, is_error=True)
 
     async def _of_agent(

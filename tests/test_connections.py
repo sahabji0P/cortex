@@ -1201,7 +1201,7 @@ async def test_a_tool_closed_to_an_agent_is_refused_from_that_moment(setup: _Set
     assert await close() == refused
 
 
-async def test_a_server_that_cannot_run_an_agent_s_call_is_answered_with_why(
+async def test_a_server_that_cannot_run_an_agent_s_call_is_answered_in_words_of_ours(
     setup: _Setup,
 ) -> None:
     agent = await _agent_id(setup)
@@ -1213,10 +1213,13 @@ async def test_a_server_that_cannot_run_an_agent_s_call_is_answered_with_why(
         agent, None, "tracker__close_issue", {"number": 4}
     )
 
+    # Why is in the log. The transport's own words may name the server's address.
     assert (result.text, result.is_error) == (
-        "The tool could not be run: All connection attempts failed",
+        "The tool could not be run: Tracker's server could not be reached, or did not "
+        "answer as it should. Cortex's log says why.",
         True,
     )
+    assert "All connection attempts failed" not in result.text and _URL not in result.text
 
 
 # ---- the toolbox
