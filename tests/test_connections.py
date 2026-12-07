@@ -20,7 +20,7 @@ from fastapi.testclient import TestClient
 from mcp import Client
 from mcp.client import ClientExtension
 from mcp.server.mcpserver import MCPServer
-from mcp.types import Icon
+from mcp.types import Icon, ImageContent, TextContent
 from pydantic import ValidationError
 
 from app.adapters.mcp_adp import McpAbout, McpAdapterClass, McpFailure, McpListing, McpServer
@@ -181,6 +181,34 @@ async def test_a_call_returns_its_result_as_text_and_a_tool_s_failure_is_a_resul
 
     assert (done.text, done.is_error) == ("Closed #4.", False)
     assert failed.is_error and "close_issue" in failed.text
+    await mcp.close()
+
+
+async def test_a_call_also_hands_back_its_result_whole() -> None:
+    blocks = [
+        TextContent(type="text", text="Two are open."),
+        ImageContent(type="image", data="aGk=", mime_type="image/png"),
+    ]
+    server = MCPServer("charts")
+
+    @server.tool(structured_output=False)
+    async def draw() -> list[TextContent | ImageContent]:
+        return blocks
+
+    @server.tool()
+    async def count() -> dict[str, int]:
+        return {"open": 2}
+
+    mcp = McpAdapterClass(_Servers(**{_URL: server}).open)
+
+    drawn = await mcp.call_tool(McpServer(_URL), "draw", {})
+    counted = await mcp.call_tool(McpServer(_URL), "count", {})
+
+    # The blocks as the server sent them, a picture too, beside the text a gem is given.
+    assert drawn.content == tuple(blocks)
+    assert (drawn.text, drawn.structured) == ("Two are open.\n[image, not shown]", None)
+    assert counted.structured == {"open": 2}
+    assert [block.type for block in counted.content] == ["text"]
     await mcp.close()
 
 
