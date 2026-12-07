@@ -8,6 +8,7 @@ from app.entities.conversation_ent import ConversationEntityClass
 from app.entities.conversation_store import ConversationStoreClass, LogEntry
 from app.entities.darbar_ent import DarbarEntityClass
 from app.entities.events_ent import EventsEntityClass
+from app.entities.gateway_ent import GatewayEntityClass
 from app.entities.gem_ent import GemConfig, GemEntityClass
 from app.entities.gem_log import LogEntityClass
 from app.entities.mcp_events_ent import McpEventsEntityClass
@@ -88,6 +89,12 @@ class EntitiesRegistry:
             gems=cls.Gems,
             agents=cls.Agents,
             events=cls.Events,
+        )
+        # A deleted agent is named by no connection.
+        cls.Agents.when_deleted(cls.Connections.forget_agent)
+        # What the MCP gateway answers the agents with.
+        cls.Gateway = GatewayEntityClass(
+            agents=cls.Agents, connections=cls.Connections, server=adapter.McpGateway
         )
         # A gem's workers. Their answers come in through the same sink as events, and
         # chat runs their tasks, so it comes after.

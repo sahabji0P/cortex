@@ -8,12 +8,15 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.routing import Route
+from starlette.types import Receive, Scope, Send
 
 from app import routers
 from app.adapters import AdapterRegistry
 from app.config import settings
 from app.core.errors import AppError
 from app.entities import EntitiesRegistry
+from app.entities.gateway_ent import GATEWAY_PATH
 from app.entities.watch_ent import HOOKS_PATH
 
 
@@ -80,6 +83,36 @@ app.add_middleware(
 for group_name in routers.__all__:
     for router in cast("tuple[APIRouter, ...]", getattr(routers, group_name)):
         app.include_router(router)
+
+
+class _GatewayRoute:
+    """The way to the MCP gateway's own ASGI app, which is found when a request comes.
+
+    The route is declared before the app starts, and the adapter is made when it does.
+    An object and not a function, so Starlette's `Route` takes it for an ASGI app.
+    """
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        adapter: AdapterRegistry | None = getattr(app.state, "adapter", None)
+        if adapter is None:
+            refusal = JSONResponse(
+                {"code": "unavailable", "message": "The gateway is not ready."}, status_code=503
+            )
+            await refusal(scope, receive, send)
+            return
+        await adapter.McpGateway.app(scope, receive, send)
+
+
+# A route and not a mount: a mount sends a client on to the path with a slash after it,
+# and MCP clients do not follow.
+app.router.routes.append(
+    Route(
+        GATEWAY_PATH,
+        endpoint=_GatewayRoute(),
+        methods=["GET", "POST", "DELETE"],
+        include_in_schema=False,
+    )
+)
 
 
 @app.exception_handler(AppError)
