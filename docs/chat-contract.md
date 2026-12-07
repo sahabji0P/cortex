@@ -1408,9 +1408,9 @@ An agent, as the routes for agents answer it (`DELETE` answers nothing):
 
 - The tools of every connection that is on and open to the agent in that directory, each
   under its `offered_as` name.
-- A call whose server asks for a sign-in makes the connection `"sign_in_needed"`, and
-  every socket gets `connection.changed`, as for any sign-in. The program is answered
-  with the link to sign in. No gem is woken for it.
+- A call whose server asks for a sign-in Cortex can do is answered with the link to sign
+  in. A connection that did not need a sign-in before becomes `"sign_in_needed"`, and
+  every socket then gets `connection.changed`, as for any sign-in. No gem is woken for it.
 - A change to who may use a connection holds from the agent's next call, but a program
   [is not told](gateway.md#listing-the-tools) that its tool list changed.
 - A call through the gateway is in no gem's log, and nothing lists what an agent called:
