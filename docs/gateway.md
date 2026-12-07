@@ -102,13 +102,21 @@ content blocks, the structured content, and whether it failed. It is not cut: th
 
 When a call cannot run:
 
-- **The server asks for a sign-in.** The answer is an error result that says so and holds
+- **The server asks for a sign-in that Cortex can do.** The answer is an error result that
+  says so and holds
   [the sign-in link](connections.md#the-link-a-gem-gives-and-who-is-told)
-  (`/v1/connections/{id}/sign-in/start`). The connection then needs a sign-in, and the app
-  is sent `connection.changed`, as for any sign-in. No gem is woken for it. The agent is
-  not told when the user has signed in: it makes the call again.
-- **The server cannot be reached, does not answer in time or refuses the call.** The
-  answer is an error result, "The tool could not be run: ", and why.
+  (`/v1/connections/{id}/sign-in/start`). A connection that did not need a sign-in before
+  needs one now, and the app is then sent `connection.changed`, as for any sign-in. No gem
+  is woken for it. The agent is not told when the user has signed in: it makes the call
+  again.
+- **The server refuses Cortex, and there is no sign-in to do**: the connection has an
+  `Authorization` header of its own, or the server publishes no sign-in. The answer is an
+  error result that says the server does not let Cortex in, and that the user can change
+  what Cortex sends it.
+- **The server cannot be reached, does not answer in time or answers badly.** The answer
+  is an error result that says so, in words of Cortex's own. Why is in Cortex's log only:
+  the words of what went wrong may name the server's address or hold a piece of its
+  answer, and an agent is given neither.
 - **Cortex itself fails.** The answer is an error result, "The tool failed. Cortex's log
   says why."
 
@@ -120,14 +128,14 @@ agent called: only its latest request.
 Each program is given the address and the two headers. Put the agent's token where
 `<token>` stands. The address is the backend's own, `http://127.0.0.1:8000` by default.
 
-**What was tried.** The programs below were tried on 2026-12-07 against a test server
-made with the same MCP library and settings as the gateway, not against the gateway
-itself.
+**What was tried.** The programs below were run on 2026-12-07 against the gateway itself,
+on a backend with two connections: one open in any directory, and one open only in one
+directory. Each program was run inside that directory and outside it, and was offered
+both connections inside and only the first outside.
 
 ### Claude Code
 
-Version 2.1.337. Proven end to end (connected, listed, called a tool), with a config file
-and with the user-wide config.
+Version 2.1.337. It listed its tools, and called a tool of each connection.
 
 ```bash
 claude mcp add --transport http --scope user cortex http://127.0.0.1:8000/v1/gateway/mcp \
@@ -141,7 +149,8 @@ would fill it in once, when the command is run.
 
 ### Codex
 
-Version 0.174.0. Proven end to end. In `~/.codex/config.toml`:
+Version 0.174.0. It listed its tools, and called a tool of each connection. In
+`~/.codex/config.toml`:
 
 ```toml
 [mcp_servers.cortex]
@@ -152,24 +161,28 @@ env_http_headers = { "Cortex-Directory" = "PWD" }
 
 ### Cursor
 
-The command-line agent, version 2026.10.22: it connected and listed the tools. A call was
-not tried, and neither was the Cursor editor.
+The command-line agent, version 2026.10.22. It listed its tools. A call was not tried,
+and neither was the Cursor editor.
 
-In `~/.cursor/mcp.json`, or a project's `.cursor/mcp.json`, add an entry with `url` and
-`headers`:
+In `~/.cursor/mcp.json`, or a project's `.cursor/mcp.json`:
 
 ```json
-"cortex": {
-  "url": "http://127.0.0.1:8000/v1/gateway/mcp",
-  "headers": {
-    "Authorization": "Bearer <token>",
-    "Cortex-Directory": "${env:PWD}"
+{
+  "mcpServers": {
+    "cortex": {
+      "url": "http://127.0.0.1:8000/v1/gateway/mcp",
+      "headers": {
+        "Authorization": "Bearer <token>",
+        "Cortex-Directory": "${env:PWD}"
+      }
+    }
   }
 }
 ```
 
 `${workspaceFolder}` is not filled in by the command-line agent: it is sent as written,
-and so counts as no directory.
+and so counts as no directory. Cursor asks the user to approve the server the first time,
+and again when its entry changes.
 
 ### Any other program
 
