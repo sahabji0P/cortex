@@ -151,6 +151,8 @@ Never commit credentials.
 | `POST /v1/hooks/{token}` | Where a watch's webhook is posted to, from outside. The only route a tunnel should expose |
 | `/v1/darbar` | The Darbar text, which every gem is told first |
 | `/v1/connections` | The MCP tool servers, who may use them, and their sign-ins |
+| `/v1/gateway/agents` | The coding agents outside Cortex that may use those servers, and their tokens |
+| `POST /v1/gateway/mcp` | The MCP server those agents connect to. For programs on this Mac only |
 | `/v1/providers/openai` | How OpenAI is reached: the API key or the proxy, and the proxy's accounts |
 | `GET /v1/voice/models` | The models a gem can use, and whether each one's key is set |
 | `GET /health` | Whether the backend is up |
@@ -167,6 +169,7 @@ FastAPI also serves its own schema at `/docs` while the backend runs.
 | [docs/gems.md](docs/gems.md) | A gem's config, its versions, what a gem is told (the Darbar text and its instructions), and backing up and moving gems |
 | [docs/models.md](docs/models.md) | The models, how the two providers differ, the ChatGPT proxy, and cost |
 | [docs/connections.md](docs/connections.md) | MCP tool servers: permissions, the copy of their tools, deferred tools, browser sign-in, and watching their events |
+| [docs/gateway.md](docs/gateway.md) | The MCP gateway: coding agents such as Claude Code, Codex and Cursor using your connections, and how to set each up |
 | [docs/watches.md](docs/watches.md) | What wakes a gem: MCP events, webhooks and timers, how each runs, and the fuse against a gem waking itself in a loop |
 | [docs/workers.md](docs/workers.md) | A gem's workers: what one is, the gem's tools for them, how a task runs, is compacted, is stopped and is answered, and what a reset, a delete and a restart do |
 | [docs/chat-contract.md](docs/chat-contract.md) | The contract with the app: every route, frame and field, and the rules for a call's audio |
