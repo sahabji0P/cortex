@@ -1,4 +1,5 @@
 from app.adapters import AdapterRegistry
+from app.entities.agent_ent import Agent, AgentEntityClass
 from app.entities.call_ent import CallEntityClass
 from app.entities.chat_ent import ChatEntityClass
 from app.entities.compaction_ent import CompactionEntityClass
@@ -46,6 +47,10 @@ class EntitiesRegistry:
         await adapter.DocDB.create_index(
             Connection, [("key", 1)], unique=True, name="connections_key"
         )
+        # A request to the gateway finds its agent by the hash of the token it brings.
+        await adapter.DocDB.create_index(
+            Agent, [("token_hash", 1)], unique=True, name="agents_token_hash"
+        )
         # A post to a webhook finds its watch by the token in its address. Timers have none.
         await adapter.DocDB.create_index(
             Watch,
@@ -78,6 +83,8 @@ class EntitiesRegistry:
         cls.Connections = ConnectionEntityClass(
             docdb=adapter.DocDB, mcp=adapter.Mcp, gems=cls.Gems, events=cls.Events
         )
+        # The programs outside Cortex that may use the gateway.
+        cls.Agents = AgentEntityClass(docdb=adapter.DocDB)
         # A gem's workers. Their answers come in through the same sink as events, and
         # chat runs their tasks, so it comes after.
         cls.Workers = WorkerEntityClass(
