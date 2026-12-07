@@ -208,6 +208,10 @@ Things that came up while planning. One line each, as a reminder. Started 2026-1
 - Gateway: the app writing the programs' config files.
 - Gateway: gems behind it.
 - Gateway: the Cursor editor is untried.
+- Gateway: a call from Cursor is untried. Its command-line agent listed the tools.
+- Gateway: untried, a tool whose name is long under a program's own prefix, and a directory with letters outside Latin-1 sent by a Node program.
+- Gateway: the backend's own routes have no sign-in, so a program on the Mac can open a connection to itself. Agents and directories say what is offered, not what is walled off. Needs a secret only the app holds.
+- A deleted gem is taken out of connections from a list read earlier, with no lock (`forget_gem`). Fixed for agents, not for gems.
 - Connection headers, passes and registrations are kept in the database as given. They move to the vault.
 - A pass running out: a badge in the app only. No pop-up, no notification.
 - Sign-in servers that do not let Cortex register itself (Google's): next, with a client ID, secret and scope the user gives. Scope step-up on a 403: not built.
