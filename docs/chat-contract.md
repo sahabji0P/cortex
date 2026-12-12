@@ -778,7 +778,8 @@ reply the user cuts into is settled at that instant and its request is stopped a
 so its `turn.closed` can come before its `request.done`.
 
 **What changed.** `model` is `{"name", "provider", "via"}`: `name` as `GET
-/v1/voice/models` gives it, `provider` `OpenAI` or `Anthropic`, `via` `api` or `proxy`.
+/v1/voice/models` gives it, `provider` `OpenAI`, `Anthropic` or `SubQ`, `via` `api` or
+`proxy` (only OpenAI has a proxy).
 The way in is read again for every request, so switching between the API key and the
 proxy writes a `settings.changed` with `model` just before the next request, with that
 request's turn, in a call too. So does a change whose entry could not be written: the
