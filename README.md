@@ -27,9 +27,9 @@ It is a personal project and an experiment. It runs on your own Mac, for one use
   each request with exactly what it was sent, its tokens, cost and timing, each tool
   call from start to end, and each change of model, instructions or tools. Read it over
   HTTP or watch it live. The app draws it as the gem's trajectory.
-- **Six models from two providers.** OpenAI (6 Luna, 6.1 Terra, 6.1 Sol) and Anthropic
-  (Haiku 5.5, Sonnet 5.5, Opus 5.5). OpenAI can also be reached through a ChatGPT login
-  by a proxy.
+- **Seven models from three providers.** OpenAI (6 Luna, 6.1 Terra, 6.1 Sol), Anthropic
+  (Haiku 5.5, Sonnet 5.5, Opus 5.5) and SubQ (Savant 1.4). OpenAI can also be reached
+  through a ChatGPT login by a proxy.
 - **Tools.** Web search, and the tools of any [MCP](https://modelcontextprotocol.io)
   server you connect, with browser sign-in (OAuth) and per-gem permissions. A tool call
   carries on in the background when a reply is cut, and its result is told later.
@@ -47,8 +47,9 @@ It is a personal project and an experiment. It runs on your own Mac, for one use
 
 ```text
 mic audio ──▶ speech-to-text ──▶ model ──▶ text-to-speech ──▶ speech audio
-              Cartesia ink-2     OpenAI or  Cartesia Sonic
+              Cartesia ink-2     OpenAI,    Cartesia Sonic
                    │             Anthropic
+                   │             or SubQ
                    │                │
                    │                └─ may call tools (web search, MCP) before answering
                    └─ also detects turns:
@@ -115,8 +116,9 @@ cp .env.example .env          # then set CARTESIA_API_KEY and OPENAI_API_KEY
 uv run uvicorn app.main:app --reload
 ```
 
-To use an Anthropic model by default instead, set `ANTHROPIC_API_KEY` and `VOICE_MODEL`
-(say, `Haiku 5.5`). The backend listens on `http://127.0.0.1:8000`. `GET /health` answers when it is up.
+To use an Anthropic or SubQ model by default instead, set its key and `VOICE_MODEL`
+(say, `Haiku 5.5` or `Savant 1.4`). The backend listens on `http://127.0.0.1:8000`.
+`GET /health` answers when it is up.
 Then run the [desktop app](https://github.com/sahabji0P/cortex-desktop) against it.
 
 ## Configuration
@@ -129,6 +131,7 @@ Settings are read from the environment, or from `.env`, by
 | `CARTESIA_API_KEY` | calls: speech-to-text and text-to-speech | none |
 | `OPENAI_API_KEY` | the OpenAI models | none |
 | `ANTHROPIC_API_KEY` | the Anthropic models (a Claude API key, from platform.claude.com) | none |
+| `SUBQ_API_KEY` | the SubQ model (a key for api.subq.ai, from docs.subq.ai) | none |
 | `PARALLEL_API_KEY` | the `web_search` tool: always on an Anthropic model, and when OpenAI's own search fails on an OpenAI model ([Models](docs/models.md#web-search)). Without it an Anthropic model is not offered the tool | none |
 | `VOICE_MODEL` | the model of a gem that names none | `6 Luna` |
 | `OPENAI_PROXY_URL`, `OPENAI_PROXY_KEY` | OpenAI through a proxy on a ChatGPT login ([Models](docs/models.md#openai-through-a-chatgpt-login)) | none |
@@ -165,7 +168,7 @@ FastAPI also serves its own schema at `/docs` while the backend runs.
 | [docs/architecture.md](docs/architecture.md) | How the code is layered, the loop, one conversation, and what a gem remembers |
 | [docs/observability.md](docs/observability.md) | A gem's log: what it records, what it answers, what it promises, and how to read or watch it |
 | [docs/gems.md](docs/gems.md) | A gem's config, its versions, what a gem is told (the Darbar text and its instructions), and backing up and moving gems |
-| [docs/models.md](docs/models.md) | The models, how the two providers differ, the ChatGPT proxy, and cost |
+| [docs/models.md](docs/models.md) | The models, how the providers differ, the ChatGPT proxy, and cost |
 | [docs/connections.md](docs/connections.md) | MCP tool servers: permissions, the copy of their tools, deferred tools, browser sign-in, and watching their events |
 | [docs/watches.md](docs/watches.md) | What wakes a gem: MCP events, webhooks and timers, how each runs, and the fuse against a gem waking itself in a loop |
 | [docs/workers.md](docs/workers.md) | A gem's workers: what one is, the gem's tools for them, how a task runs, is compacted, is stopped and is answered, and what a reset, a delete and a restart do |

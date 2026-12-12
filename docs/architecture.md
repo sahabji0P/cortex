@@ -38,6 +38,7 @@ config ← core ← adapters ← entities ← routers ← main
 | --- | --- |
 | `openai_adp.py` | OpenAI, with the API key or through the proxy |
 | `anthropic_adp.py` | Anthropic's Claude API |
+| `subq_adp.py` | SubQ, through its OpenAI-compatible Chat Completions API |
 | `cartesia_stt_adp.py` | Cartesia speech-to-text, which also detects turns, and the base both Cartesia adapters build their client from |
 | `cartesia_tts_adp.py` | Cartesia text-to-speech, with each word's timing |
 | `parallel_adp.py` | Parallel web search |
@@ -65,7 +66,7 @@ config ← core ← adapters ← entities ← routers ← main
 | `compaction.py` | what there is to compact, the summary request's instructions, ask and schema, how the summary is written from what the model wrote, the items as they are sent with a compaction in force (its summary, then what came after it), the estimated size of a request, and what keeping and compacting would cost |
 | `compaction_ent.py` | compacting a gem's conversation when the user asks (a worker's also before a task), and where its context stands |
 | `gem_log.py` | everything that happens with a gem, numbered and written down as it happens |
-| `model.py` | either provider's model behind one interface, and the list of models |
+| `model.py` | every provider's model behind one interface, and the list of models |
 | `prices.py` | what a model request cost, from its tokens, and what a web search cost, from its searches (and for OpenAI's own, its tokens) |
 | `providers_ent.py` | how OpenAI is reached (the API key or the proxy), and the proxy's account |
 | `instructions.py` | what the model is told, in layers |

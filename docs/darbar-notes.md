@@ -30,6 +30,7 @@ Things that came up while planning. One line each, as a reminder. Started 2026-1
 - One agentic loop for call, chat and workers. Only the config differs.
 - No two gems have one name, whatever its case; a deleted gem's name is free. Asked by the owner 2026-12-03.
 - Web search is one tool, `web_search`, on every model. OpenAI models: OpenAI's own search, Parallel if it fails. Claude models: Parallel. Built 2026-11-30.
+- SubQ Savant 1.4 is a third model provider, over its Chat Completions API (OpenAI-compatible). Built 2026-12-13.
 - A gem is defined by a GemConfig: in the database, treated like a config file.
 - No cap on tool rounds in one reply. No fuse either: watch first, build if it loops.
 - Before a wait, the gem says a few words first. Same in chat as in a call.
