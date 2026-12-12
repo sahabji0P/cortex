@@ -209,6 +209,7 @@ async def _world(*rounds: list[Any], search: _Search | None = None, **gem: Any) 
         conversations=conversations,
         openai=cast("Any", llm),
         anthropic=cast("Any", _NoKey()),
+        subq=cast("Any", _NoKey()),
         search=cast("Any", search),
     )
     voice = _Voice(llm, search)

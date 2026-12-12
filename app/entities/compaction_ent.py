@@ -43,7 +43,7 @@ import functools
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Literal, cast
+from typing import cast
 
 from bson import ObjectId
 
@@ -78,13 +78,14 @@ from app.entities.gem_ent import GemEntityClass
 from app.entities.gem_log import CompactedBy, CompactionRecord, Recording
 from app.entities.instructions import instruction_layers, joined
 from app.entities.model import (
-    MODELS,
     ModelName,
+    Provider,
     RoundDone,
     Structured,
     TextDelta,
     Usage,
     own_instructions,
+    provider_of,
 )
 from app.entities.worker_ent import WorkerEntityClass
 
@@ -419,8 +420,8 @@ class CompactionEntityClass:
         )
 
 
-def _provider(name: ModelName) -> Literal["OpenAI", "Anthropic"]:
-    return next(info.provider for info in MODELS if info.name == name)
+def _provider(name: ModelName) -> Provider:
+    return provider_of(name)
 
 
 def _ended(compaction: CompactionRecord, error: BaseException) -> None:

@@ -45,6 +45,7 @@ from pydantic import BaseModel, Field, ValidationError
 from app.adapters.anthropic_adp import AnthropicAdapterClass
 from app.adapters.openai_adp import OpenAIAdapterClass
 from app.adapters.parallel_adp import ParallelAdapterClass
+from app.adapters.subq_adp import SubQAdapterClass
 from app.config import settings
 from app.core.errors import NotFoundError
 from app.entities.connection_ent import ConnectionEntityClass
@@ -55,7 +56,16 @@ from app.entities.gem_log import Cause, Recording
 from app.entities.history import Mode, TimeTold, mode_line, shown, told
 from app.entities.instructions import Layer, instruction_layers, joined
 from app.entities.late_results import LateResult
-from app.entities.model import LLM, Item, Model, ModelName, is_openai, model_for
+from app.entities.model import (
+    LLM,
+    Item,
+    Model,
+    ModelName,
+    adapter_for,
+    is_openai,
+    model_for,
+    provider_of,
+)
 from app.entities.pending_events import PendingEvent, told_events
 from app.entities.tools import Toolbox, gem_toolbox
 from app.entities.watch_ent import WatchEntityClass
@@ -192,6 +202,7 @@ class ChatEntityClass:
         conversations: ConversationEntityClass,
         openai: OpenAIAdapterClass,
         anthropic: AnthropicAdapterClass,
+        subq: SubQAdapterClass,
         search: ParallelAdapterClass,
         connections: ConnectionEntityClass | None = None,
         watches: WatchEntityClass | None = None,
@@ -202,6 +213,7 @@ class ChatEntityClass:
         self._conversations = conversations
         self._openai = openai
         self._anthropic = anthropic
+        self._subq = subq
         self._search = search
         # The tool servers gems can use. Without it, no gem is offered a connection's tools.
         self._connections = connections
@@ -387,15 +399,18 @@ class ChatEntityClass:
         name = gem.model or settings.voice_model
         if (why := self.unusable(name)) is not None:
             return why
-        return Ready(gem, self._openai if is_openai(name) else self._anthropic, name)
+        return Ready(gem, self._adapter(name), name)
+
+    def _adapter(self, name: ModelName) -> LLM:
+        return adapter_for(
+            name, openai=self._openai, anthropic=self._anthropic, subq=self._subq
+        )
 
     def unusable(self, name: ModelName) -> str | None:
         """Why no reply can be made with the model: its provider has no key. Or None."""
-        llm: LLM = self._openai if is_openai(name) else self._anthropic
-        if llm.configured:
+        if self._adapter(name).configured:
             return None
-        provider = "OpenAI" if is_openai(name) else "Anthropic"
-        return f"no {provider} key is set, so {name} cannot be used"
+        return f"no {provider_of(name)} key is set, so {name} cannot be used"
 
     async def _write(
         self,
@@ -501,7 +516,7 @@ class ChatEntityClass:
         """
         gem = ready.gem
         tools = await self.toolbox(gem, key, history.items)
-        model = model_for(ready.llm, ready.name, tools.specs)
+        model = model_for(ready.llm, ready.name, tools.specs, cache_key=str(gem.id))
         # Read for every reply, so a change to it applies from the next message.
         darbar = (await self._darbar.read()).text
         layers = instruction_layers(darbar=darbar, gem=gem, model_needs=model.own_instructions)

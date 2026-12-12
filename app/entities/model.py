@@ -1,5 +1,5 @@
 """
-The model behind a conversation: OpenAI or Anthropic, behind one interface.
+The model behind a conversation: OpenAI, Anthropic or SubQ, behind one interface.
 
 Nothing here is particular to a spoken conversation: history in, text and tool calls
 out. A conversation keeps one history whichever provider answers. Each item in it is a
@@ -7,7 +7,7 @@ plain dict in one of three shapes (`Message`, `Call`, `CallResult`), and a `Mode
 turns that history into its provider's request and the provider's stream back into
 three kinds of event.
 
-The two providers are not handled alike:
+The providers are not handled alike:
 
 - OpenAI takes the history as it stands: the item shapes are the ones its Responses API
   accepts, so nothing is rewritten on the way out.
@@ -15,6 +15,9 @@ The two providers are not handled alike:
   content blocks, so the history is translated on every request (`to_messages`). The
   translation depends only on the items, so a history that only grows still gives
   requests that each start with the whole of the one before.
+- SubQ's Chat Completions API wants messages too, so the history is translated for it
+  (`to_chat_messages`): calls that came together in one assistant message, each result
+  after it. Its request names the gem as the session of its prompt cache.
 
 A deferred tool (`ToolSpec.deferred`) is loaded by a search before it is used, through
 each provider's own deferred loading. The search is a call of ours like any other: a
@@ -47,6 +50,13 @@ from app.adapters.openai_adp import (
     ResponseInputItemParam,
     ToolParam,
 )
+from app.adapters.subq_adp import (
+    ChatCompletionMessageFunctionToolCallParam,
+    ChatCompletionMessageParam,
+    ChatCompletionToolParam,
+    ResponseFormatJSONSchema,
+    SubQAdapterClass,
+)
 
 __all__ = [
     "LLM",
@@ -68,11 +78,15 @@ __all__ = [
     "TextDelta",
     "ToolSpec",
     "Usage",
+    "adapter_for",
+    "chat_usage",
     "found",
     "is_openai",
     "model_for",
     "openai_usage",
     "own_instructions",
+    "provider_of",
+    "to_chat_messages",
     "to_input",
     "to_messages",
     "tools_declared",
@@ -81,9 +95,10 @@ __all__ = [
 # The models a conversation can be held with. These names are what a client sends.
 type _OpenAIModelName = Literal["6 Luna", "6.1 Terra", "6.1 Sol"]
 type _AnthropicModelName = Literal["Haiku 5.5", "Sonnet 5.5", "Opus 5.5"]
-type ModelName = _OpenAIModelName | _AnthropicModelName
-type Provider = Literal["OpenAI", "Anthropic"]
-type LLM = OpenAIAdapterClass | AnthropicAdapterClass
+type _SubQModelName = Literal["Savant 1.4"]
+type ModelName = _OpenAIModelName | _AnthropicModelName | _SubQModelName
+type Provider = Literal["OpenAI", "Anthropic", "SubQ"]
+type LLM = OpenAIAdapterClass | AnthropicAdapterClass | SubQAdapterClass
 
 
 class ModelInfo(NamedTuple):
@@ -104,13 +119,38 @@ MODELS: tuple[ModelInfo, ...] = (
     ModelInfo("Opus 5.5", "Anthropic", "Claude Opus 5.5", listed=True),
     ModelInfo("Sonnet 5.5", "Anthropic", "Claude Sonnet 5.5", listed=True),
     ModelInfo("Haiku 5.5", "Anthropic", "Claude Haiku 5.5", listed=True),
+    ModelInfo("Savant 1.4", "SubQ", "SubQ Savant 1.4", listed=True),
 )
 _OPENAI_MODELS: tuple[_OpenAIModelName, ...] = ("6 Luna", "6.1 Terra", "6.1 Sol")
+_SUBQ_MODELS: tuple[_SubQModelName, ...] = ("Savant 1.4",)
 
 
 def is_openai(name: ModelName) -> TypeIs[_OpenAIModelName]:
-    """Whether the model is OpenAI's. Any other is Anthropic's."""
+    """Whether the model is OpenAI's."""
     return name in _OPENAI_MODELS
+
+
+def provider_of(name: ModelName) -> Provider:
+    """Which provider answers with the model."""
+    if name in _SUBQ_MODELS:
+        return "SubQ"
+    if name in _OPENAI_MODELS:
+        return "OpenAI"
+    return "Anthropic"
+
+
+def adapter_for(
+    name: ModelName,
+    *,
+    openai: OpenAIAdapterClass,
+    anthropic: AnthropicAdapterClass,
+    subq: SubQAdapterClass,
+) -> LLM:
+    """The adapter of the provider the model belongs to."""
+    provider = provider_of(name)
+    if provider == "SubQ":
+        return subq
+    return openai if provider == "OpenAI" else anthropic
 
 
 class Message(TypedDict):
@@ -182,9 +222,9 @@ def tools_declared(provider: Provider, items: Sequence[Item], tools: Collection[
 
     Anthropic takes a history of tool calls and results with no tools declared, but not
     a search's result that loads one of them: the tool it names must be declared. So it
-    is told of them only then. OpenAI is always told of them.
+    is told of them only then. OpenAI and SubQ are always told of them.
     """
-    if provider == "OpenAI":
+    if provider != "Anthropic":
         return True
     searches = {
         item["call_id"]
@@ -295,15 +335,26 @@ class Model(Protocol):
 _MAX_REPLY_TOKENS = 8192
 
 
-def model_for(llm: LLM, name: ModelName, tools: Sequence[ToolSpec]) -> Model:
-    """The model called `name`, reached through `llm`, which must be its provider's adapter."""
-    if is_openai(name):
-        if isinstance(llm, AnthropicAdapterClass):
+def model_for(
+    llm: LLM, name: ModelName, tools: Sequence[ToolSpec], *, cache_key: str | None = None
+) -> Model:
+    """The model called `name`, reached through `llm`, which must be its provider's adapter.
+
+    `cache_key` is the session a prompt cache is kept for, where the provider has one
+    (SubQ does): the gem's id, the same on every turn of its conversation.
+    """
+    provider = provider_of(name)
+    if provider == "SubQ":
+        if isinstance(llm, (OpenAIAdapterClass, AnthropicAdapterClass)):
+            raise TypeError(f"{name!r} is a SubQ model: it needs the SubQ adapter")
+        return _SubQModel(llm, cast("_SubQModelName", name), tools, cache_key)
+    if provider == "OpenAI":
+        if isinstance(llm, (AnthropicAdapterClass, SubQAdapterClass)):
             raise TypeError(f"{name!r} is an OpenAI model: it needs the OpenAI adapter")
-        return _OpenAIModel(llm, name, tools)
-    if isinstance(llm, OpenAIAdapterClass):
+        return _OpenAIModel(llm, cast("_OpenAIModelName", name), tools)
+    if isinstance(llm, (OpenAIAdapterClass, SubQAdapterClass)):
         raise TypeError(f"{name!r} is an Anthropic model: it needs the Anthropic adapter")
-    return _AnthropicModel(llm, name, tools)
+    return _AnthropicModel(llm, cast("_AnthropicModelName", name), tools)
 
 
 # How much each model thinks before it speaks: normally, and when asked to think a
@@ -533,7 +584,12 @@ _NO_OUTPUT = "No output."
 
 def own_instructions(name: ModelName) -> str:
     """The lines the model called `name` needs in its instructions (`Model.own_instructions`)."""
-    return _OpenAIModel.own_instructions if is_openai(name) else _AnthropicModel.own_instructions
+    provider = provider_of(name)
+    if provider == "SubQ":
+        return _SubQModel.own_instructions
+    if provider == "OpenAI":
+        return _OpenAIModel.own_instructions
+    return _AnthropicModel.own_instructions
 
 
 class _AnthropicModel:
@@ -733,6 +789,205 @@ def _result(item: CallResult, searches: Collection[str], tools: Collection[str])
             return "No tools were found."
         return [AnthropicAdapterClass.Tools.reference(name) for name in loaded]
     return item["output"] or _NO_OUTPUT
+
+
+# How much each SubQ model reasons before it speaks: normally, and when asked to think a
+# little (`think`). Reasoning cannot be turned off on this provider, so the least is
+# `low`; `high` is what its API does by default.
+_SUBQ_EFFORT: dict[_SubQModelName, tuple[Literal["low"], Literal["high"]]] = {
+    "Savant 1.4": ("low", "high"),
+}
+
+
+class _SubQModel:
+    """SubQ Savant over Chat Completions, which keeps no history of its own.
+
+    Every tool is declared up front, deferred ones included: this API has no way of
+    loading a tool into the middle of a request, and a request whose start never changes
+    keeps the prompt cache. A search still works: its result names the tools, and they
+    are already callable.
+    """
+
+    # A note of ours goes in as a system message, wherever it falls: nothing has to be
+    # said for it to be told apart from the user's words.
+    own_instructions = ""
+
+    def __init__(
+        self,
+        llm: SubQAdapterClass,
+        name: _SubQModelName,
+        tools: Sequence[ToolSpec],
+        cache_key: str | None = None,
+    ) -> None:
+        self._llm = llm
+        self._name: _SubQModelName = name
+        self._cache_key = cache_key
+        self._tools: list[ChatCompletionToolParam] = [
+            SubQAdapterClass.Tools.function(
+                name=tool.name,
+                description=tool.description,
+                parameters=tool.parameters,
+                strict=tool.strict,
+            )
+            for tool in tools
+        ]
+
+    async def round(
+        self,
+        items: list[Item],
+        *,
+        instructions: str,
+        think: bool,
+        structured: Structured | None = None,
+    ) -> AsyncGenerator[ModelEvent]:
+        quiet, thinking = _SUBQ_EFFORT[self._name]
+        effort = thinking if think else quiet
+        # The instructions are the request's first message, the history follows whole.
+        messages: list[ChatCompletionMessageParam] = [
+            {"role": "system", "content": instructions},
+            *to_chat_messages(items),
+        ]
+        if structured is None:
+            stream = await self._llm.stream_completion(
+                model=self._name,
+                messages=messages,
+                tools=self._tools,
+                tool_choice="auto",
+                reasoning_effort=effort,
+                prompt_cache_key=self._cache_key,
+            )
+        else:
+            format: ResponseFormatJSONSchema = {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": structured.name,
+                    "schema": structured.schema,
+                    "strict": True,
+                },
+            }
+            stream = await self._llm.stream_completion(
+                model=self._name,
+                messages=messages,
+                tools=self._tools,
+                tool_choice="none",
+                reasoning_effort=effort,
+                max_tokens=structured.max_tokens,
+                response_format=format,
+                prompt_cache_key=self._cache_key,
+            )
+        # Calls are streamed in pieces, each by its index: the id and name once, the
+        # arguments a fragment at a time.
+        calls: dict[int, _PartialCall] = {}
+        usage: Usage | None = None
+        finish: str | None = None
+        # Leaving this block closes the connection, which is what stops the model when
+        # the reply is cut off while it is busy with something else.
+        async with stream:
+            async for chunk in stream:
+                if chunk.usage is not None:
+                    usage = chat_usage(chunk.usage)
+                if not chunk.choices:
+                    continue  # the last chunk, which carries only the usage
+                choice = chunk.choices[0]
+                delta = choice.delta
+                if delta.content:
+                    yield TextDelta(delta.content)
+                for piece in delta.tool_calls or ():
+                    call = calls.setdefault(piece.index, _PartialCall())
+                    if piece.id:
+                        call.id = piece.id
+                    if piece.function is not None:
+                        if piece.function.name and not call.name:
+                            call.name = piece.function.name
+                            yield CallStarted(call.name)
+                        if piece.function.arguments:
+                            call.arguments += piece.function.arguments
+                if choice.finish_reason is not None:
+                    finish = choice.finish_reason
+        if finish is None:
+            raise RuntimeError("the model stream ended early")
+        if finish == "length":
+            raise RuntimeError("the model stopped before finishing")
+        if finish == "content_filter":
+            raise RuntimeError("the model declined to answer")
+        yield RoundDone(
+            [
+                ModelCall(call.id, call.name, call.arguments)
+                for call in calls.values()
+                if call.id and call.name
+            ],
+            usage,
+        )
+
+
+@dataclass(slots=True)
+class _PartialCall:
+    """A tool call as it is being streamed: filled in piece by piece."""
+
+    id: str = ""
+    name: str = ""
+    arguments: str = ""
+
+
+def to_chat_messages(items: Sequence[Item]) -> list[ChatCompletionMessageParam]:
+    """Translate the history into Chat Completions form.
+
+    Calls that come together become one assistant message carrying all of them, as the
+    API wants each tool result to follow the message that asked for it. A note of ours
+    is a system message, wherever it falls in the history.
+    """
+    messages: list[ChatCompletionMessageParam] = []
+    calls: list[ChatCompletionMessageFunctionToolCallParam] = []
+
+    def flush() -> None:
+        if calls:
+            messages.append({"role": "assistant", "content": None, "tool_calls": list(calls)})
+            calls.clear()
+
+    for item in items:
+        if "role" in item:
+            flush()
+            if item["role"] == "developer":
+                messages.append({"role": "system", "content": item["content"]})
+            elif item["role"] == "assistant":
+                messages.append({"role": "assistant", "content": item["content"]})
+            else:
+                messages.append({"role": "user", "content": item["content"]})
+        elif item["type"] == "function_call":
+            calls.append(
+                {
+                    "id": item["call_id"],
+                    "type": "function",
+                    "function": {"name": item["name"], "arguments": item["arguments"]},
+                }
+            )
+        else:
+            flush()
+            messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": item["call_id"],
+                    "content": item["output"] or _NO_OUTPUT,
+                }
+            )
+    flush()
+    return messages
+
+
+def chat_usage(used: object) -> Usage | None:
+    """What a finished Chat Completions chunk says it used. Its prompt count includes
+    what a cache held, and it reports no cache writes."""
+    sent, output = _count(used, "prompt_tokens"), _count(used, "completion_tokens")
+    if sent is None or output is None:
+        return None
+    cached = _count(getattr(used, "prompt_tokens_details", None), "cached_tokens") or 0
+    return Usage(
+        input=max(sent - cached, 0),
+        cache_read=cached,
+        cache_write=0,
+        output=output,
+        thinking=_count(getattr(used, "completion_tokens_details", None), "reasoning_tokens"),
+    )
 
 
 def _input(arguments: str) -> dict[str, object]:

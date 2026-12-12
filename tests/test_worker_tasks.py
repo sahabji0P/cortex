@@ -134,6 +134,7 @@ async def _world(
             ),
         ),
         anthropic=cast("Any", _NoKey()),
+        subq=cast("Any", _NoKey()),
         search=cast("Any", search or _Searches()),
         connections=connections,
         workers=workers,

@@ -2,8 +2,9 @@
 Voice entity: a spoken conversation as a cascade of three services.
 
     mic audio ──▶ speech-to-text ──▶ model ──▶ text-to-speech ──▶ speech audio
-                  (Cartesia)         (OpenAI or (Cartesia)
-                                      Anthropic)
+                  (Cartesia)         (OpenAI,   (Cartesia)
+                                      Anthropic
+                                      or SubQ)
 
 One `VoiceConversation` per call, started from the gem's one conversation as it is
 stored. What it adds goes to the gem's log the moment it joins the history (see
@@ -33,6 +34,7 @@ from app.adapters.cartesia_stt_adp import CartesiaSTTAdapterClass, CartesiaSTTSe
 from app.adapters.cartesia_tts_adp import CartesiaTTSAdapterClass
 from app.adapters.openai_adp import OpenAIAdapterClass
 from app.adapters.parallel_adp import ParallelAdapterClass
+from app.adapters.subq_adp import SubQAdapterClass
 from app.config import settings
 from app.entities.gem_ent import GemConfig
 from app.entities.gem_log import Cause, Recording, TurnRecord
@@ -57,8 +59,9 @@ from app.entities.model import (
     Item,
     ModelInfo,
     ModelName,
-    is_openai,
+    adapter_for,
     model_for,
+    provider_of,
 )
 from app.entities.pending_events import PendingEvent, PendingEvents, told_events
 from app.entities.tools import Tool, gem_toolbox
@@ -220,7 +223,7 @@ class VoiceConversation:
         self._tools = gem_toolbox(
             gem.tools, search, self._late.tool, self._history, connected, native
         )
-        self._model = model_for(llm, model, self._tools.specs)
+        self._model = model_for(llm, model, self._tools.specs, cache_key=str(gem.id))
         # The instructions and the tool list are the start of every request, so they are
         # fixed for the whole conversation: a prompt cache only helps while that start
         # stays the same. How they are put together is in `instructions.py`.
@@ -615,17 +618,28 @@ class VoiceEntityClass:
         tts: CartesiaTTSAdapterClass,
         openai: OpenAIAdapterClass,
         anthropic: AnthropicAdapterClass,
+        subq: SubQAdapterClass,
         search: ParallelAdapterClass,
     ) -> None:
         self._stt = stt
         self._tts = tts
         self._openai = openai
         self._anthropic = anthropic
+        self._subq = subq
         self._search = search
+
+    def _adapter(self, name: ModelName) -> LLM:
+        return adapter_for(
+            name, openai=self._openai, anthropic=self._anthropic, subq=self._subq
+        )
 
     def models(self) -> list[tuple[ModelInfo, bool, bool]]:
         """Every model, with whether its provider has a key and whether it is the default."""
-        ready = {"OpenAI": self._openai.configured, "Anthropic": self._anthropic.configured}
+        ready = {
+            "OpenAI": self._openai.configured,
+            "Anthropic": self._anthropic.configured,
+            "SubQ": self._subq.configured,
+        }
         return [(info, ready[info.provider], info.name == settings.voice_model) for info in MODELS]
 
     async def connect(self, gem: GemConfig, *, speaks_first: bool | None = None) -> "VoiceLine":
@@ -639,10 +653,11 @@ class VoiceEntityClass:
         conversation on it, or closes it.
         """
         model = gem.model or settings.voice_model
-        llm: LLM = self._openai if is_openai(model) else self._anthropic
+        llm = self._adapter(model)
         if not llm.configured:
-            provider = "OpenAI" if is_openai(model) else "Anthropic"
-            raise LookupError(f"no {provider} key is set, so {model} cannot be used")
+            raise LookupError(
+                f"no {provider_of(model)} key is set, so {model} cannot be used"
+            )
         stt = await self._stt.connect_auto_turns()
         return VoiceLine(
             stt=stt,

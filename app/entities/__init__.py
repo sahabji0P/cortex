@@ -102,6 +102,7 @@ class EntitiesRegistry:
             conversations=cls.Conversations,
             openai=adapter.OpenAI,
             anthropic=adapter.Anthropic,
+            subq=adapter.SubQ,
             search=adapter.Parallel,
             connections=cls.Connections,
             watches=cls.Watches,
@@ -122,6 +123,7 @@ class EntitiesRegistry:
             tts=adapter.CartesiaTTS,
             openai=adapter.OpenAI,
             anthropic=adapter.Anthropic,
+            subq=adapter.SubQ,
             search=adapter.Parallel,
         )
         cls.Call = CallEntityClass(

@@ -35,6 +35,10 @@ What a cost leaves out: tax, discounts, and anything a provider charges for beyo
 tokens and searches. A request made through the ChatGPT proxy is costed as one made with
 the API key: it is the same API.
 
+SubQ's prices are not published in its documentation (its pages show them as
+placeholders), so no SubQ model has a price here and every SubQ cost is unknown. Adding
+them is one entry each, when the real rates are known.
+
 To change a price, change it here and move `PRICED` on. A cost already worked out keeps
 the date it was worked out with.
 """

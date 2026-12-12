@@ -8,6 +8,7 @@ from app.adapters.docdb_adp import DocDBAdapterClass
 from app.adapters.mcp_adp import McpAdapterClass
 from app.adapters.openai_adp import OpenAIAdapterClass
 from app.adapters.parallel_adp import ParallelAdapterClass
+from app.adapters.subq_adp import SubQAdapterClass
 
 
 class AdapterRegistry:
@@ -15,6 +16,7 @@ class AdapterRegistry:
         self.DocDB = DocDBAdapterClass()
         self.OpenAI = OpenAIAdapterClass()
         self.Anthropic = AnthropicAdapterClass()
+        self.SubQ = SubQAdapterClass()
         self.CartesiaSTT = CartesiaSTTAdapterClass()
         self.CartesiaTTS = CartesiaTTSAdapterClass()
         self.Parallel = ParallelAdapterClass()
@@ -24,6 +26,7 @@ class AdapterRegistry:
             self.DocDB.initialize(),
             self.OpenAI.initialize(),
             self.Anthropic.initialize(),
+            self.SubQ.initialize(),
             self.CartesiaSTT.initialize(),
             self.CartesiaTTS.initialize(),
             self.Parallel.initialize(),
@@ -36,6 +39,7 @@ class AdapterRegistry:
             self.DocDB.close(),
             self.OpenAI.close(),
             self.Anthropic.close(),
+            self.SubQ.close(),
             self.CartesiaSTT.close(),
             self.CartesiaTTS.close(),
             self.Parallel.close(),
