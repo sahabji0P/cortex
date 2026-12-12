@@ -298,7 +298,7 @@ Set per request:
 The model's own thinking is never sent back to it. There is no other kind of request:
 every model call in a call is built this way.
 
-### The same history for either provider
+### The same history for every provider
 
 OpenAI takes the items as they are. For Anthropic they are translated on every request.
 
@@ -546,7 +546,7 @@ measurements, not guarantees. All but scenario 17 and the deferred tools were ru
   two to three seconds after the first ended.
 - **Anthropic accepts every request shape** the conversation makes, on Haiku 5.5, Opus
   5.5 and Sonnet 5.5, and the pipeline check passes on Haiku 5.5 and Opus 5.5.
-- **Deferred tools keep the cache.** On both providers each request after a tool search
+- **Deferred tools keep the cache.** On OpenAI and Anthropic each request after a tool search
   read the whole of the request before it from the cache.
 - **A round of many calls keeps the cache** (Anthropic). On Haiku 5.5, the request after
   a round of 12 calls read nothing with only the mark at its end, and wrote the whole
@@ -611,7 +611,7 @@ measurements, not guarantees. All but scenario 17 and the deferred tools were ru
   greeting before the model has written anything, the greeting is not made again and
   the call stays silent until the user speaks. Found while writing this, by running it.
 - **Connections have no recorded live run.** A connection's tools were run against a real
-  MCP server, but not with a real model: whether either provider takes every schema a
+  MCP server, but not with a real model: whether every provider takes every schema a
   server may list, and how a model in a call behaves with many tools, is to be tried out.
   One schema a provider refuses fails every request of the gem until the tool is turned
   off.
