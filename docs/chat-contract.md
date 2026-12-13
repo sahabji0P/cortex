@@ -464,6 +464,7 @@ What still answers for a deleted gem, or a deleted worker, as for any gem:
 | `GET /v1/gems/{gem_id}/context` | Where its context stood, read from its log: nothing is run |
 | `GET /v1/gems/{gem_id}/log`, `/log/{seq}`, `/log/{seq}/sent` | Its log, whole |
 | `GET /v1/gems/{gem_id}/workers` | Its workers deleted with it: those whose `deleted_at` is not before the gem's. Not one deleted on its own before |
+| `GET /v1/gems/{gem_id}/workers/retired` | Its workers deleted independently, as described in [Workers](#workers) |
 | `log.watch` on the link | Taken as for any gem |
 
 Everything that changes or runs it answers as for a gem that is not there: `PATCH`,
@@ -1348,17 +1349,19 @@ A gem can send tasks to workers of its own: gems with a `boss`, each working for
 one gem in the background, and keeping its context between tasks. How they run is in
 [Workers](workers.md). A worker never talks to the user: it has no calls ("a worker has
 no calls"), no watches and no workers, and a `chat.send` to it is refused. Its gem's
-tools for them are `send_worker`, `stop_worker`, `workers` (a list of them) and
+tools for them are `send_worker`, `stop_worker`, `retire_worker`, `workers` (a list of them) and
 `worker_activity` (a look at one, which changes nothing).
 
 | Route | Does |
 | --- | --- |
 | `GET /v1/gems/{gem_id}/workers` | The gem's workers, the newest first. A gem that is not there is a 404; a worker has none |
+| `GET /v1/gems/{gem_id}/workers/retired` | A bare array of the same configs as `GET /v1/gems/{worker_id}`, including `id`, `name`, `model`, `boss` and `deleted_at`. It lists workers deleted on their own by their boss or by the user, most recently deleted first, even after the boss is deleted. Workers deleted with the boss appear on the boss's `/workers` route. An unknown gem id returns 404 |
 | Every other route of a gem, with a worker's id | As for a gem: its config (`GET`, `PATCH`, `DELETE`), `/chat`, `/log` and its entries, `/context`, `/compact`, `/reset`. A worker's `boss` cannot be changed, and its name is its own among its gem's workers (another is a 409) |
 
 Deleting a gem deletes its workers, and each is kept as the gem is (see
 [A deleted gem](#a-deleted-gem)): its gem's `/workers` still lists them. A worker deleted
-on its own leaves its gem's list. A worker's config is a gem's, with `boss` its gem's
+on its own moves to its gem's `/workers/retired` list and sends `worker.changed` with
+its original id. A worker's config is a gem's, with `boss` its gem's
 id (null for a gem), its instructions the worker instructions it was made with, its
 built-in tools its gem's when it was made, and its model the one saved by its user or
 gem (see [Workers](workers.md#the-model-of-a-worker)). It uses the
