@@ -94,7 +94,9 @@ assistant message it belongs to, on OpenAI as separate input items.
 - **Never into a structured call.** A compaction's summary request is a new chain, and
   no reasoning from the conversation is replayed into it.
 - **What goes back differs by provider.** Anthropic's thinking and redacted thinking
-  blocks go back as given, the thinking with its signature. OpenAI's reasoning items go
+  blocks go back as given, the thinking with its signature. When one round calls
+  several tools, Cortex splits the calls across messages, so it logs the readable
+  thinking but skips replay for that round. OpenAI's reasoning items go
   back with their encrypted content, which a reply request asks for
   (`reasoning.encrypted_content`), since nothing is stored at the provider. SubQ's
   reasoning is recorded in the log, but it cannot be sent back: Chat Completions has no
