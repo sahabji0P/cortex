@@ -58,6 +58,7 @@ from app.entities.instructions import Layer, instruction_layers, joined
 from app.entities.late_results import LateResult
 from app.entities.model import (
     LLM,
+    MODELS,
     Item,
     Model,
     ModelName,
@@ -412,6 +413,33 @@ class ChatEntityClass:
             return None
         return f"no {provider_of(name)} key is set, so {name} cannot be used"
 
+    async def _credit_retry(
+        self, turn: ChatTurn, ready: Ready, task: Task, error: Exception
+    ) -> Ready | None:
+        """Switch only before any output or tool use. Prefer the boss's provider."""
+        progress = turn.progress()
+        if (
+            turn.was_cut
+            or progress is None
+            or progress.rounds != 1
+            or progress.text
+            or progress.calls
+            or not _credits(error)
+        ):
+            return None
+        boss = task.boss.model or settings.voice_model
+        candidates: list[ModelName] = [boss, *(info.name for info in MODELS if info.listed)]
+        for name in candidates:
+            if provider_of(name) == provider_of(ready.name) or self.unusable(name):
+                continue
+            key = str(ready.gem.id)
+            current = await self._gems.get(key)
+            if turn.was_cut or current.model != ready.gem.model:
+                return None
+            changed = await self._gems.update(key, {"model": name})
+            return Ready(changed, self._adapter(name), name)
+        return None
+
     async def _write(
         self,
         turn: ChatTurn,
@@ -485,6 +513,29 @@ class ChatEntityClass:
             # The gem was deleted while its reply was being written. What it added stays
             # in its log, but nothing will tell its calls' results: they are stopped.
             late.forget(conversation.left_running)
+        if failure is not None and task is not None and text is not None:
+            # The second turn answers the stored task. With no new text it cannot retry.
+            retry = await self._credit_retry(turn, ready, task, failure)
+            if retry is not None:
+                history, _ = await self._load(gem.id, [], events=False)
+                retried = await self._write(
+                    turn,
+                    key,
+                    retry,
+                    history,
+                    None,
+                    at,
+                    gem_id,
+                    deliver,
+                    task=task,
+                    time_zone=time_zone,
+                )
+                notice = (
+                    f"{provider_of(ready.name)} had insufficient credits for {ready.name}. "
+                    f"Switched {gem.name} to {retry.name} ({provider_of(retry.name)}) and "
+                    "retried once. Tell the user about the switch and the result.\n"
+                )
+                return Worked(retried.outcome, notice + retried.text, retried.turn)
         if failure is not None:
             said = f"reply failed: {failure}"
             await tell("chat.error", said)
@@ -762,6 +813,24 @@ def _to_all(clients: Sequence[Deliver]) -> Deliver:
                 await deliver(event)
 
     return send
+
+
+def _credits(error: Exception) -> bool:
+    """A provider's billing refusal. Ordinary rate limits do not qualify."""
+    if getattr(error, "status_code", None) == 402:
+        return True
+    message = str(error).lower()
+    return any(
+        reason in message
+        for reason in (
+            "credit balance is too low",
+            "insufficient credits",
+            "insufficient_credits",
+            "insufficient_quota",
+            "billing_hard_limit_reached",
+            "out of credits",
+        )
+    )
 
 
 async def _read(

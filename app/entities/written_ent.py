@@ -260,10 +260,11 @@ class WrittenConversation:
                 self._add(time_line(self._time.zone, at))
                 self._time = TimeTold(self._time.zone, at)
         # A reply with no message is written to tell a late result, or an event.
-        if text is None:
-            turn = self._record.turn(woken_by, cause)
-        elif by == "boss":
+        if by == "boss":
+            # A credit retry answers the task already stored by the first attempt.
             turn = self._record.turn("boss", cause, number=number)
+        elif text is None:
+            turn = self._record.turn(woken_by, cause)
         else:
             turn = self._record.turn("user")
         if text is not None:

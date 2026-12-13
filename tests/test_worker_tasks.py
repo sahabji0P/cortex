@@ -112,6 +112,7 @@ async def _world(
     *,
     adapter: Any = None,
     compaction: tuple[list[Any], ...] = (),
+    anthropic: Any = None,
 ) -> _World:
     """A boss and its worker. With `adapter`, on a database already used, as after a
     restart: its gem is the boss."""
@@ -133,7 +134,7 @@ async def _world(
                 compaction=_LLM(*compaction),
             ),
         ),
-        anthropic=cast("Any", _NoKey()),
+        anthropic=cast("Any", anthropic or _NoKey()),
         subq=cast("Any", _NoKey()),
         search=cast("Any", search or _Searches()),
         connections=connections,
@@ -554,6 +555,93 @@ async def test_changing_a_workers_model_keeps_its_conversation() -> None:
         ]
         * 2
     )
+
+
+class _Refused:
+    configured = True
+
+    def __init__(self, reason: str) -> None:
+        self.reason = reason
+
+    def stream_message(self, **request: Any) -> Any:
+        raise RuntimeError(self.reason)
+
+
+@pytest.mark.parametrize("credits", [True, False])
+async def test_a_credit_refusal_retries_the_stored_task_but_a_rate_limit_does_not(
+    credits: bool,
+) -> None:
+    reason = (
+        "Your credit balance is too low to access the Anthropic API."
+        if credits
+        else "429 rate limit"
+    )
+    world = await _world(
+        boss=[_send_worker("Read it."), _said("Asked."), _said("Reported.")],
+        worker=[_said("Found it.")],
+        anthropic=_Refused(reason),
+    )
+    reader = await world.gems.create_worker(world.boss, "reader", model="Sonnet 5.5")
+    world.chat.send(str(world.boss.id), "Read it.", world.client.deliver)
+    await _until(lambda: len(world.boss_model.requests) == 3)
+    await _quiet(world, world.boss.id, reader.id)
+    event = world.boss_model.requests[-1]["input"][-1]["content"]
+    assert (await world.worker()).id == reader.id
+    if not credits:
+        assert "worker.failed" in event and reason in event
+        assert (await world.worker()).model == "Sonnet 5.5"
+        assert not world.worker_model.requests
+        return
+    [state] = await world.workers.list_for(str(world.boss.id))
+    assert state.task == "Read it."
+    assert "worker.done" in event and "Found it." in event
+    assert "Anthropic" in event and "credits" in event and "6 Luna" in event
+    assert (await world.worker()).model == "6 Luna"
+    assert [r["model"] for r in world.worker_model.requests] == ["6 Luna"]
+    assert str(world.worker_model.requests[0]["input"]).count("Read it.") == 1
+    assert [e["outcome"] for e in await world.log(reader.id) if e["kind"] == "turn.closed"] == [
+        "failed",
+        "finished",
+    ]
+    assert world.client.of(reader.id) == [
+        ("chat.task", "Read it."),
+        ("chat.text", "Found it."),
+        ("chat.done", "Found it."),
+    ]
+
+
+@pytest.mark.parametrize("after_tool", [True, False])
+async def test_a_credit_error_after_a_tool_or_on_the_retry_is_final(
+    monkeypatch: pytest.MonkeyPatch,
+    after_tool: bool,
+) -> None:
+    search = _search_call("train times", "call_9")
+    world = await _world(
+        boss=[_send_worker("Read it."), _said("Asked."), _said("Reported.")],
+        worker=[[_starts(search), _completed(search)]],
+        anthropic=_Refused("insufficient credits"),
+    )
+    reader = await world.gems.create_worker(
+        world.boss, "reader", model="6 Luna" if after_tool else "Sonnet 5.5"
+    )
+    stream = world.worker_model.stream_response
+
+    async def refuse(**request: Any) -> Any:
+        if after_tool and not world.worker_model.requests:
+            return await stream(**request)
+        raise RuntimeError("insufficient_quota")
+
+    monkeypatch.setattr(world.worker_model, "stream_response", refuse)
+    world.chat.send(str(world.boss.id), "Read it.", world.client.deliver)
+    await _until(lambda: len(world.boss_model.requests) == 3)
+    await _quiet(world, world.boss.id, reader.id)
+    [event] = [e for e in await world.log(world.boss.id) if e["kind"] == "event.came"]
+    assert event["name"] == "worker.failed" and "insufficient_quota" in event["data"]
+    assert ("retried once" in event["data"]) is not after_tool
+    log = await world.log(reader.id)
+    assert len(_kinds(log, "turn.opened")) == (1 if after_tool else 2)
+    assert len(_kinds(log, "tool.called")) == (1 if after_tool else 0)
+    assert (await world.worker()).model == "6 Luna"
 
 
 async def test_no_worker_is_made_with_a_model_whose_provider_has_no_key() -> None:

@@ -43,7 +43,8 @@ the worker's turn says the boss's call opened it (see `gem_log.py`).
 
 When a task ends with an answer, its boss is told it as an event, through the sink every
 watch hands its events to (see `events_ent.py`): `worker.done`, with the worker's last
-message. A task that fails is `worker.failed`, with why. A task its boss stopped, or that
+message. A credit retry includes the model switch before the result. A task that fails
+is `worker.failed`, with why. A task its boss stopped, or that
 its boss's reset stopped, is told by no event. One cut by anything else (the worker was
 reset or deleted by the user) is `worker.failed`, with what cut it.
 
@@ -294,7 +295,8 @@ _SEND_WORKER = ToolSpec(
                     "same keeps an existing worker's model or copies yours for a new worker. "
                     "Name a model to switch that worker now and for future tasks. Use continue "
                     "to keep its history, which the new provider will receive. Tell the user "
-                    "when you switch models and why." + _providers()
+                    "when you switch models and why. Report any automatic credit retry and "
+                    "its outcome to the user." + _providers()
                 ),
             },
         },
@@ -696,7 +698,7 @@ class WorkerEntityClass:
         if not tasks or tasks[-1].turn is None:
             return f"{worker.name} is idle, and has had no task yet."
         turn = tasks[-1].turn
-        said = await self._store.of_turn(worker.id, turn, "user.said")
+        said = await self._brief(worker.id, tasks)
         answer = await self._store.of_turn(worker.id, turn, "gem.said", last=True)
         lines = [f"{worker.name} is idle.", "Its latest task:", _content(said) or "(not kept)"]
         text = _content(answer)
@@ -705,6 +707,23 @@ class WorkerEntityClass:
         else:
             lines.append("It gave no answer.")
         return "\n".join(lines)
+
+    async def _brief(self, worker_id: ObjectId, tasks: list[LogEntry]) -> LogEntry | None:
+        """A credit retry shares its first attempt's task and call id."""
+        latest = tasks[-1]
+        if latest.turn is None:
+            return None
+        said = await self._store.of_turn(worker_id, latest.turn, "user.said")
+        if said is None and len(tasks) > 1:
+            previous = tasks[-2]
+            call = latest.data.get("cause", {}).get("call_id")
+            if (
+                call
+                and previous.turn is not None
+                and previous.data.get("cause", {}).get("call_id") == call
+            ):
+                return await self._store.of_turn(worker_id, previous.turn, "user.said")
+        return said
 
     async def _tasks(self, worker_id: ObjectId) -> list[LogEntry]:
         """The `turn.opened` of each of the worker's tasks, oldest first."""
@@ -724,7 +743,7 @@ class WorkerEntityClass:
         last = await self._store.last(worker.id)
         task = started_at = ended_at = None
         if opened and (latest := opened[-1]).turn is not None:
-            said = await self._store.of_turn(worker.id, latest.turn, "user.said")
+            said = await self._brief(worker.id, opened)
             task = None if said is None else _content(said)
             started_at = latest.at
             closed = await self._store.of_turn(worker.id, latest.turn, "turn.closed")
