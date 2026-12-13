@@ -50,7 +50,8 @@ writing, after its tools to watch with:
 - **`stop_worker(worker)`** stops one. Its result says it stopped, once its task's turn
   is stored. Nothing else tells the boss.
 - **`retire_worker(worker, reason)`** soft deletes an idle worker owned by the gem making
-  the call. The gem gives its name or id and a nonblank reason. The tool refuses to
+  the call. The gem gives a name or id that matches exactly one of its workers and
+  a nonblank reason. The tool refuses to
   retire a worker during a task or compaction and lets the work finish. The reason is
   kept in the boss's tool arguments. The tool returns the result to the boss
   and sends `worker.changed` to the app. Retirement creates no event or wake.

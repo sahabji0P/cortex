@@ -72,7 +72,7 @@ from app.core.times import ago, lasted
 from app.entities.compaction import WORKER_COMPACT_OVER, Compacted
 from app.entities.conversation_ent import ConversationEntityClass, Settled, Stored
 from app.entities.conversation_store import ConversationStoreClass, LogEntry
-from app.entities.gem_ent import GemConfig, GemEntityClass, GemModelName
+from app.entities.gem_ent import GemConfig, GemEntityClass, GemModelName, name_key
 from app.entities.gem_event import EVENT_TEXT_LIMIT, EventSink, GemEvent
 from app.entities.gem_log import CompactedBy
 from app.entities.history import Added
@@ -777,16 +777,17 @@ class WorkerEntityClass:
         name = given.get("worker")
         if not isinstance(name, str) or not name.strip():
             raise ValueError("Name the worker, in `worker`")
-        worker = await self._gems.worker_named(str(boss.id), name)
-        if worker is None:
-            # Or its id, as `workers` lists it.
-            worker = next(
-                (w for w in await self._gems.workers_of(str(boss.id)) if str(w.id) == name.strip()),
-                None,
-            )
-        if worker is None:
+        key = name_key(name)
+        matches = [
+            worker
+            for worker in await self._gems.workers_of(str(boss.id))
+            if key in (name_key(worker.name), str(worker.id))
+        ]
+        if not matches:
             raise ValueError(f"You have no worker called {name.strip()!r}")
-        return worker
+        if len(matches) > 1:
+            raise ValueError("That matches two workers. Use a unique name or id from workers().")
+        return matches[0]
 
     async def _activity(self, boss: GemConfig, given: dict[str, Any]) -> str:
         """What the worker a `worker_activity` call names is doing, or did last.

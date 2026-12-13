@@ -807,6 +807,19 @@ async def test_retire_refuses_foreign_workers_and_invalid_arguments() -> None:
     assert (await world.gems.get(str(own.id))).deleted_at is None
 
 
+async def test_retire_refuses_a_name_that_is_another_workers_id() -> None:
+    world = await _world()
+    reader = await world.gems.create_worker(world.boss, "reader")
+    other = await world.gems.create_worker(world.boss, str(reader.id))
+    for text in (str(reader.id), str(reader.id).upper()):
+        result = await world.tools().run(
+            "retire_worker", json.dumps({"worker": text, "reason": "Finished"}), show=print
+        )
+        assert "matches two workers" in result
+        assert await world.gems.exists(str(reader.id))
+        assert await world.gems.exists(str(other.id))
+
+
 async def test_retire_refuses_a_running_task_and_its_compaction() -> None:
     world = await _world()
     world.compactions.gate = gate = asyncio.Event()
