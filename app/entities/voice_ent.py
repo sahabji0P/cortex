@@ -35,6 +35,7 @@ from app.adapters.cartesia_tts_adp import CartesiaTTSAdapterClass
 from app.adapters.openai_adp import OpenAIAdapterClass
 from app.adapters.parallel_adp import ParallelAdapterClass
 from app.adapters.subq_adp import SubQAdapterClass
+from app.adapters.vercel_adp import VercelAdapterClass
 from app.config import settings
 from app.entities.gem_ent import GemConfig
 from app.entities.gem_log import Cause, Recording, TurnRecord
@@ -620,6 +621,7 @@ class VoiceEntityClass:
         openai: OpenAIAdapterClass,
         anthropic: AnthropicAdapterClass,
         subq: SubQAdapterClass,
+        vercel: VercelAdapterClass,
         search: ParallelAdapterClass,
         providers: ProviderEntityClass | None = None,
     ) -> None:
@@ -628,11 +630,18 @@ class VoiceEntityClass:
         self._openai = openai
         self._anthropic = anthropic
         self._subq = subq
+        self._vercel = vercel
         self._providers = providers
         self._search = search
 
     def _adapter(self, name: ModelName) -> LLM:
-        return adapter_for(name, openai=self._openai, anthropic=self._anthropic, subq=self._subq)
+        return adapter_for(
+            name,
+            openai=self._openai,
+            anthropic=self._anthropic,
+            subq=self._subq,
+            vercel=self._vercel,
+        )
 
     def _fallbacks(
         self, tools: Toolbox, gem: GemConfig, darbar: str | None
@@ -646,6 +655,7 @@ class VoiceEntityClass:
             "OpenAI": self._openai.configured,
             "Anthropic": self._anthropic.configured,
             "SubQ": self._subq.configured,
+            "Vercel": self._vercel.configured,
         }
         return [(info, ready[info.provider], info.name == settings.voice_model) for info in MODELS]
 

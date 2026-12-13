@@ -1,5 +1,5 @@
 """
-The model behind a conversation: OpenAI, Anthropic or SubQ, behind one interface.
+The model behind a conversation: OpenAI, Anthropic, SubQ or Vercel, behind one interface.
 
 Nothing here is particular to a spoken conversation: history in, text and tool calls
 out. A conversation keeps one history whichever provider answers. Each item in it is a
@@ -20,6 +20,9 @@ The providers are not handled alike:
 - SubQ's Chat Completions API wants messages too, so the history is translated for it
   (`to_chat_messages`): calls that came together in one assistant message, each result
   after it. Its request names the gem as the session of its prompt cache.
+- Vercel's AI Gateway speaks that same Chat Completions shape, for many makers' models
+  under one key: the history is translated for it as for SubQ, and each model is sent
+  by the gateway's own id.
 
 A deferred tool (`ToolSpec.deferred`) is loaded by a search before it is used, through
 each provider's own deferred loading. The search is a call of ours like any other: a
@@ -59,6 +62,7 @@ from app.adapters.subq_adp import (
     ResponseFormatJSONSchema,
     SubQAdapterClass,
 )
+from app.adapters.vercel_adp import ReasoningEffort, VercelAdapterClass
 
 __all__ = [
     "LLM",
@@ -101,9 +105,10 @@ __all__ = [
 type _OpenAIModelName = Literal["6 Luna", "6.1 Terra", "6.1 Sol"]
 type _AnthropicModelName = Literal["Haiku 5.5", "Sonnet 5.5", "Opus 5.5"]
 type _SubQModelName = Literal["Savant 1.4"]
-type ModelName = _OpenAIModelName | _AnthropicModelName | _SubQModelName
-type Provider = Literal["OpenAI", "Anthropic", "SubQ"]
-type LLM = OpenAIAdapterClass | AnthropicAdapterClass | SubQAdapterClass
+type _VercelModelName = Literal["Gemini 3.6 Flash", "Kimi K2.5", "DeepSeek V4 Pro"]
+type ModelName = _OpenAIModelName | _AnthropicModelName | _SubQModelName | _VercelModelName
+type Provider = Literal["OpenAI", "Anthropic", "SubQ", "Vercel"]
+type LLM = OpenAIAdapterClass | AnthropicAdapterClass | SubQAdapterClass | VercelAdapterClass
 
 
 class ModelInfo(NamedTuple):
@@ -125,9 +130,13 @@ MODELS: tuple[ModelInfo, ...] = (
     ModelInfo("Sonnet 5.5", "Anthropic", "Claude Sonnet 5.5", listed=True),
     ModelInfo("Haiku 5.5", "Anthropic", "Claude Haiku 5.5", listed=True),
     ModelInfo("Savant 1.4", "SubQ", "SubQ Savant 1.4", listed=True),
+    ModelInfo("Gemini 3.6 Flash", "Vercel", "Gemini 3.6 Flash", listed=True),
+    ModelInfo("Kimi K2.5", "Vercel", "Kimi K2.5", listed=True),
+    ModelInfo("DeepSeek V4 Pro", "Vercel", "DeepSeek V4 Pro", listed=True),
 )
 _OPENAI_MODELS: tuple[_OpenAIModelName, ...] = ("6 Luna", "6.1 Terra", "6.1 Sol")
 _SUBQ_MODELS: tuple[_SubQModelName, ...] = ("Savant 1.4",)
+_VERCEL_MODELS: tuple[_VercelModelName, ...] = ("Gemini 3.6 Flash", "Kimi K2.5", "DeepSeek V4 Pro")
 
 
 def is_openai(name: ModelName) -> TypeIs[_OpenAIModelName]:
@@ -137,6 +146,8 @@ def is_openai(name: ModelName) -> TypeIs[_OpenAIModelName]:
 
 def provider_of(name: ModelName) -> Provider:
     """Which provider answers with the model."""
+    if name in _VERCEL_MODELS:
+        return "Vercel"
     if name in _SUBQ_MODELS:
         return "SubQ"
     if name in _OPENAI_MODELS:
@@ -150,9 +161,12 @@ def adapter_for(
     openai: OpenAIAdapterClass,
     anthropic: AnthropicAdapterClass,
     subq: SubQAdapterClass,
+    vercel: VercelAdapterClass,
 ) -> LLM:
     """The adapter of the provider the model belongs to."""
     provider = provider_of(name)
+    if provider == "Vercel":
+        return vercel
     if provider == "SubQ":
         return subq
     return openai if provider == "OpenAI" else anthropic
@@ -247,7 +261,7 @@ def tools_declared(provider: Provider, items: Sequence[Item], tools: Collection[
 
     Anthropic takes a history of tool calls and results with no tools declared, but not
     a search's result that loads one of them: the tool it names must be declared. So it
-    is told of them only then. OpenAI and SubQ are always told of them.
+    is told of them only then. OpenAI, SubQ and Vercel are always told of them.
     """
     if provider != "Anthropic":
         return True
@@ -383,15 +397,19 @@ def model_for(
     (SubQ does): the gem's id, the same on every turn of its conversation.
     """
     provider = provider_of(name)
+    if provider == "Vercel":
+        if isinstance(llm, (OpenAIAdapterClass, AnthropicAdapterClass, SubQAdapterClass)):
+            raise TypeError(f"{name!r} is a Vercel model: it needs the Vercel adapter")
+        return _VercelModel(llm, cast("_VercelModelName", name), tools)
     if provider == "SubQ":
-        if isinstance(llm, (OpenAIAdapterClass, AnthropicAdapterClass)):
+        if isinstance(llm, (OpenAIAdapterClass, AnthropicAdapterClass, VercelAdapterClass)):
             raise TypeError(f"{name!r} is a SubQ model: it needs the SubQ adapter")
         return _SubQModel(llm, cast("_SubQModelName", name), tools, cache_key)
     if provider == "OpenAI":
-        if isinstance(llm, (AnthropicAdapterClass, SubQAdapterClass)):
+        if isinstance(llm, (AnthropicAdapterClass, SubQAdapterClass, VercelAdapterClass)):
             raise TypeError(f"{name!r} is an OpenAI model: it needs the OpenAI adapter")
         return _OpenAIModel(llm, cast("_OpenAIModelName", name), tools)
-    if isinstance(llm, (OpenAIAdapterClass, SubQAdapterClass)):
+    if isinstance(llm, (OpenAIAdapterClass, SubQAdapterClass, VercelAdapterClass)):
         raise TypeError(f"{name!r} is an Anthropic model: it needs the Anthropic adapter")
     return _AnthropicModel(llm, cast("_AnthropicModelName", name), tools)
 
@@ -671,6 +689,8 @@ _NO_OUTPUT = "No output."
 def own_instructions(name: ModelName) -> str:
     """The lines the model called `name` needs in its instructions (`Model.own_instructions`)."""
     provider = provider_of(name)
+    if provider == "Vercel":
+        return _VercelModel.own_instructions
     if provider == "SubQ":
         return _SubQModel.own_instructions
     if provider == "OpenAI":
@@ -1092,6 +1112,147 @@ class _PartialCall:
     id: str = ""
     name: str = ""
     arguments: str = ""
+
+
+# How much each Vercel model reasons before it speaks: normally, and when asked to think
+# a little (`think`). Normally that is the least the model can think, which is what a
+# call wants: there the wait is worse than the gain. The gateway maps an effort to each
+# maker's own setting, and refuses one the model does not offer.
+_VERCEL_EFFORT: dict[_VercelModelName, tuple[ReasoningEffort, ReasoningEffort]] = {
+    "Gemini 3.6 Flash": ("minimal", "low"),
+    "Kimi K2.5": ("none", "low"),
+    "DeepSeek V4 Pro": ("none", "low"),
+}
+
+
+class _VercelModel:
+    """A model through Vercel's AI Gateway, over its OpenAI-compatible Chat Completions API.
+
+    The gateway serves many makers' models, so nothing here may rely on one maker's own
+    fields: only what Chat Completions promises is read.
+
+    Every tool is declared up front, deferred ones included: this surface loads no tool
+    into the middle of a request, and a request whose start never changes keeps the
+    provider's prompt cache. A search still works: its result names the tools, and they
+    are already callable.
+    """
+
+    # A note of ours goes in as a system message, wherever it falls: nothing has to be
+    # said for it to be told apart from the user's words.
+    own_instructions = ""
+
+    def __init__(
+        self, llm: VercelAdapterClass, name: _VercelModelName, tools: Sequence[ToolSpec]
+    ) -> None:
+        self._llm = llm
+        self._name: _VercelModelName = name
+        self._tools: list[ChatCompletionToolParam] = [
+            VercelAdapterClass.Tools.function(
+                name=tool.name,
+                description=tool.description,
+                parameters=tool.parameters,
+                strict=tool.strict,
+            )
+            for tool in tools
+        ]
+
+    async def round(
+        self,
+        items: list[Item],
+        *,
+        instructions: str,
+        think: bool,
+        structured: Structured | None = None,
+    ) -> AsyncGenerator[ModelEvent]:
+        quiet, thinking = _VERCEL_EFFORT[self._name]
+        effort = thinking if think else quiet
+        # The instructions are the request's first message, the history follows whole.
+        messages: list[ChatCompletionMessageParam] = [
+            {"role": "system", "content": instructions},
+            *to_chat_messages(items, self._name),
+        ]
+        if structured is None:
+            stream = await self._llm.stream_completion(
+                model=self._name,
+                messages=messages,
+                tools=self._tools,
+                tool_choice="auto",
+                reasoning_effort=effort,
+            )
+        else:
+            format: ResponseFormatJSONSchema = {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": structured.name,
+                    "schema": structured.schema,
+                    "strict": True,
+                },
+            }
+            stream = await self._llm.stream_completion(
+                model=self._name,
+                messages=messages,
+                tools=self._tools,
+                tool_choice="none",
+                reasoning_effort=effort,
+                max_tokens=structured.max_tokens,
+                response_format=format,
+            )
+        # Calls are streamed in pieces, each by its index: the id and name once, the
+        # arguments a fragment at a time.
+        calls: dict[int, _PartialCall] = {}
+        usage: Usage | None = None
+        finish: str | None = None
+        thoughts: list[str] = []
+        # Leaving this block closes the connection, which is what stops the model when
+        # the reply is cut off while it is busy with something else.
+        async with stream:
+            async for chunk in stream:
+                if chunk.usage is not None:
+                    usage = chat_usage(chunk.usage)
+                if not chunk.choices:
+                    continue  # the last chunk, which carries only the usage
+                choice = chunk.choices[0]
+                delta = choice.delta
+                # Reasoning arrives apart from the answer, and is never read as part of
+                # the reply. It is kept for the round's end.
+                if reasoned := getattr(delta, "reasoning", None):
+                    thoughts.append(reasoned)
+                if delta.content:
+                    yield TextDelta(delta.content)
+                for piece in delta.tool_calls or ():
+                    call = calls.setdefault(piece.index, _PartialCall())
+                    if piece.id:
+                        call.id = piece.id
+                    if piece.function is not None:
+                        if piece.function.name and not call.name:
+                            call.name = piece.function.name
+                            yield CallStarted(call.name)
+                        if piece.function.arguments:
+                            call.arguments += piece.function.arguments
+                if choice.finish_reason is not None:
+                    finish = choice.finish_reason
+        if finish is None:
+            raise StreamFailure("the model stream ended early")
+        if finish == "length":
+            raise RuntimeError("the model stopped before finishing")
+        if finish == "content_filter":
+            raise RuntimeError("the model declined to answer")
+        # Chat Completions has no reasoning input field, so there is no block to send
+        # back: only what was reasoned is kept.
+        reasoning = (
+            [Reasoning(type="reasoning", model=self._name, text="".join(thoughts), block={})]
+            if thoughts
+            else []
+        )
+        yield RoundDone(
+            [
+                ModelCall(call.id, call.name, call.arguments)
+                for call in calls.values()
+                if call.id and call.name
+            ],
+            usage,
+            reasoning,
+        )
 
 
 def to_chat_messages(items: Sequence[Item], model: str) -> list[ChatCompletionMessageParam]:

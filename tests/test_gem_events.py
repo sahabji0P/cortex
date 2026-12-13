@@ -542,6 +542,7 @@ async def test_an_event_waiting_when_the_backend_stopped_is_answered_after_a_res
         openai=cast("Any", llm),
         anthropic=cast("Any", _NoKey()),
         subq=cast("Any", _NoKey()),
+        vercel=cast("Any", _NoKey()),
         search=cast("Any", world.search),
     )
     await EventsEntityClass(gems=gems, conversations=conversations, store=store).resume()

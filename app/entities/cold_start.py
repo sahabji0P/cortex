@@ -36,12 +36,14 @@ __all__ = [
 # How long each provider keeps a prompt cache after it was last used. Anthropic's lasts
 # five minutes unless a request asks for longer, and ours do not (see `model.py`).
 # SubQ keeps an implicit cache for as long as a session is active, and does not publish
-# its lifetime: this is the same as OpenAI's, kept conservative. Guessing it wrong only
-# moves the cold start's line early or late, never what is stored.
+# its lifetime: this is the same as OpenAI's, kept conservative. Vercel is a gateway,
+# and what caches behind it is each maker's: the shortest of them is assumed. Guessing
+# it wrong only moves the cold start's line early or late, never what is stored.
 CACHE_LIFETIME: dict[Provider, timedelta] = {
     "Anthropic": timedelta(minutes=5),
     "OpenAI": timedelta(minutes=30),
     "SubQ": timedelta(minutes=30),
+    "Vercel": timedelta(minutes=5),
 }
 
 # What an expired result is sent as, in place of its output.

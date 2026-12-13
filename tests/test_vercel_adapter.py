@@ -8,6 +8,31 @@ import pytest
 from openai import omit
 
 from app.adapters.vercel_adp import VercelAdapterClass
+from app.entities.model import (
+    CallStarted,
+    Item,
+    ModelCall,
+    Reasoning,
+    RoundDone,
+    Structured,
+    TextDelta,
+    ToolSpec,
+    Usage,
+    chat_usage,
+    model_for,
+    to_chat_messages,
+)
+
+_LOOK_UP = ToolSpec(
+    name="look_up",
+    description="Look something up.",
+    parameters={
+        "type": "object",
+        "properties": {"query": {"type": "string"}},
+        "required": ["query"],
+        "additionalProperties": False,
+    },
+)
 
 
 async def test_no_key_means_no_client_and_a_key_makes_one_for_the_gateway(
@@ -142,3 +167,232 @@ class _Stream:
     async def __aiter__(self) -> Any:
         for chunk in self._chunks:
             yield chunk
+
+
+# ---- the model over it
+
+
+def _chunk(
+    *,
+    content: str | None = None,
+    reasoning: str | None = None,
+    tool_calls: list[Any] | None = None,
+    finish: str | None = None,
+) -> Any:
+    delta = SimpleNamespace(content=content, reasoning=reasoning, tool_calls=tool_calls)
+    return SimpleNamespace(
+        choices=[SimpleNamespace(delta=delta, finish_reason=finish)], usage=None
+    )
+
+
+def _usage_chunk(usage: Any) -> Any:
+    """The last chunk of a stream asked for usage: no choices, only the counts."""
+    return SimpleNamespace(choices=[], usage=usage)
+
+
+def _piece(
+    index: int, *, call_id: str | None = None, name: str | None = None, arguments: str = ""
+) -> Any:
+    return SimpleNamespace(
+        index=index,
+        id=call_id,
+        function=SimpleNamespace(name=name, arguments=arguments),
+    )
+
+
+class _Gateway:
+    """The adapter: each call plays the next scripted stream, and is written down."""
+
+    def __init__(self, *streams: list[Any]) -> None:
+        self._streams = list(streams)
+        self.requests: list[dict[str, Any]] = []
+        self.streams: list[_Stream] = []
+
+    async def stream_completion(self, **request: Any) -> _Stream:
+        self.requests.append(request)
+        self.streams.append(_Stream(self._streams.pop(0)))
+        return self.streams[-1]
+
+
+def _model(llm: _Gateway, *tools: ToolSpec) -> Any:
+    return model_for(cast("VercelAdapterClass", llm), "Gemini 3.6 Flash", tools)
+
+
+async def _round(model: Any, items: list[Item], **round: Any) -> list[Any]:
+    round.setdefault("think", False)
+    return [event async for event in model.round(items, instructions="Be brief.", **round)]
+
+
+async def test_a_reply_streams_its_text_and_keeps_reasoning_off_the_text() -> None:
+    llm = _Gateway(
+        [
+            _chunk(reasoning="thinking first"),
+            _chunk(content="Hi "),
+            _chunk(content="there.", finish="stop"),
+        ]
+    )
+
+    events = await _round(_model(llm, _LOOK_UP), [{"role": "user", "content": "hello"}])
+
+    # Reasoning is not part of the reply, but it is not thrown away either: it ends on
+    # the round, with no block to send back.
+    assert events == [
+        TextDelta("Hi "),
+        TextDelta("there."),
+        RoundDone(
+            [],
+            reasoning=[
+                Reasoning(
+                    type="reasoning", model="Gemini 3.6 Flash", text="thinking first", block={}
+                )
+            ],
+        ),
+    ]
+    [request] = llm.requests
+    # The model layer names the model as the app does; the adapter maps it to the
+    # gateway's id.
+    assert request["model"] == "Gemini 3.6 Flash"
+    assert request["messages"] == [
+        {"role": "system", "content": "Be brief."},
+        {"role": "user", "content": "hello"},
+    ]
+    # The least this model can think, since the caller did not ask for more.
+    assert request["reasoning_effort"] == "minimal"
+    # A reply has no ceiling of its own: the docs recommend leaving max_tokens out.
+    assert "max_tokens" not in request
+    assert request["tools"] == [
+        {
+            "type": "function",
+            "function": {
+                "name": "look_up",
+                "description": "Look something up.",
+                "parameters": _LOOK_UP.parameters,
+                "strict": True,
+            },
+        }
+    ]
+
+
+async def test_thinking_is_asked_for_at_a_higher_effort() -> None:
+    llm = _Gateway([_chunk(content="ok", finish="stop")])
+
+    await _round(_model(llm), [{"role": "user", "content": "x"}], think=True)
+
+    assert llm.requests[0]["reasoning_effort"] == "low"
+
+
+@pytest.mark.parametrize(
+    ("named", "quiet"),
+    [("Gemini 3.6 Flash", "minimal"), ("Kimi K2.5", "none"), ("DeepSeek V4 Pro", "none")],
+)
+async def test_each_model_is_asked_to_think_as_little_as_it_can(
+    named: Any, quiet: str
+) -> None:
+    llm = _Gateway([_chunk(content="ok", finish="stop")])
+
+    model = model_for(cast("VercelAdapterClass", llm), named, [])
+    async for _ in model.round([{"role": "user", "content": "x"}], instructions="", think=False):
+        pass
+
+    assert llm.requests[0]["reasoning_effort"] == quiet
+
+
+async def test_a_tool_call_is_built_from_its_pieces_and_started_once() -> None:
+    llm = _Gateway(
+        [
+            _chunk(tool_calls=[_piece(0, call_id="call_1", name="look_up", arguments='{"q')]),
+            _chunk(tool_calls=[_piece(0, arguments='uery": "x"}')]),
+            _chunk(finish="tool_calls"),
+        ]
+    )
+
+    events = await _round(_model(llm, _LOOK_UP), [{"role": "user", "content": "x"}])
+
+    assert events == [
+        CallStarted("look_up"),
+        RoundDone([ModelCall("call_1", "look_up", '{"query": "x"}')]),
+    ]
+
+
+async def test_usage_counts_the_cache_apart_and_the_reasoning_inside_the_output() -> None:
+    usage = SimpleNamespace(
+        prompt_tokens=100,
+        completion_tokens=20,
+        prompt_tokens_details=SimpleNamespace(cached_tokens=40),
+        completion_tokens_details=SimpleNamespace(reasoning_tokens=5),
+    )
+    llm = _Gateway([_chunk(content="ok", finish="stop"), _usage_chunk(usage)])
+
+    events = await _round(_model(llm), [{"role": "user", "content": "x"}])
+
+    counted = Usage(input=60, cache_read=40, cache_write=0, output=20, thinking=5)
+    assert events[-1] == RoundDone([], counted)
+    assert chat_usage(usage) == counted
+
+
+@pytest.mark.parametrize(
+    ("finish", "said"),
+    [("length", "stopped before finishing"), ("content_filter", "declined to answer")],
+)
+async def test_a_reply_that_does_not_finish_raises(finish: str, said: str) -> None:
+    llm = _Gateway([_chunk(content="half", finish=finish)])
+
+    with pytest.raises(RuntimeError, match=said):
+        await _round(_model(llm), [{"role": "user", "content": "x"}])
+
+
+async def test_a_stream_that_ends_with_no_finish_raises() -> None:
+    llm = _Gateway([_chunk(content="half")])
+
+    with pytest.raises(RuntimeError, match="ended early"):
+        await _round(_model(llm), [{"role": "user", "content": "x"}])
+
+
+async def test_a_structured_call_sends_its_format_and_ceiling() -> None:
+    llm = _Gateway([_chunk(content='{"a": 1}', finish="stop")])
+    structured = Structured(
+        name="answer",
+        schema={"type": "object", "properties": {"a": {"type": "integer"}}},
+        max_tokens=500,
+    )
+
+    events = await _round(_model(llm), [{"role": "user", "content": "x"}], structured=structured)
+
+    assert events == [TextDelta('{"a": 1}'), RoundDone([])]
+    [request] = llm.requests
+    assert request["max_tokens"] == 500
+    assert request["tool_choice"] == "none"
+    assert request["response_format"] == {
+        "type": "json_schema",
+        "json_schema": {
+            "name": "answer",
+            "schema": structured.schema,
+            "strict": True,
+        },
+    }
+
+
+def test_the_history_is_sent_as_chat_messages_as_it_is_for_subq() -> None:
+    items: list[Item] = [
+        {"role": "user", "content": "hello"},
+        {"role": "developer", "content": "it is 9:00"},
+        {"type": "function_call", "call_id": "call_1", "name": "look_up", "arguments": "{}"},
+        {"type": "function_call_output", "call_id": "call_1", "output": ""},
+    ]
+
+    assert to_chat_messages(items, "Kimi K2.5") == [
+        {"role": "user", "content": "hello"},
+        {"role": "system", "content": "it is 9:00"},
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": "call_1",
+                    "type": "function",
+                    "function": {"name": "look_up", "arguments": "{}"},
+                }
+            ],
+        },
+        {"role": "tool", "tool_call_id": "call_1", "content": "No output."},
+    ]

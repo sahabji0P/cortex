@@ -37,9 +37,19 @@ class Settings(BaseSettings):
 
     # The model a gem answers with, in a call or in writing, when its config names none:
     # "6 Luna", "6.1 Terra" or "6.1 Sol" (OpenAI); "Haiku 5.5", "Sonnet 5.5" or "Opus 5.5"
-    # (Anthropic); "Savant 1.4" (SubQ). Its provider needs a key.
+    # (Anthropic); "Savant 1.4" (SubQ); "Gemini 3.6 Flash", "Kimi K2.5" or "DeepSeek V4
+    # Pro" (Vercel). Its provider needs a key.
     voice_model: Literal[
-        "6 Luna", "6.1 Terra", "6.1 Sol", "Haiku 5.5", "Sonnet 5.5", "Opus 5.5", "Savant 1.4"
+        "6 Luna",
+        "6.1 Terra",
+        "6.1 Sol",
+        "Haiku 5.5",
+        "Sonnet 5.5",
+        "Opus 5.5",
+        "Savant 1.4",
+        "Gemini 3.6 Flash",
+        "Kimi K2.5",
+        "DeepSeek V4 Pro",
     ] = "6 Luna"
 
     # OpenAI

@@ -42,6 +42,7 @@ def test_a_gem_with_no_request_since_its_reset_is_never_cold() -> None:
         ("Anthropic", timedelta(minutes=5)),
         ("OpenAI", timedelta(minutes=30)),
         ("SubQ", timedelta(minutes=30)),
+        ("Vercel", timedelta(minutes=5)),
     ],
 )
 def test_it_is_cold_once_the_providers_cache_has_certainly_gone(

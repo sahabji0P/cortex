@@ -229,6 +229,7 @@ async def test_a_restart_takes_up_nothing_of_a_deleted_gem() -> None:
         openai=cast("Any", model),
         anthropic=cast("Any", _NoKey()),
         subq=cast("Any", _NoKey()),
+        vercel=cast("Any", _NoKey()),
         search=cast("Any", None),
         workers=workers,
     )

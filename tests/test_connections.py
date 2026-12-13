@@ -967,6 +967,7 @@ def _world(setup: _Setup, *rounds: list[Any], watches: WatchEntityClass | None =
         openai=cast("Any", llm),
         anthropic=cast("Any", _NoKey()),
         subq=cast("Any", _NoKey()),
+        vercel=cast("Any", _NoKey()),
         search=cast("Any", search),
         connections=setup.connections,
         watches=watches,
