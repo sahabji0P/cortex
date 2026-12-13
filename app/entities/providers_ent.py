@@ -11,14 +11,15 @@ import asyncio
 import contextlib
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import ClassVar, Literal
+from typing import Annotated, ClassVar, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 from app.adapters.cliproxy_adp import CLIProxyAdapterClass, CLIProxyError, ProxyLogin
 from app.adapters.docdb_adp import DocDBAdapterClass
 from app.adapters.openai_adp import OpenAIAdapterClass, OpenAIVia
 from app.core.times import UtcDatetime
+from app.entities.model import ModelName
 
 __all__ = [
     "OpenAIRoute",
@@ -49,6 +50,32 @@ class OpenAIRouteSetting(BaseModel):
 
     id: str = Field(default=_OPENAI, alias="_id")
     via: OpenAIVia
+    updated_at: UtcDatetime
+
+
+DEFAULT_FALLBACKS: tuple[ModelName, ...] = ("Savant 1.4", "6 Luna")
+_FALLBACKS = "fallbacks"
+
+
+def _unique_models(models: list[ModelName]) -> list[ModelName]:
+    if len(set(models)) != len(models):
+        raise ValueError("fallback models must be unique")
+    return models
+
+
+type FallbackModels = Annotated[
+    list[ModelName], Field(max_length=2), AfterValidator(_unique_models)
+]
+
+
+class FallbackSetting(BaseModel):
+    """The ordered fallback model list the user chose."""
+
+    __collection_name__: ClassVar[str] = "Providers"
+    model_config = ConfigDict(populate_by_name=True)
+
+    id: str = Field(default=_FALLBACKS, alias="_id")
+    models: FallbackModels
     updated_at: UtcDatetime
 
 
@@ -106,6 +133,8 @@ class ProviderEntityClass:
         self._docdb = docdb
         self._openai = openai
         self._proxy = proxy
+        self.fallback_models = DEFAULT_FALLBACKS
+        self._saving_fallbacks = asyncio.Lock()
         # Sign-ins by their state, kept for as long as the backend runs, and the tasks
         # that watch the ones still open.
         self._sign_ins: dict[str, SignIn] = {}
@@ -116,6 +145,20 @@ class ProviderEntityClass:
         stored = await self._docdb.get(OpenAIRouteSetting, filters={"id": _OPENAI})
         if stored is not None and self._openai.is_set_up(stored.via):
             self._openai.use(stored.via)
+        fallbacks = await self._docdb.get(FallbackSetting, filters={"id": _FALLBACKS})
+        self.fallback_models = DEFAULT_FALLBACKS if fallbacks is None else tuple(fallbacks.models)
+
+    async def set_fallbacks(self, models: FallbackModels) -> tuple[ModelName, ...]:
+        async with self._saving_fallbacks:
+            setting = FallbackSetting(models=models, updated_at=datetime.now(UTC))
+            await self._docdb.update(
+                FallbackSetting,
+                {"id": _FALLBACKS},
+                setting.model_dump(exclude={"id"}),
+                upsert=True,
+            )
+            self.fallback_models = tuple(setting.models)
+            return self.fallback_models
 
     async def close(self) -> None:
         """Stop watching the sign-ins still open."""
