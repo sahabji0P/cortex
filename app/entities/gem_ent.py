@@ -24,7 +24,7 @@ free again.
 import asyncio
 import logging
 from collections.abc import Callable, Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, ClassVar, cast
 
 from bson import ObjectId
@@ -486,6 +486,14 @@ class GemEntityClass:
             sort=[("created_at", -1)],
         )
 
+    async def _deleted_workers(self, boss_id: str) -> list[GemConfig]:
+        return await self._docdb.get_many(
+            GemConfig,
+            filters={"boss": boss_id, "deleted_at": {"$ne": None}},
+            sort=[("deleted_at", -1), ("created_at", -1)],
+            unreadable=_left_out,
+        )
+
     async def deleted_with(self, gem_id: str) -> list[GemConfig]:
         """A deleted gem's workers that were deleted with it, the newest first.
 
@@ -624,15 +632,27 @@ class GemEntityClass:
         boss = await self._boss_of(found)
         async with self.lock(boss or str(found)):
             workers = await self.workers_of(str(found))
-            # One time for the gem and its workers: those deleted with it are told apart
-            # by it.
             now = datetime.now(UTC)
+            if boss is None:
+                # Keep independent deletions distinguishable at Mongo's millisecond precision.
+                for worker in await self._deleted_workers(str(found)):
+                    if worker.deleted_at is not None:
+                        now = max(now, worker.deleted_at + timedelta(milliseconds=1))
             if not await self._mark_deleted(found, now):
                 raise NotFoundError("Gem")
             for worker in workers:
                 if await self._mark_deleted(worker.id, now):
                     self._told_deleted(worker.id)
-            self._told_deleted(found)
+            self._notify_deleted(found, boss)
+
+    async def delete_worker_locked(self, worker: GemConfig) -> None:
+        """Soft delete a worker while its caller holds its boss's lock."""
+        if not await self._mark_deleted(worker.id, datetime.now(UTC)):
+            raise NotFoundError("Gem")
+        self._notify_deleted(worker.id, worker.boss)
+
+    def _notify_deleted(self, found: ObjectId, boss: str | None) -> None:
+        self._told_deleted(found)
         if boss is not None:
             for told in self._workers_changed:
                 told(boss, str(found))

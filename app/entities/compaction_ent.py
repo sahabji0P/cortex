@@ -176,14 +176,17 @@ class CompactionEntityClass:
         could not be written, and what stopped it if it could not be stored. In each
         case nothing changes.
         """
-        if not await self._gems.exists(gem_id):
-            raise NotFoundError("Gem")
+        gem = await self._gems.get(gem_id)
         key = gem_key(gem_id)
-        kept = self._conversations.gem(key)
-        if kept.call is not None:
-            raise ConflictError("the gem is in a call")
-        holding = _Compacting()
-        previous, kept.writer = kept.writer, holding
+        # Claim the writer under the same lock used by worker retirement.
+        async with self._gems.lock(gem.boss or key):
+            if not await self._gems.exists(key):
+                raise NotFoundError("Gem")
+            kept = self._conversations.gem(key)
+            if kept.call is not None:
+                raise ConflictError("the gem is in a call")
+            holding = _Compacting()
+            previous, kept.writer = kept.writer, holding
         try:
             # A reply being written is not cut: it is stored first.
             if previous is not None:
