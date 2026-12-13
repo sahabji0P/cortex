@@ -98,8 +98,11 @@ more than input (see [Cost](#cost)).
 - **SubQ caches by itself, for a session.** Every request sends the gem's id as
   `prompt_cache_key`, so all its turns are one session and a shared start is more likely
   to be read from the cache. `cached_tokens` says how much was read, and no write is
-  reported. A live check saw no read on a repeat of a short request: the least size a
-  cache is kept for is not published.
+  reported. A live check: a prefix of about 8,400 tokens was read (8,320 of it) when the
+  same request was sent ten seconds later, while an immediate repeat read none; a long
+  prefix of about 57,000 tokens was read on its repeat; and a prompt of about 100 tokens
+  read none. So the cache needs a long enough prefix and a moment before it is read.
+  The least size and the lifetime are not published.
 - **How long a cache lasts** is taken to be 5 minutes from its last use on Anthropic
   (ours ask for no longer), 30 minutes on OpenAI (its default from GPT-5.6 on; through
   the proxy it is not known), and 30 minutes on SubQ, which does not publish it. When a
@@ -194,9 +197,9 @@ writes). The backend works the cost out from its own price table,
 - **Unknown is never nothing.** A model with no price has no cost, and a request cut
   while the model was still producing has no token count (it is read from a reply that
   finished). Both are kept as unknown.
-- **SubQ's prices are not published** in its documentation, so no SubQ model is in the
-  table yet and every SubQ cost is unknown. Its cached input is billed at its own rate
-  once that rate is known.
+- **SubQ** is $0.10 for input, $0.01 for cached input (a tenth) and $0.50 for output,
+  for a million tokens. It reports no cache writes, and charges the same at any prompt
+  length.
 - **Long requests.** Where a provider charges a long request more (OpenAI above 272K
   tokens sent, Haiku 5.5 above 100,000), the whole request is costed at the higher
   prices.
