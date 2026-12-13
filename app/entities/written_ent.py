@@ -54,7 +54,7 @@ from app.entities.history import (
 )
 from app.entities.late_results import LateResults
 from app.entities.loop import CUT_MARK, Reply, RoundInput, ToolCall, run_reply
-from app.entities.model import Item, Model
+from app.entities.model import Item, Model, is_reasoning, without_reasoning
 from app.entities.model_recovery import ModelPlan
 from app.entities.tools import Toolbox
 from app.entities.worker_roster import RosterNote
@@ -357,6 +357,8 @@ class WrittenConversation:
         self.cut()
 
     async def _produce(self, reply: Reply, out: asyncio.Queue[_Handed], turn: TurnRecord) -> None:
+        # Reasoning lives for the reply that made it: an earlier one is never sent again.
+        self._history = without_reasoning(self._history)
         try:
             if self._roster is not None and (note := await self._roster(self._history, ())):
                 self._add(note)
@@ -444,6 +446,10 @@ class WrittenConversation:
     def _add(self, added: Added) -> None:
         """Add an item to the history, where it is final, and have the gem remember it."""
         self._history.append(added.item)
+        if is_reasoning(added.item):
+            # Reasoning lives only as long as the reply: it is sent back in its next
+            # round, and never remembered as something the gem said.
+            return
         self.added.append(added)
         self._record.remember(added)
 

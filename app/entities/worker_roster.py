@@ -63,7 +63,10 @@ def known_workers(history: Sequence[Item], events: Collection[int]) -> tuple[Ros
         elif item["type"] == "function_call":
             if item["name"] in ("send_worker", "retire_worker"):
                 calls[item["call_id"]] = item["name"]
-        elif (tool := calls.pop(item["call_id"], None)) is not None:
+        elif (
+            item["type"] == "function_call_output"
+            and (tool := calls.pop(item["call_id"], None)) is not None
+        ):
             # Includes the stub for a late result. Placeholders, failures, and
             # expired results carry no roster information.
             _, marker, data = item["output"].rpartition(

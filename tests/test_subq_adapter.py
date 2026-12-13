@@ -11,6 +11,7 @@ from app.entities.model import (
     CallStarted,
     Item,
     ModelCall,
+    Reasoning,
     RoundDone,
     Structured,
     TextDelta,
@@ -130,11 +131,30 @@ def test_a_note_of_ours_is_a_system_message_wherever_it_falls() -> None:
         {"role": "user", "content": "and now?"},
     ]
 
-    assert to_chat_messages(items) == [
+    assert to_chat_messages(items, "Savant 1.4") == [
         {"role": "user", "content": "hello"},
         {"role": "assistant", "content": "hi"},
         {"role": "system", "content": "it is 9:00"},
         {"role": "user", "content": "and now?"},
+    ]
+
+
+def test_reasoning_is_never_sent_back() -> None:
+    items: list[Item] = [
+        {"role": "user", "content": "hello"},
+        {
+            "type": "reasoning",
+            "model": "Savant 1.4",
+            "text": "I should greet them.",
+            "block": {"type": "reasoning", "id": "rs_1", "summary": []},
+        },
+        {"role": "assistant", "content": "hi"},
+    ]
+
+    # Whatever model produced it: this API has no field for it.
+    assert to_chat_messages(items, "Savant 1.4") == [
+        {"role": "user", "content": "hello"},
+        {"role": "assistant", "content": "hi"},
     ]
 
 
@@ -147,7 +167,7 @@ def test_calls_that_come_together_are_one_assistant_message_and_results_follow()
         {"type": "function_call_output", "call_id": "call_1", "output": ""},
     ]
 
-    assert to_chat_messages(items) == [
+    assert to_chat_messages(items, "Savant 1.4") == [
         {"role": "user", "content": "look both up"},
         {
             "role": "assistant",
@@ -243,7 +263,7 @@ async def _round(model: Any, items: list[Item], **round: Any) -> list[Any]:
     ]
 
 
-async def test_a_reply_streams_its_text_and_leaves_reasoning_out() -> None:
+async def test_a_reply_streams_its_text_and_keeps_reasoning_off_the_text() -> None:
     llm = _SubQ(
         [
             _chunk(reasoning="thinking first"),
@@ -254,7 +274,20 @@ async def test_a_reply_streams_its_text_and_leaves_reasoning_out() -> None:
 
     events = await _round(_model(llm, _LOOK_UP), [{"role": "user", "content": "hello"}])
 
-    assert events == [TextDelta("Hi "), TextDelta("there."), RoundDone([])]
+    # Reasoning is not part of the reply, but it is not thrown away either: it ends on
+    # the round, with no block to send back.
+    assert events == [
+        TextDelta("Hi "),
+        TextDelta("there."),
+        RoundDone(
+            [],
+            reasoning=[
+                Reasoning(
+                    type="reasoning", model="Savant 1.4", text="thinking first", block={}
+                )
+            ],
+        ),
+    ]
     [request] = llm.requests
     # The model layer names the model as the app does; the adapter maps it to SubQ's id.
     assert request["model"] == "Savant 1.4"

@@ -135,6 +135,48 @@ async def test_a_web_search_marks_its_inline_links_by_number_with_clean_sources(
     assert client.options == {"timeout": 20.0, "max_retries": 0}
 
 
+class _EmptyStream:
+    async def __aenter__(self) -> "_EmptyStream":
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        pass
+
+    async def __aiter__(self):
+        return
+        yield
+
+
+class _StreamingResponses:
+    """`responses` of a client that records a streamed request and yields nothing."""
+
+    def __init__(self) -> None:
+        self.calls: list[dict[str, object]] = []
+
+    async def create(self, **request: object) -> _EmptyStream:
+        self.calls.append(request)
+        return _EmptyStream()
+
+
+async def test_a_stream_request_passes_store_and_include_to_the_sdk() -> None:
+    responses = _StreamingResponses()
+    adapter = OpenAIAdapterClass()
+    adapter._client = cast("AsyncOpenAI", SimpleNamespace(responses=responses))
+
+    stream = await adapter.stream_response(
+        model="6 Luna",
+        input=[{"role": "user", "content": "hi"}],
+        store=False,
+        include=["reasoning.encrypted_content"],
+    )
+    async for _ in stream:
+        pass
+
+    [request] = responses.calls
+    assert request["store"] is False
+    assert request["include"] == ["reasoning.encrypted_content"]
+
+
 def _searched(action: str) -> SimpleNamespace:
     return SimpleNamespace(
         type="web_search_call", action=SimpleNamespace(type=action, queries=["a", "b"])

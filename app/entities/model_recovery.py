@@ -235,7 +235,13 @@ async def stream_round(
             attempt += 1
             continue
         text = "".join(produced)
-        request.done(text, [] if done is None else done.calls, None if done is None else done.usage)
+        reasoning = [] if done is None else done.reasoning
+        request.done(
+            text,
+            [] if done is None else done.calls,
+            None if done is None else done.usage,
+            "\n\n".join(item["text"] for item in reasoning if item["text"]),
+        )
         if structured is not None and text:
             yield TextDelta(text)
         if done is not None:

@@ -53,7 +53,8 @@ These things differ on an Anthropic model:
 
 - **Thinking is fixed for the conversation.** It is off on Haiku 5.5, as near to off as
   Sonnet 5.5 allows, and as little as Opus 5.5 will do. What a model writes as thinking
-  is never sent back to it, because the history holds only what was delivered.
+  is read apart from its answer, and replayed to it within the reply, unchanged and with
+  its signature (see [Reasoning](#reasoning)).
 - **No thinking while a search runs.** On OpenAI the model is asked to think a little
   while a search has no result yet, so it does not start the same search again. On
   Anthropic this is not done, and live runs showed it is not needed
@@ -68,18 +69,45 @@ These things differ on a SubQ model:
 
 - **It always reasons**, at `low` effort for a reply and `high` when it is asked to think a
   little (while a search has no result). The reasoning is billed as output and shares
-  the ceiling with the answer, but it is never read as part of the reply.
+  the ceiling with the answer. It is read apart from the answer and recorded, but never
+  replayed: this API has no reasoning input field (see [Reasoning](#reasoning)).
 - **No tool is deferred.** Chat Completions has no way to load a tool into the middle of
   a request, so every tool is declared at the start, deferred ones included. A search
   still works: what it finds is already callable.
 - **A search is always Parallel's**: this API has no built-in web search.
 - **It is cached by session** (see [Caching](#caching)).
 
+## Reasoning
+
+A model may reason before it answers, apart from the answer. Cortex keeps that reasoning
+for the reply that made it, and sends it back to the provider unchanged, with the
+signature or encrypted content the provider needs: on Anthropic at the head of the
+assistant message it belongs to, on OpenAI as separate input items.
+
+- **Only to the model that produced it.** Each block is kept with the name of the model
+  that wrote it. A request built for another model, because the model changed, drops
+  them: the reasoning means nothing to it, and Anthropic refuses thinking that is not
+  its own.
+- **Never across turns.** Reasoning is not conversation: it is not remembered, and not
+  rebuilt when a turn starts. It lives for its reply only, and is never in `/sent` (see
+  [the contract](chat-contract.md#a-gems-log)).
+- **Never into a structured call.** A compaction's summary request is a new chain, and
+  no reasoning from the conversation is replayed into it.
+- **What goes back differs by provider.** Anthropic's thinking and redacted thinking
+  blocks go back as given, the thinking with its signature. When one round calls
+  several tools, Cortex splits the calls across messages, so it logs the readable
+  thinking but skips replay for that round. OpenAI's reasoning items go
+  back with their encrypted content, which a reply request asks for
+  (`reasoning.encrypted_content`), since nothing is stored at the provider. SubQ's
+  reasoning is recorded in the log, but it cannot be sent back: Chat Completions has no
+  reasoning input field.
+
 ## Caching
 
-Each request starts with the whole of the one before it, so it can read what that one
-cached. A cache read costs a tenth of the input price or less, and writing one a quarter
-more than input (see [Cost](#cost)).
+Each request starts with the whole of the one before it, but for the reasoning of the
+reply it belongs to, which is pruned when the next starts (see [Reasoning](#reasoning)),
+so it can read what that one cached. A cache read costs a tenth of the input price or
+less, and writing one a quarter more than input (see [Cost](#cost)).
 
 - **OpenAI caches by itself.** It writes up to the end of the request's last message
   that it takes as a stopping place: a user message or a tool's result, not a note of

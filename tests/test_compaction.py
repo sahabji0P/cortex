@@ -240,7 +240,9 @@ def test_a_deferred_tool_called_after_the_summary_with_no_search_is_sent_on_open
         name=_DEFERRED, description="Look up.", parameters={}, strict=False, defer_loading=True
     )
 
-    request = [cast("dict[str, Any]", item) for item in to_input(sent, {_DEFERRED: spec})]
+    request = [
+        cast("dict[str, Any]", item) for item in to_input(sent, {_DEFERRED: spec}, "6 Luna")
+    ]
 
     # No search items: the call goes as it is, as it would in a first request.
     assert [item.get("type") for item in request] == [
@@ -304,7 +306,7 @@ def test_on_anthropic_the_closing_line_ends_the_request_on_the_user_s_side_as_a_
 def test_on_openai_the_closing_line_is_a_developer_message_after_whatever_came_last() -> None:
     reply: Item = {"role": "assistant", "content": "Booked for Friday."}
 
-    sent = to_input([reply, closing()], {})
+    sent = to_input([reply, closing()], {}, "6 Luna")
 
     assert sent == [reply, {"role": "developer", "content": "End of the conversation."}]
 

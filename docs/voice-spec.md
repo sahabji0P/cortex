@@ -295,7 +295,9 @@ Set per request:
   thinking off, Sonnet 5.5 is set as near to off as it allows, and Opus 5.5 is asked for
   as little thinking as it will do.
 
-The model's own thinking is never sent back to it. There is no other kind of request:
+The model's own reasoning goes back to it within the reply that made it, and only to
+that model: another model, or the next turn, gets none of it (see
+[Reasoning](models.md#reasoning)). There is no other kind of request:
 every model call in a call is built this way.
 
 ### The same history for every provider
@@ -310,17 +312,24 @@ OpenAI and Anthropic map the stored items as below. SubQ uses
 | A note from the server | `role: developer` | user message, text wrapped in `<note>` tags |
 | A tool call | `function_call` | assistant message, `tool_use` block |
 | Its result | `function_call_output` | user message, `tool_result` block |
+| Reasoning | `reasoning` input item, with its encrypted content | `thinking` block at the head of the assistant message, with its signature |
 
 For Anthropic, neighbouring items of one side are merged into one message, and the
 instructions gain one paragraph saying what the `<note>` tags mean. The line that says
 the user has called is such a note, so it shares a user message with the user's first
 words in the call (and with a tool result before it, if the written part ended in one).
 
+Reasoning is kept for the reply that made it and replayed only to the model that made
+it; it is never remembered. SubQ records it in the log but cannot replay it (see
+[Reasoning](models.md#reasoning)).
+
 ## Caching and persistence
 
 - **The history only grows at its end.** (Enforced) Each request starts with the whole
-  of the one before it, so a prompt cache stays valid. The tests check this on every
-  model call, and allow one exception only where a test says a request starts cold.
+  of the one before it, except the reasoning of the reply it belongs to, which is pruned
+  when the next reply starts ([Reasoning](models.md#reasoning)); so a prompt cache stays
+  valid. The tests check this on every model call, and allow exceptions only for
+  reasoning and where a test says a request starts cold.
 - **Nothing changes after being sent, until the cache is gone.** (Enforced) Everything
   is added the moment it is final, before the request that carries it, and nothing
   stored is ever rewritten. A call checks once, as it opens, whether it starts cold
@@ -328,7 +337,8 @@ words in the call (and with a tool result before it, if the written part ended i
   does, the cache is gone anyway, so long tool results that were sent before are sent
   expired, for the whole call, and the log says `cache.cold`.
   Never during a call: from its first request on, each starts with the whole of the one
-  before. The same check is made for each reply in writing (see
+  before, except the reasoning of the reply it belongs to. The same check is made for
+  each reply in writing (see
   [the contract](chat-contract.md#a-cold-start)).
 - **A call starts from the compacted conversation.** (Enforced) With a compaction in
   force, a call is sent its summary, as a note, then only what was remembered after the

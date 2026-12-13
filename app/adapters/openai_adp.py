@@ -6,6 +6,7 @@ from openai import APIConnectionError as OpenAIConnectionError
 from openai import APIStatusError, AsyncOpenAI, AsyncStream, Omit, omit
 from openai.types.responses import (
     FunctionToolParam,
+    ResponseIncludable,
     ResponseInputItemParam,
     ResponseInputParam,
     ResponseStreamEvent,
@@ -240,12 +241,17 @@ class OpenAIAdapterClass:
         input: str | ResponseInputParam,
         instructions: str | None | Omit = omit,
         store: bool | None | Omit = omit,
+        include: list[ResponseIncludable] | Omit = omit,
         text: ResponseTextConfigParam | Omit = omit,
         tool_choice: response_create_params.ToolChoice | Omit = omit,
         tools: Iterable[ToolParam] | Omit = omit,
         reasoning: OpenAIThinking | None | Omit = omit,
     ) -> AsyncGenerator[ResponseStreamEvent]:
         """Create a streamed OpenAI Responses API request and return its raw SDK events.
+
+        `include` asks for output the API leaves out by default, such as
+        `reasoning.encrypted_content`, which is what lets a reasoning item be sent back
+        in a later request when nothing is stored at the provider.
 
         To stop the request early, close what is returned (`contextlib.aclosing`). That
         closes the connection there and then. A stream that is only dropped stays open,
@@ -256,6 +262,7 @@ class OpenAIAdapterClass:
             input=input,
             instructions=instructions,
             store=store,
+            include=include,
             stream=True,
             text=text,
             tool_choice=tool_choice,

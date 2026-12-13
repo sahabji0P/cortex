@@ -51,12 +51,21 @@ def _events(*events: dict[str, Any]) -> httpx.Response:
     )
 
 
-def _response(text: str) -> httpx.Response:
+def _response(text: str, *, reasoning: str | None = None) -> httpx.Response:
+    output = []
+    if reasoning:
+        output.append(
+            {
+                "type": "reasoning",
+                "id": "rs_fallback",
+                "summary": [{"type": "summary_text", "text": reasoning}],
+            }
+        )
     return _events(
         {"type": "response.output_text.delta", "delta": text},
         {
             "type": "response.completed",
-            "response": {"output": [], "usage": {"input_tokens": 12, "output_tokens": 4}},
+            "response": {"output": output, "usage": {"input_tokens": 12, "output_tokens": 4}},
         },
     )
 
@@ -118,7 +127,8 @@ def _openai(
 async def test_chat_uses_sdk_retries_then_ordered_fallbacks_with_exact_log() -> None:
     api, subq, proxy = [], [], []
     primary = _sdk("api", lambda body: _failure(503) if len(api) <= 3 else _response("Back."), api)
-    openai = _openai(primary, _sdk("proxy", lambda body: _response("Recovered."), proxy))
+    fallback = _sdk("proxy", lambda body: _response("Recovered.", reasoning="Checked."), proxy)
+    openai = _openai(primary, fallback)
     subq_adapter = _subq(subq)
     setup = (await _chat()).again(openai=openai, subq=subq_adapter)
     socket, linked = await _open(setup.service())
@@ -136,6 +146,7 @@ async def test_chat_uses_sdk_retries_then_ordered_fallbacks_with_exact_log() -> 
         assert [entry["attempt"] for entry in sent] == [1, 2, 3]
         assert [entry["attempt"] for entry in done] == [1, 2, 3]
         assert [entry["outcome"] for entry in done] == ["failed", "failed", "done"]
+        assert [entry["reasoning"] for entry in done] == [None, None, "Checked."]
         assert done[-1]["cost_usd"] > 0
         rebuilt = [
             await setup.conversations.log_sent(str(setup.gem.id), entry["seq"]) for entry in sent

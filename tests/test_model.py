@@ -25,6 +25,7 @@ from app.entities.model import (
     Item,
     Model,
     ModelCall,
+    Reasoning,
     RoundDone,
     Structured,
     TextDelta,
@@ -32,6 +33,7 @@ from app.entities.model import (
     Usage,
     model_for,
     own_instructions,
+    to_input,
     to_messages,
     tools_declared,
 )
@@ -191,6 +193,57 @@ def test_a_longer_history_starts_with_the_whole_of_the_shorter_one() -> None:
     assert grown[:-1] == before[-1]["content"]
 
 
+_THINKING: Item = {
+    "type": "reasoning",
+    "model": "Sonnet 5.5",
+    "text": "Hm.",
+    "block": {"type": "thinking", "thinking": "Hm.", "signature": "sig-1"},
+}
+
+
+def test_reasoning_opens_the_assistant_message_it_belongs_to() -> None:
+    history: list[Item] = [
+        {"role": "user", "content": "hi"},
+        _THINKING,
+        {"role": "assistant", "content": "Hello."},
+    ]
+
+    assert to_messages(history, model="Sonnet 5.5") == [
+        {"role": "user", "content": [{"type": "text", "text": "hi"}]},
+        {
+            "role": "assistant",
+            "content": [
+                {"type": "thinking", "thinking": "Hm.", "signature": "sig-1"},
+                {"type": "text", "text": "Hello."},
+            ],
+        },
+    ]
+    # Another model never sees it: thinking sent back to one that did not write it is
+    # refused.
+    assert to_messages(history, model="Opus 5.5") == [
+        {"role": "user", "content": [{"type": "text", "text": "hi"}]},
+        {"role": "assistant", "content": [{"type": "text", "text": "Hello."}]},
+    ]
+    # A user-side item cannot carry it, so it is dropped.
+    assert to_messages([_THINKING, {"role": "user", "content": "hi"}], model="Sonnet 5.5") == [
+        {"role": "user", "content": [{"type": "text", "text": "hi"}]}
+    ]
+
+
+def test_a_reasoning_block_is_sent_back_to_openai_only_for_its_own_model() -> None:
+    reasoning: Item = {
+        "type": "reasoning",
+        "model": "6 Luna",
+        "text": "Checked.",
+        "block": {"type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "x"},
+    }
+
+    assert to_input([reasoning], {}, "6 Luna") == [reasoning["block"]]
+    assert to_input([reasoning], {}, "6.1 Terra") == []
+    # A block that cannot be replayed is left out, whatever model it names.
+    assert to_input([{**reasoning, "block": {}}], {}, "6 Luna") == []
+
+
 # ---- one model call
 
 
@@ -230,6 +283,97 @@ async def test_a_round_is_sent_as_a_messages_request_and_read_back_as_events() -
     assert tool["strict"] is True
     assert tool["input_schema"] == _SEARCH.parameters
     assert llm.streams[0].closed
+
+
+async def test_anthropic_thinking_is_captured_and_replayed_only_to_its_own_model() -> None:
+    thinking = SimpleNamespace(type="thinking", thinking="Look it up.", signature="sig-1")
+    redacted = SimpleNamespace(type="redacted_thinking", data="opaque")
+    final = _final(("toolu_1", "who won"))
+    final.content = [thinking, redacted, *final.content]
+    llm = _Claude([final], [_final()], [_final()])
+    model = model_for(cast("AnthropicAdapterClass", llm), "Sonnet 5.5", [_SEARCH])
+    other = model_for(cast("AnthropicAdapterClass", llm), "Opus 5.5", [_SEARCH])
+
+    events = [
+        event
+        async for event in model.round(
+            [{"role": "user", "content": "Who won?"}], instructions="", think=False
+        )
+    ]
+
+    done = events[-1]
+    assert isinstance(done, RoundDone)
+    assert done.reasoning == [
+        Reasoning(
+            type="reasoning",
+            model="Sonnet 5.5",
+            text="Look it up.",
+            block={"type": "thinking", "thinking": "Look it up.", "signature": "sig-1"},
+        ),
+        Reasoning(
+            type="reasoning",
+            model="Sonnet 5.5",
+            text="",
+            block={"type": "redacted_thinking", "data": "opaque"},
+        ),
+    ]
+    history: list[Item] = [
+        {"role": "user", "content": "Who won?"},
+        *done.reasoning,
+        {"type": "function_call", "call_id": "toolu_1", "name": "web_search", "arguments": "{}"},
+        {"type": "function_call_output", "call_id": "toolu_1", "output": "Norris."},
+    ]
+    async for _ in model.round(history, instructions="", think=False):
+        pass
+    async for _ in other.round(history, instructions="", think=False):
+        pass
+
+    same, different = llm.requests[1], llm.requests[2]
+    assistant = cast("list[dict]", same["messages"][1]["content"])
+    assert assistant[0] == {
+        "type": "thinking",
+        "thinking": "Look it up.",
+        "signature": "sig-1",
+    }
+    assert assistant[1] == {"type": "redacted_thinking", "data": "opaque"}
+    assert assistant[2]["type"] == "tool_use"
+    # The other model gets the call, and none of the thinking behind it.
+    assert [block["type"] for block in different["messages"][1]["content"]] == ["tool_use"]
+
+
+async def test_thinking_of_a_round_with_two_calls_is_kept_as_text_but_not_replayed() -> None:
+    thinking = SimpleNamespace(type="thinking", thinking="Compare them.", signature="sig-1")
+    final = _final(("toolu_1", "one"), ("toolu_2", "two"))
+    final.content = [thinking, *final.content]
+    llm = _Claude([final], [_final()])
+    model = model_for(cast("AnthropicAdapterClass", llm), "Sonnet 5.5", [_SEARCH])
+
+    events = [
+        event
+        async for event in model.round(
+            [{"role": "user", "content": "Compare."}], instructions="", think=False
+        )
+    ]
+
+    done = events[-1]
+    assert isinstance(done, RoundDone)
+    # What it said is kept, for the log, but the block cannot be put back in one place:
+    # the round's two calls are sent as two messages.
+    assert done.reasoning == [
+        Reasoning(type="reasoning", model="Sonnet 5.5", text="Compare them.", block={})
+    ]
+    history: list[Item] = [
+        {"role": "user", "content": "Compare."},
+        *done.reasoning,
+        {"type": "function_call", "call_id": "toolu_1", "name": "web_search", "arguments": "{}"},
+        {"type": "function_call_output", "call_id": "toolu_1", "output": "one"},
+        {"type": "function_call", "call_id": "toolu_2", "name": "web_search", "arguments": "{}"},
+        {"type": "function_call_output", "call_id": "toolu_2", "output": "two"},
+    ]
+    async for _ in model.round(history, instructions="", think=False):
+        pass
+
+    assert "thinking" not in json.dumps(llm.requests[1]["messages"])
 
 
 def _round_of_calls(count: int, name: str = "web_search") -> list[Item]:
@@ -276,6 +420,54 @@ async def test_a_request_of_more_than_eighteen_blocks_gets_a_second_cache_mark(
     (request,) = llm.requests
     assert _marked(request) == marked
     assert request["cache_control"] == {"type": "ephemeral"}
+
+
+async def test_a_cache_mark_never_lands_on_replayed_thinking_or_changes_it() -> None:
+    reasoning: Item = {
+        "type": "reasoning",
+        "model": "Haiku 5.5",
+        "text": "Let me think.",
+        "block": {"type": "thinking", "thinking": "Let me think.", "signature": "sig-1"},
+    }
+    # 20 blocks: the thinking one is 19 from the end, where the far mark looks first.
+    history: list[Item] = [
+        {"role": "user", "content": "Look them up."},
+        reasoning,
+        *[
+            item
+            for number in range(9)
+            for item in (
+                {
+                    "type": "function_call",
+                    "call_id": f"c{number}",
+                    "name": "web_search",
+                    "arguments": "{}",
+                },
+                {"type": "function_call_output", "call_id": f"c{number}", "output": "r"},
+            )
+        ],
+    ]
+    llm = _Claude([_final()])
+    model = model_for(cast("AnthropicAdapterClass", llm), "Haiku 5.5", [_SEARCH])
+
+    async for _ in model.round(history, instructions="", think=False):
+        pass
+
+    (request,) = llm.requests
+    blocks = [block for message in request["messages"] for block in message["content"]]
+    assert len(blocks) == 20
+    thinking = blocks[1]
+    assert thinking["type"] == "thinking"
+    # A copy is sent: the mark goes past it, onto the block before.
+    assert thinking is not reasoning["block"]
+    assert "cache_control" not in thinking
+    assert blocks[0]["cache_control"] == {"type": "ephemeral"}
+    # The history's own block is untouched: it had no mark before, and has none after.
+    assert reasoning["block"] == {
+        "type": "thinking",
+        "thinking": "Let me think.",
+        "signature": "sig-1",
+    }
 
 
 def _reads_cache(request: dict, added: int) -> bool:
@@ -433,6 +625,50 @@ async def test_each_openai_model_is_called_by_name_and_thinks_only_as_much_as_it
     ]
 
 
+async def test_openai_reasoning_is_captured_with_its_encrypted_block() -> None:
+    item = SimpleNamespace(
+        type="reasoning",
+        id="rs_1",
+        summary=[SimpleNamespace(type="summary_text", text="Checked the date.")],
+        content=[SimpleNamespace(type="reasoning_text", text="It is Sunday.")],
+        encrypted_content="enc-1",
+    )
+    model = model_for(cast("OpenAIAdapterClass", _OpenAI([item])), "6 Luna", [])
+
+    events = await _one_round(model)
+
+    assert events[-1] == RoundDone(
+        [],
+        reasoning=[
+            Reasoning(
+                type="reasoning",
+                model="6 Luna",
+                text="Checked the date.\n\nIt is Sunday.",
+                block={
+                    "type": "reasoning",
+                    "id": "rs_1",
+                    "summary": [{"type": "summary_text", "text": "Checked the date."}],
+                    "encrypted_content": "enc-1",
+                },
+            )
+        ],
+    )
+
+
+async def test_openai_reasoning_without_encrypted_content_has_no_block_to_replay() -> None:
+    item = SimpleNamespace(
+        type="reasoning", id="rs_2", summary=[], content=None, encrypted_content=None
+    )
+    model = model_for(cast("OpenAIAdapterClass", _OpenAI([item])), "6 Luna", [])
+
+    events = await _one_round(model)
+
+    assert events[-1] == RoundDone(
+        [],
+        reasoning=[Reasoning(type="reasoning", model="6 Luna", text="", block={})],
+    )
+
+
 _SCHEMA: dict[str, object] = {
     "type": "object",
     "properties": {"done": {"type": "array", "items": {"type": "string"}}},
@@ -440,6 +676,26 @@ _SCHEMA: dict[str, object] = {
     "additionalProperties": False,
 }
 _STRUCTURED = Structured(name="summary", schema=_SCHEMA, max_tokens=32_000)
+
+
+async def test_openai_asks_for_encrypted_reasoning_only_on_a_reply() -> None:
+    llm = _OpenAI()
+    model = model_for(cast("OpenAIAdapterClass", llm), "6 Luna", [])
+
+    for structured in (None, _STRUCTURED):
+        async for _ in model.round(
+            [{"role": "user", "content": "hi"}],
+            instructions="",
+            think=False,
+            structured=structured,
+        ):
+            pass
+
+    reply, written = llm.requests
+    assert reply["include"] == ["reasoning.encrypted_content"]
+    # A structured call is a new chain, with no reasoning to send back.
+    assert "include" not in written
+
 
 # A history in which a search loaded a deferred tool, and the tool was called.
 _DEFERRED = ToolSpec(
@@ -555,6 +811,44 @@ async def test_a_structured_openai_round_writes_to_a_strict_schema_with_tool_use
     # No ceiling is sent to this provider, and it is told of the same tools.
     assert "max_output_tokens" not in written
     assert written["tools"] == reply["tools"]
+
+
+async def test_reasoning_is_never_sent_into_a_structured_call() -> None:
+    claude_reasoning: Item = {
+        "type": "reasoning",
+        "model": "Haiku 5.5",
+        "text": "thought",
+        "block": {"type": "thinking", "thinking": "thought", "signature": "sig"},
+    }
+    claude = _Claude([_text('{"done": []}'), _final()])
+    claude_model = model_for(cast("AnthropicAdapterClass", claude), "Haiku 5.5", [])
+    async for _ in claude_model.round(
+        [claude_reasoning, {"role": "user", "content": "hi"}],
+        instructions="",
+        think=False,
+        structured=_STRUCTURED,
+    ):
+        pass
+
+    openai_reasoning: Item = {
+        "type": "reasoning",
+        "model": "6 Luna",
+        "text": "thought",
+        "block": {"type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "x"},
+    }
+    openai = _OpenAI()
+    openai_model = model_for(cast("OpenAIAdapterClass", openai), "6 Luna", [])
+    async for _ in openai_model.round(
+        [openai_reasoning, {"role": "user", "content": "hi"}],
+        instructions="",
+        think=False,
+        structured=_STRUCTURED,
+    ):
+        pass
+
+    # A summary is a new chain: reasoning from the old one is never replayed into it.
+    assert "thinking" not in json.dumps(claude.requests[0]["messages"])
+    assert all(item.get("type") != "reasoning" for item in openai.requests[0]["input"])
 
 
 async def test_an_openai_refusal_raises() -> None:

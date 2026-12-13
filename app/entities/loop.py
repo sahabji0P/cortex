@@ -29,7 +29,16 @@ from collections.abc import AsyncGenerator, Callable, Sequence
 from dataclasses import dataclass
 from typing import Literal, NamedTuple, Protocol
 
-from app.entities.model import Item, Model, ModelCall, ModelEvent, RoundDone, TextDelta, Usage
+from app.entities.model import (
+    Item,
+    Model,
+    ModelCall,
+    ModelEvent,
+    Reasoning,
+    RoundDone,
+    TextDelta,
+    Usage,
+)
 from app.entities.model_recovery import ModelPlan, stream_round
 from app.entities.tools import SearchTry, Tool, Toolbox
 
@@ -139,11 +148,13 @@ class Reply:
         self.surface = surface
         # Whether it was produced to the end, as opposed to cut off or failed.
         self.finished = False
-        self._parts: list[Part | ToolCall] = []
+        self._parts: list[Part | ToolCall | Reasoning] = []
         # How many of the parts have been sent back to the model, in a later call of
         # this same reply. Those are final: the model has seen them as they are, and
         # they are in the history.
         self._sent_back = 0
+        # Where this round's parts begin: after what was sent back when it started.
+        self._round_start = 0
 
     async def say(self, text: str) -> None:
         part = await self.surface.say(text)
@@ -153,6 +164,20 @@ class Reply:
     def add_call(self, call: ToolCall) -> None:
         self._parts.append(call)
 
+    def begin_round(self) -> None:
+        """Mark where this round's parts begin, once what came before was sent back."""
+        self._round_start = len(self._parts)
+
+    def add_reasoning(self, reasoning: Sequence[Reasoning]) -> None:
+        """Keep what the model reasoned before this round's answer, ahead of it.
+
+        Reasoning is never said or delivered. It is kept only so the reply's next round
+        can be sent it back: the model may need its own blocks to carry on.
+        """
+        # Inserted in reverse at one index, so the items keep their order.
+        for item in reversed(reasoning):
+            self._parts.insert(self._round_start, item)
+
     def calls(self) -> list[ToolCall]:
         return [part for part in self._parts if isinstance(part, ToolCall)]
 
@@ -160,12 +185,15 @@ class Reply:
         """What the reply has produced since this was last asked, which is final from here.
 
         The reply's own next model call is about to be sent it, so it joins the history
-        as it stands: the text in full, and each call with its result.
+        as it stands: the reasoning as the provider gave it, the text in full, and each
+        call with its result.
         """
         items: list[Item] = []
         for part in self._parts[self._sent_back :]:
             if isinstance(part, ToolCall):
                 items.extend(part.items())
+            elif isinstance(part, dict):
+                items.append(part)
             elif text := part.text.strip():
                 items.append({"role": "assistant", "content": text})
         self._sent_back = len(self._parts)
@@ -193,6 +221,10 @@ class Reply:
                 if not final:
                     items.extend(part.items())
                 continue
+            if isinstance(part, dict):
+                # Reasoning is neither delivered text nor a history item: it stays in
+                # the reply, for its next round alone.
+                continue
             if cut and not final:
                 continue  # produced after delivery stopped
             text, whole = part.delivered(at)
@@ -216,8 +248,11 @@ class RequestRecord(Protocol):
         """The first of the model's output has come."""
         ...
 
-    def done(self, text: str, calls: Sequence[ModelCall], usage: Usage | None) -> None:
-        """The model finished: all the text it produced, its tool calls, and what it used."""
+    def done(
+        self, text: str, calls: Sequence[ModelCall], usage: Usage | None, reasoning: str = ""
+    ) -> None:
+        """The model finished: all the text it produced, its tool calls, what it used,
+        and its reasoning as readable text."""
         ...
 
     def stopped(self, text: str, error: BaseException) -> None:
@@ -245,7 +280,9 @@ class _NoRequestRecord:
     def first(self) -> None:
         pass
 
-    def done(self, text: str, calls: Sequence[ModelCall], usage: Usage | None) -> None:
+    def done(
+        self, text: str, calls: Sequence[ModelCall], usage: Usage | None, reasoning: str = ""
+    ) -> None:
         pass
 
     def stopped(self, text: str, error: BaseException) -> None:
@@ -331,6 +368,7 @@ async def _model_round(
     record: Record,
 ) -> bool:
     """Deliver a model round and run its tools if it called any."""
+    reply.begin_round()
     calls: list[ToolCall] = []
     async with contextlib.aclosing(events):
         async for event in events:
@@ -338,6 +376,7 @@ async def _model_round(
                 await reply.say(event.text)
                 said(event.text)
             elif isinstance(event, RoundDone):
+                reply.add_reasoning(event.reasoning)
                 calls = [
                     ToolCall(call.call_id, call.name, call.arguments, tool=tools.get(call.name))
                     for call in event.calls

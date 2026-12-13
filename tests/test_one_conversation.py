@@ -27,7 +27,7 @@ from app.entities.model import Item
 from app.entities.pending_events import PendingEvents
 from app.entities.tools import Tool
 from app.entities.voice_ent import VoiceConversation
-from app.entities.worker_roster import RosterNote
+from app.entities.worker_roster import RosterNote, known_workers
 from tests.test_chat import _docdb, _kept, _NoKey, _said
 from tests.test_voice_conversation import (
     _DELAY,
@@ -670,3 +670,9 @@ async def test_the_time_zone_the_app_last_sent_a_gem_is_kept_until_it_is_deleted
 
     await world.conversations._gems.delete(key)  # pyright: ignore[reportPrivateUsage]
     assert world.conversations.time_zone(key) is None
+
+
+def test_worker_roster_ignores_reasoning_between_tool_rounds() -> None:
+    assert known_workers(
+        [{"type": "reasoning", "model": "6 Luna", "text": "", "block": {}}], ()
+    ) == ({}, False)

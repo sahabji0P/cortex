@@ -13,11 +13,16 @@ from types import SimpleNamespace
 
 import pytest
 
+from app.entities.conversation_ent import ConversationEntityClass
+from app.entities.conversation_store import ConversationStoreClass
+from app.entities.gem_ent import GemEntityClass
+from app.entities.gem_log import LogEntityClass, Recording
 from app.entities.late_results import LateResults
 from app.entities.loop import ToolCall
-from app.entities.model import Item, ToolSpec, model_for
+from app.entities.model import Item, ToolSpec, is_reasoning, model_for, to_input
 from app.entities.tools import Tool, Toolbox
 from app.entities.written_ent import STOPPED, Progress, WrittenConversation, WrittenEvent
+from tests.test_chat import _docdb
 
 
 def _delta(text: str) -> SimpleNamespace:
@@ -39,6 +44,17 @@ def _starts(call: SimpleNamespace) -> SimpleNamespace:
 
 def _completed(*output: SimpleNamespace) -> SimpleNamespace:
     return SimpleNamespace(type="response.completed", response=SimpleNamespace(output=list(output)))
+
+
+def _reasoning(text: str, item_id: str = "rs_1") -> SimpleNamespace:
+    """What the model reasoned, as the OpenAI SDK returns it."""
+    return SimpleNamespace(
+        type="reasoning",
+        id=item_id,
+        summary=[SimpleNamespace(type="summary_text", text=text)],
+        content=None,
+        encrypted_content=f"enc-{item_id}",
+    )
 
 
 class _LLM:
@@ -178,6 +194,89 @@ async def test_a_tool_call_is_shown_and_its_result_goes_back_to_the_model() -> N
             "arguments": call.arguments,
         },
         {"type": "function_call_output", "call_id": "call_1", "output": "Found it."},
+        {"role": "assistant", "content": "Sunny."},
+        {"role": "user", "content": "thanks"},
+    ]
+
+
+async def test_a_rounds_reasoning_is_replayed_within_the_reply_and_never_remembered() -> None:
+    call = _call("Pune weather")
+    thought = _reasoning("I should look this up.")
+    llm = _LLM(
+        [_delta("Let me look."), _starts(call), _completed(thought, call)],
+        _said("Sunny."),
+    )
+    docdb, adapter = _docdb()
+    store = ConversationStoreClass(adapter)
+    log = LogEntityClass(store)
+    gems = GemEntityClass(adapter)
+    gem = await gems.create(name="Gem One")
+    await log.open(gem.id)
+    tools = _LookUp().tools()
+    conversation = WrittenConversation(
+        model=model_for(llm, "6 Luna", tools.specs),
+        tools=tools,
+        instructions="Be brief.",
+        late=LateResults(lambda: None),
+        record=Recording(log, gem.id, "chat"),
+    )
+
+    await _read(conversation, "weather?")
+
+    block = {
+        "type": "reasoning",
+        "id": "rs_1",
+        "summary": [{"type": "summary_text", "text": "I should look this up."}],
+        "encrypted_content": "enc-rs_1",
+    }
+    # The round after is sent the reasoning of the one before, ahead of its answer.
+    assert llm.requests[1]["input"][1] == block
+    # Another model is sent none of it: reasoning means nothing to one that did not write it.
+    same: list[Item] = [
+        {"role": "user", "content": "weather?"},
+        {"type": "reasoning", "model": "6 Luna", "text": "I should look this up.", "block": block},
+        {
+            "type": "function_call",
+            "call_id": "call_1",
+            "name": "look_up",
+            "arguments": call.arguments,
+        },
+        {"type": "function_call_output", "call_id": "call_1", "output": "Found it."},
+    ]
+    assert to_input(same, {}, "6 Luna")[1] == block
+    assert to_input(same, {}, "6.1 Terra")[1]["type"] == "function_call"
+    # It lives only as long as the reply: it is not handed back, remembered or shown.
+    assert all(not is_reasoning(entry.item) for entry in conversation.added)
+    await log.written()
+    entries = docdb.collections.get("GemLog", [])
+    assert all(entry["kind"] != "reasoning" for entry in entries)
+    assert all(
+        "I should look this up." not in str(entry["data"].get("item", {}).get("content", ""))
+        for entry in entries
+    )
+    messages = await ConversationEntityClass(gems=gems, store=store).messages(str(gem.id))
+    assert all("I should look this up." not in message.text for message in messages)
+
+
+async def test_a_reply_does_not_start_from_an_earlier_one_reasoning() -> None:
+    earlier: list[Item] = [
+        {"role": "user", "content": "weather?"},
+        {
+            "type": "reasoning",
+            "model": "6 Luna",
+            "text": "Gone.",
+            "block": {"type": "reasoning", "id": "rs_0", "summary": [], "encrypted_content": "x"},
+        },
+        {"role": "assistant", "content": "Sunny."},
+    ]
+    llm = _LLM(_said("Sure."))
+    conversation = _conversation(llm, history=earlier)
+
+    await _read(conversation, "thanks")
+
+    # Reasoning lives for the reply that made it: it is not sent again, even to its model.
+    assert llm.requests[0]["input"] == [
+        {"role": "user", "content": "weather?"},
         {"role": "assistant", "content": "Sunny."},
         {"role": "user", "content": "thanks"},
     ]

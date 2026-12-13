@@ -59,7 +59,9 @@ from app.entities.model import (
     ModelInfo,
     ModelName,
     adapter_for,
+    is_reasoning,
     provider_of,
+    without_reasoning,
 )
 from app.entities.model_recovery import ModelPlan, ModelTarget, fallback_targets
 from app.entities.pending_events import PendingEvent, PendingEvents, told_events
@@ -186,8 +188,8 @@ class VoiceConversation:
         self._roster = roster
         self._clock = clock
         self._playback = Playback(clock)
-        # Everything the model sees, oldest first. It only ever grows at the end, and
-        # each entry is final when it is added.
+        # Everything the model sees, oldest first. It grows at the end, each entry final
+        # when added; at the start of each reply, earlier reasoning is pruned from it.
         self._history: list[Item] = list(history)
         # Everything the call added to the history, in order, for the caller to store.
         # `grew` is set each time something is added.
@@ -528,6 +530,8 @@ class VoiceConversation:
         `turn` is the reply's turn in the gem's log, opened by whoever asked for the
         reply.
         """
+        # Reasoning lives for the reply that made it: an earlier one is never sent again.
+        self._history = without_reasoning(self._history)
         # It has begun: from here on its turn is closed when the reply is settled.
         if self._unstarted is turn:
             self._unstarted = None
@@ -589,6 +593,10 @@ class VoiceConversation:
         """Add items to the history, where they are final, and have the gem remember them."""
         for one in added:
             self._history.append(one.item)
+            if is_reasoning(one.item):
+                # Reasoning lives only as long as the reply: it is sent back in its next
+                # round, and never remembered as something the gem said.
+                continue
             self.added.append(one)
             self._record.remember(one)
         if added:

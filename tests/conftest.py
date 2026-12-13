@@ -6,7 +6,9 @@ start and the latest compaction before it have them sent (see `gem_log.py`,
 `cold_start.py` and `compaction.py`), and for a compaction's own request, the line of
 ours that closes the conversation after them. That is only true while a conversation hands each
 thing to the log before the request that carries it, so every request made in every
-test is checked against what its gem remembers at that moment, sent so.
+test is checked against what its gem remembers at that moment, sent so. The one thing
+it may also be sent is the reasoning of the reply it is part of, which is never
+remembered.
 """
 
 from collections.abc import Iterator, Sequence
@@ -20,7 +22,7 @@ from app.entities.compaction import Compacted, closing, view
 from app.entities.conversation_store import COLD, COMPACTED, REMEMBERED, RESET, LogEntry
 from app.entities.gem_log import LogEntityClass, Recording
 from app.entities.history import Added, Mode
-from app.entities.model import Item
+from app.entities.model import Item, is_reasoning
 
 
 @pytest.fixture(autouse=True)
@@ -102,8 +104,11 @@ def every_request_is_sent_what_its_gem_remembers(monkeypatch: pytest.MonkeyPatch
         if remembered is not None and (compaction is not None or old):
             # A compaction's own request: the line that closes the conversation comes last.
             remembered = [*remembered, closing()]
-        if remembered is not None and list(items) != remembered:
-            differed.append((list(items), remembered))
+        # Reasoning is the one thing sent that the gem does not remember: it lives only
+        # as long as the reply that produced it.
+        sent = [item for item in items if not is_reasoning(item)]
+        if remembered is not None and sent != remembered:
+            differed.append((sent, remembered))
         return request(
             self, turn, items, think, compaction=compaction, attempt=attempt, number=number
         )

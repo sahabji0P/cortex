@@ -686,8 +686,8 @@ Every other kind is something that happened. No model is ever sent them.
 | `context.compacted` | `summary`, `through`, `by`, `compaction` | The conversation was compacted (see [A compaction](#a-compaction)). From here on, the remembered entries before `through` are sent as `summary`. `through` is the `seq` of the compaction's successful `request.sent`. `by` is who asked, as its `compaction.started` says (`user` in an older one). `compaction` is the `seq` of its `compaction.started`. No turn. Like a `gem.reset`, it is never lost: the compaction counts only once it is stored |
 | `compaction.ended` | `compaction`, `outcome`, `error` | The compaction is over. Written last, whatever happened. `outcome` is `done`, `failed` or `cut` (the backend stopped it). `error` is why it failed, or null. No turn |
 | `settings.changed` | any of `model`, `instructions`, `tools` | What the gem's requests are made with differs from what was last written down. Only the parts that changed are there, each in full (see below). Written before what it applies to: in writing, before the reply's `turn.opened`; in a call, just after `call.opened`, before the call's first line. Then it has no turn, and holds from there on. A change found later, at a request, has that request's turn (see below) |
-| `request.sent` | `request`, `attempt`, `think`, `count`, and `compaction` for a compaction's own | A request went to the model. `request` is its number for this gem. `attempt` starts at 1 and advances for every fallback Cortex tries for that request. A retry inside the provider SDK is part of the same attempt. `think` is whether the model was asked to think first. `count` is how many items it was sent (see below). A compaction's own request has no turn and names the compaction (`compaction`, the `seq` of its `compaction.started`); no other request has that field |
-| `request.done` | `request`, `attempt`, `outcome`, `text`, `calls`, `first_token_at`, `usage`, `cost_usd`, `priced`, `error`, and `compaction` for a compaction's own | How that request ended (see below). Its `request`, `attempt`, `turn` and `compaction` match its `request.sent`'s |
+| `request.sent` | `request`, `attempt`, `think`, `count`, and `compaction` for a compaction's own | A request went to the model. `request` is its number for this gem. `attempt` starts at 1 and advances for every fallback Cortex tries for that request. A retry inside the provider SDK is part of the same attempt. `think` is whether the model was asked to think first. `count` is how many items it was sent, reasoning left out (see below). A compaction's own request has no turn and names the compaction (`compaction`, the `seq` of its `compaction.started`); no other request has that field |
+| `request.done` | `request`, `attempt`, `outcome`, `text`, `reasoning`, `calls`, `first_token_at`, `usage`, `cost_usd`, `priced`, `error`, and `compaction` for a compaction's own | How that request ended (see below). Its `request`, `attempt`, `turn` and `compaction` match its `request.sent`'s |
 | `tool.started` | `request`, `call_id`, `name`, `connection` | A tool call started running. `request` is the request that made it: its arguments are in that request's `request.done`, under `calls`. `connection` is the connection's name, or null for a built-in tool |
 | `tool.backgrounded` | `call_id` | The reply that made the call was over while the call still ran. It carries on in the background, and the gem was given the placeholder as its result |
 | `search.ran` | `call_id`, `attempt`, `service`, `model`, `outcome`, `error`, `seconds`, `sources`, `usage`, `calls`, `via`, `cost_usd`, `priced` | One try at a web search ended (see [The life of a tool call](#the-life-of-a-tool-call)). `call_id` is the `web_search` call it is a try of. `attempt` is 1, 2, … within that call: a try after the first ran because the one before it failed. `service` is `openai` (OpenAI's own built-in search) or `parallel`. `model` is the model that ran OpenAI's search, or null for Parallel's. `outcome` is `done`, `failed` or `cancelled` (the call was stopped while this try ran). `error` is why it failed, in words (a timeout says so), or null. `seconds` is how long the try took. `sources` is how many pages it gave the gem (OpenAI's: the sources it cited; Parallel's: the pages it returned), or null unless `done`. What it was charged for, and what that cost (see **What a web search cost**, below): `usage`, `calls`, `cost_usd` and `priced`. `via` is the way OpenAI's request went, `api` or `proxy`, whatever became of it, or null for Parallel's. An older log's `search.ran` has none of these five fields: they are absent, not null, and its cost is not known. Written when the try ends, before its call's `tool.done`. Its `turn` is its call's |
@@ -695,8 +695,11 @@ Every other kind is something that happened. No model is ever sent them.
 | `turn.closed` | `outcome`, `error` | The reply was settled into what the gem remembers. `outcome` is `finished`, `cut` or `failed`. `error` is why it failed, or null. What was kept of the reply is not here: it is the turn's `gem.said` entries. A turn closed as `cut` with no `gem.said` kept nothing of its text |
 
 **What a request was sent.** A request was sent every remembered entry before it in the
-log since the latest `gem.reset` before it, in order of `seq`, and nothing else:
-everything the gem remembers is added before the request that carries it. Each is sent
+log since the latest `gem.reset` before it, in order of `seq`, and nothing else, but for
+the reasoning of the reply it belongs to: that is replayed to the model that made it
+within the reply, never remembered, and never rebuilt by `/sent` (see
+[Reasoning](models.md#reasoning)). Everything the gem remembers is added before the
+request that carries it. Each is sent
 as stored, except that a long tool result before the `before` of the latest
 `cache.cold` since that reset is sent expired (see [A cold start](#a-cold-start)), and
 that with a `context.compacted` since that reset, the entries before the `through` of
@@ -711,8 +714,9 @@ of the latest `settings.changed` before it, except a compaction's own request (s
 
 ### A cold start
 
-A gem's conversation only grows, and every request within a sitting starts with the
-whole of the one before it, so the provider's prompt cache holds. When the cache has
+A gem's conversation only grows, and each request starts with the whole of the one before
+it, but for the reasoning of the reply it is part of (see
+[Reasoning](models.md#reasoning)), so the provider's prompt cache holds. When the cache has
 gone, everything is sent at full price anyway: that is a cold start, and
 from then on, old tool results are sent expired instead of whole. Nothing stored
 changes: only what the model is sent.
@@ -751,7 +755,11 @@ cold start moves the line on, so what was expired stays expired.
 
 **How a request ended.** `outcome` is `done`, `failed` (with `error`), or `cut`: the
 reply was cut off while the model was still producing. `text` is all the model produced,
-whatever was delivered of it. `calls` are its tool calls, each `call_id`, `name` and
+whatever was delivered of it. `reasoning` is what the model reasoned before it answered,
+as readable text, or null when the provider gave none that can be read (a redacted or
+encrypted-only block) or does not hand it over. It is never in `/sent`, and
+`request.sent`'s `count` leaves it out. It is read from `request.done` alone: no frame
+changes for it. `calls` are its tool calls, each `call_id`, `name` and
 `arguments` (JSON text). `first_token_at` is when the first of its output came, or null.
 `usage` is the tokens the provider charged for: `input` (read in full: neither read from a cache nor written to one), `cache_read`,
 `cache_write`, `output`, and `thinking` (part of `output`, or null where the provider

@@ -22,6 +22,10 @@ it. Every kind of entry and its fields are in
 - **What did the model say, and what did the user get?** A request's end holds all the
   model produced. The turn's `gem.said` holds what was delivered: what the user heard in
   a call, or was sent in writing. They differ when a reply was cut.
+- **What did the model reason?** A request's end holds its reasoning as readable text
+  (`reasoning`), or null when the provider gave none that can be read. Its tokens are in
+  `usage.thinking`, null on Anthropic, which folds thinking into output and reports no
+  separate count.
 - **How did a reply end?** `finished`, `cut` or `failed`, with the error.
 - **What became of a tool call?** Started, then done; or sent to the background when its
   reply was cut, then done, then delivered to the gem, cancelled, or lost to a restart.
@@ -135,7 +139,7 @@ model ends like this. The tokens here are made up; the cost is what
 {
   "seq": 25, "at": "2026-11-22T16:47:26.912Z", "kind": "request.done", "turn": 3,
   "request": 3, "attempt": 1, "outcome": "done",
-  "text": "It is sunny in Pune.", "calls": [],
+  "text": "It is sunny in Pune.", "reasoning": null, "calls": [],
   "first_token_at": "2026-11-22T16:47:25.804Z",
   "usage": {"input": 412, "cache_read": 3072, "cache_write": 0, "output": 58, "thinking": 0},
   "cost_usd": 0.00010092, "priced": "2026-11-30", "error": null
@@ -178,6 +182,9 @@ that none tells is waiting (see [the contract](chat-contract.md#an-event)).
   `/sent` rebuilds it, and how a lost entry shows: the numbers do not add up, and
   `exact` is false. A `cache.cold` is kept like what the gem remembers, since what was
   sent depends on it.
+- **Reasoning is not remembered.** A request's `reasoning` is what the model reasoned,
+  as readable text, and it stays there: it is not a remembered entry, `/sent` does not
+  rebuild it, and it is not carried into the next turn.
 - **A change comes before what it applies to.** What a reply or a call is made with (the
   model and the way to its provider, each layer of the instructions, every tool) is
   compared with what was last written down, and only the part that differs is written,
@@ -230,8 +237,9 @@ has unknown cost.
 - **Speech.** Speech-to-text and text-to-speech have their own times and their own cost,
   and are not written down yet.
 - **The tokens of a reply cut while the model was still producing.**
-- **Thinking a provider does not hand over**, and whatever the ChatGPT proxy does on its
-  own side.
+- **Thinking a provider does not hand over in readable form**: a redacted or encrypted
+  block shows its tokens, not its text; and whatever the ChatGPT proxy does on its own
+  side.
 - **Totals.** The backend keeps none yet: the app adds up what it has read.
 
 These are in the [notes](darbar-notes.md) as what comes next.

@@ -185,7 +185,7 @@ def test_an_expired_history_is_valid_for_both_providers() -> None:
 
     sent = as_sent(entries, 3)
     messages = to_messages(sent, {"web_search"})
-    sent_openai = to_input(sent, {})
+    sent_openai = to_input(sent, {}, "6 Luna")
 
     # The call keeps its result, as one block of text.
     blocks = messages[2]["content"]

@@ -11,6 +11,7 @@ from app.entities.model import (
     Item,
     ModelCall,
     ModelEvent,
+    Reasoning,
     RoundDone,
     TextDelta,
     ToolSpec,
@@ -80,8 +81,10 @@ class _Request:
     def first(self) -> None:
         self._record.seen.append(("first",))
 
-    def done(self, text: str, calls: Sequence[ModelCall], usage: Usage | None) -> None:
-        self._record.seen.append(("done", text, [call.name for call in calls], usage))
+    def done(
+        self, text: str, calls: Sequence[ModelCall], usage: Usage | None, reasoning: str = ""
+    ) -> None:
+        self._record.seen.append(("done", text, [call.name for call in calls], usage, reasoning))
 
     def stopped(self, text: str, error: BaseException) -> None:
         self._record.seen.append(("stopped", text, type(error).__name__))
@@ -152,6 +155,45 @@ def _searching() -> _Model:
     )
 
 
+def _thought(item_id: str, text: str) -> Reasoning:
+    return {
+        "type": "reasoning",
+        "model": "6 Luna",
+        "text": text,
+        "block": {"type": "reasoning", "id": item_id},
+    }
+
+
+async def test_reasoning_is_sent_back_with_its_round_and_never_delivered() -> None:
+    reply = Reply(_Surface())
+    reply.begin_round()
+    await reply.say("Let me look.")
+    reply.add_call(ToolCall("c1", "look", "{}", output="Sunny, 24."))
+    await reply.surface.end_part()
+    reply.add_reasoning([_thought("rs_1", "I should look."), _thought("rs_2", "Then answer.")])
+
+    # Sent back, it opens the round it was reasoned in, in order.
+    assert reply.send_back() == [
+        _thought("rs_1", "I should look."),
+        _thought("rs_2", "Then answer."),
+        {"role": "assistant", "content": "Let me look."},
+        {"type": "function_call", "call_id": "c1", "name": "look", "arguments": "{}"},
+        {"type": "function_call_output", "call_id": "c1", "output": "Sunny, 24."},
+    ]
+    # It is not delivered, as text or as an item: only sent back to the model.
+    delivered = reply.delivered(0.0)
+    assert (delivered.items, delivered.texts) == ([], ["Let me look."])
+
+    # A later round sends back only its own reasoning and text, after the first.
+    reply.begin_round()
+    await reply.say("Sunny.")
+    reply.add_reasoning([_thought("rs_3", "Done.")])
+    assert reply.send_back() == [
+        _thought("rs_3", "Done."),
+        {"role": "assistant", "content": "Sunny."},
+    ]
+
+
 async def test_each_request_is_written_down_with_what_it_was_sent_and_how_it_ended() -> None:
     record = _Record()
 
@@ -166,11 +208,11 @@ async def test_each_request_is_written_down_with_what_it_was_sent_and_how_it_end
         ("sent", _HISTORY, False),
         ("first",),
         ("first",),
-        ("done", "Let me look.", ["look"], _USED),
+        ("done", "Let me look.", ["look"], _USED, ""),
         ("tool", "look"),
         ("sent", [*_HISTORY, *call_and_result], False),
         ("first",),
-        ("done", "Sunny.", [], _USED),
+        ("done", "Sunny.", [], _USED, ""),
     ]
 
 
@@ -182,6 +224,27 @@ async def test_writing_a_reply_down_changes_nothing_the_model_is_sent() -> None:
     await _reply(written, tools, _Record())
 
     assert written.requests == plain.requests
+
+
+async def test_a_rounds_reasoning_is_written_down_as_readable_text() -> None:
+    record = _Record()
+    model = _Model(
+        [
+            RoundDone(
+                [],
+                _USED,
+                reasoning=[
+                    _thought("rs_1", "I should look."),
+                    _thought("rs_2", ""),  # reasoned something that cannot be read
+                    _thought("rs_3", "Then answer."),
+                ],
+            )
+        ]
+    )
+
+    await _reply(model, Toolbox(), record)
+
+    assert record.seen[-1] == ("done", "", [], _USED, "I should look.\n\nThen answer.")
 
 
 async def test_a_request_that_fails_is_written_down_as_stopped_with_its_text() -> None:

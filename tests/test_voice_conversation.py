@@ -63,6 +63,17 @@ def _search_call(query: str, call_id: str = "call_1") -> _Item:
     )
 
 
+def _reasoning(text: str, item_id: str = "rs_1") -> _Item:
+    """What the model reasoned, as the OpenAI SDK returns it."""
+    return _Item(
+        type="reasoning",
+        id=item_id,
+        summary=[SimpleNamespace(type="summary_text", text=text)],
+        content=None,
+        encrypted_content=f"enc-{item_id}",
+    )
+
+
 def _delta(text: str) -> SimpleNamespace:
     return SimpleNamespace(type="response.output_text.delta", delta=text)
 
@@ -482,6 +493,57 @@ async def test_a_timing_that_comes_after_its_audio_goes_out_at_once() -> None:
     context._events.put_nowait([CartesiaTTSWord("Bye.", 2.5, 3.0)])
     await speech.finish()
     assert words[-1] == ("Bye.", 2 * _RATE - 1)
+
+
+async def test_a_calls_reasoning_is_replayed_in_its_next_round_and_not_remembered() -> None:
+    search = _search_call("who won")
+    thought = _reasoning("I should search.")
+    llm = _LLM(
+        [_delta("Let me look."), _starts(search), _completed(thought, search)],
+        [_delta("Norris."), _completed(_message("Norris."))],
+    )
+    f = _conversation(llm)
+
+    f.stt.say("who won?")
+    await _read_until(f.conversation, "assistant.done")
+
+    block = {
+        "type": "reasoning",
+        "id": "rs_1",
+        "summary": [{"type": "summary_text", "text": "I should search."}],
+        "encrypted_content": "enc-rs_1",
+    }
+    # The next round of the same call is sent it, ahead of the search and its result.
+    assert _after_the_call_start(llm.requests[1])[1] == block
+    # It is kept for the reply alone: never handed back as something the call remembers.
+    assert all(entry.item.get("type") != "reasoning" for entry in f.conversation.added)
+    await f.conversation.close()
+
+
+async def test_a_calls_reasoning_is_not_replayed_in_a_later_turn() -> None:
+    search = _search_call("who won")
+    thought = _reasoning("I should search.")
+    llm = _LLM(
+        [_delta("Let me look."), _starts(search), _completed(thought, search)],
+        [_delta("Norris."), _completed(_message("Norris."))],
+        [_delta("Sure."), _completed(_message("Sure."))],
+    )
+    f = _conversation(llm)
+
+    f.stt.say("who won?")
+    await _read_until(f.conversation, "assistant.done")
+    # Within the reply, it is sent back: the round after it has it.
+    assert _after_the_call_start(llm.requests[1])[1]["type"] == "reasoning"
+
+    # The next turn starts from a history without it, so its request differs from the
+    # one before.
+    llm.starts_anew()
+    f.clock.advance(60)
+    f.stt.say("thanks")
+    await _read_until(f.conversation, "assistant.done")
+
+    assert all(item.get("type") != "reasoning" for item in llm.requests[2]["input"])
+    await f.conversation.close()
 
 
 async def test_a_reply_heard_to_the_end_is_stored_whole() -> None:

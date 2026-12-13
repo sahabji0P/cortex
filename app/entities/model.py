@@ -3,9 +3,9 @@ The model behind a conversation: OpenAI, Anthropic or SubQ, behind one interface
 
 Nothing here is particular to a spoken conversation: history in, text and tool calls
 out. A conversation keeps one history whichever provider answers. Each item in it is a
-plain dict in one of three shapes (`Message`, `Call`, `CallResult`), and a `Model`
-turns that history into its provider's request and the provider's stream back into
-three kinds of event.
+plain dict in one of four shapes (`Message`, `Call`, `CallResult`, `Reasoning`), and a
+`Model` turns that history into its provider's request and the provider's stream back
+into three kinds of event.
 
 The providers are not handled alike:
 
@@ -14,7 +14,9 @@ The providers are not handled alike:
 - Anthropic's Messages API wants alternating user and assistant messages made of
   content blocks, so the history is translated on every request (`to_messages`). The
   translation depends only on the items, so a history that only grows still gives
-  requests that each start with the whole of the one before.
+  requests that each start with the whole of the one before. Reasoning is the exception:
+  it lives for one reply, and is pruned from the history at the start of each
+  (`without_reasoning`), so a request need not start with the whole of the one before.
 - SubQ's Chat Completions API wants messages too, so the history is translated for it
   (`to_chat_messages`): calls that came together in one assistant message, each result
   after it. Its request names the gem as the session of its prompt cache.
@@ -31,8 +33,8 @@ stays the same and the prompt cache holds.
 import contextlib
 import json
 from collections.abc import AsyncGenerator, Collection, Mapping, Sequence
-from dataclasses import dataclass
-from typing import Literal, NamedTuple, Protocol, TypedDict, TypeIs, cast
+from dataclasses import dataclass, field
+from typing import Literal, NamedTuple, Protocol, TypedDict, TypeGuard, TypeIs, cast
 
 from app.adapters.anthropic_adp import (
     AnthropicAdapterClass,
@@ -73,6 +75,7 @@ __all__ = [
     "ModelInfo",
     "ModelName",
     "Provider",
+    "Reasoning",
     "RoundDone",
     "Structured",
     "TextDelta",
@@ -82,6 +85,7 @@ __all__ = [
     "chat_usage",
     "found",
     "is_openai",
+    "is_reasoning",
     "model_for",
     "openai_usage",
     "own_instructions",
@@ -90,6 +94,7 @@ __all__ = [
     "to_input",
     "to_messages",
     "tools_declared",
+    "without_reasoning",
 ]
 
 # The models a conversation can be held with. These names are what a client sends.
@@ -177,7 +182,27 @@ class CallResult(TypedDict):
     output: str
 
 
-type Item = Message | Call | CallResult
+class Reasoning(TypedDict):
+    """What a model reasoned before it answered, and what the provider needs to take it back."""
+
+    type: Literal["reasoning"]
+    model: str  # the app-facing model name that produced it ("Sonnet 5.5", ...)
+    text: str  # readable reasoning, "" when the provider gave none (redacted/encrypted)
+    # The provider's own block to send back unchanged, or {} when it cannot be replayed.
+    block: dict[str, object]
+
+
+type Item = Message | Call | CallResult | Reasoning
+
+
+def is_reasoning(item: Item) -> TypeGuard[Reasoning]:
+    """Whether the item is reasoning a provider may need to see again."""
+    return item.get("type") == "reasoning"
+
+
+def without_reasoning(items: Sequence[Item]) -> list[Item]:
+    """The items with no reasoning: it lives for one reply only."""
+    return [item for item in items if not is_reasoning(item)]
 
 
 @dataclass(frozen=True, slots=True)
@@ -280,11 +305,14 @@ class Usage:
 class RoundDone:
     """The model call finished. Always the last event; `calls` is empty if it only spoke.
 
-    `usage` is None if the provider reported none.
+    `usage` is None if the provider reported none. `reasoning` is what the model reasoned
+    before it answered, in order, and empty when the provider gave none or it cannot be
+    read.
     """
 
     calls: list[ModelCall]
     usage: Usage | None = None
+    reasoning: list[Reasoning] = field(default_factory=list)
 
 
 type ModelEvent = TextDelta | CallStarted | RoundDone
@@ -427,11 +455,19 @@ class _OpenAIModel:
         # setting, so the first request after the switch is read in full. Going back
         # finds the earlier cache again.
         effort: OpenAIThinking = {"effort": thinking if think else quiet}
+        if structured is not None:
+            # A structured call is a new chain (a summary), so no earlier reasoning is
+            # replayed into it.
+            items = [item for item in items if not is_reasoning(item)]
         if structured is None:
             stream = await self._llm.stream_response(
                 model=self._name,
                 reasoning=effort,
-                input=to_input(items, self._deferred),
+                # Encrypted reasoning only comes back when it is asked for, and it is
+                # what lets a later request send this round's reasoning back: nothing is
+                # stored at the provider.
+                include=["reasoning.encrypted_content"],
+                input=to_input(items, self._deferred, self._name),
                 instructions=instructions,
                 tools=self._tools,
                 tool_choice="auto",
@@ -441,7 +477,7 @@ class _OpenAIModel:
             stream = await self._llm.stream_response(
                 model=self._name,
                 reasoning=effort,
-                input=to_input(items, self._deferred),
+                input=to_input(items, self._deferred, self._name),
                 instructions=instructions,
                 tools=self._tools,
                 tool_choice="none",
@@ -490,6 +526,7 @@ class _OpenAIModel:
         if output is None:
             raise StreamFailure("the model stream ended early")
         calls: list[ModelCall] = []
+        reasoning: list[Reasoning] = []
         for item in output:
             if item.type == "function_call":
                 # The API may give a loaded tool's call a `namespace`. It is not kept:
@@ -497,7 +534,32 @@ class _OpenAIModel:
                 calls.append(ModelCall(item.call_id, item.name, item.arguments))
             elif item.type == "tool_search_call" and item.call_id:
                 calls.append(ModelCall(item.call_id, SEARCH_TOOL, json.dumps(item.arguments)))
-        yield RoundDone(calls, usage)
+            elif item.type == "reasoning":
+                summary = "\n\n".join(
+                    part.text for part in item.summary if part.type == "summary_text"
+                )
+                content = "\n\n".join(
+                    part.text for part in item.content or () if part.type == "reasoning_text"
+                )
+                text = "\n\n".join(part for part in (summary, content) if part)
+                # Without its encrypted content the item cannot be sent back, so only
+                # what is readable is kept.
+                block: dict[str, object] = {}
+                if item.encrypted_content:
+                    block = {
+                        "type": "reasoning",
+                        "id": item.id,
+                        "summary": [
+                            {"type": "summary_text", "text": part.text}
+                            for part in item.summary
+                            if part.type == "summary_text"
+                        ],
+                        "encrypted_content": item.encrypted_content,
+                    }
+                reasoning.append(
+                    Reasoning(type="reasoning", model=self._name, text=text, block=block)
+                )
+        yield RoundDone(calls, usage, reasoning)
 
 
 def openai_usage(response: object) -> Usage | None:
@@ -530,7 +592,7 @@ def _count(reported: object, name: str) -> int | None:
 
 
 def to_input(
-    items: Sequence[Item], deferred: Mapping[str, FunctionToolParam]
+    items: Sequence[Item], deferred: Mapping[str, FunctionToolParam], model: str
 ) -> list[ResponseInputItemParam]:
     """Translate the history into Responses API form.
 
@@ -538,11 +600,18 @@ def to_input(
     search items, the result with the full definitions of the `deferred` tools it loads.
     A name loaded once that is not deferred now is left out of it: such a tool is in the
     request's own tools.
+
+    Reasoning is sent back only to the model that produced it, and only when the provider
+    gave a block to send: another model's reasoning means nothing to this one, and an
+    empty block is one that cannot be replayed.
     """
     searches: set[str] = set()
     sent: list[ResponseInputItemParam] = []
     for item in items:
-        if "type" in item and item["type"] == "function_call" and item["name"] == SEARCH_TOOL:
+        if is_reasoning(item):
+            if item["model"] == model and item["block"]:
+                sent.append(cast("ResponseInputItemParam", item["block"]))
+        elif "type" in item and item["type"] == "function_call" and item["name"] == SEARCH_TOOL:
             searches.add(item["call_id"])
             sent.append(
                 OpenAIAdapterClass.Tools.search_call(
@@ -647,10 +716,13 @@ class _AnthropicModel:
         # to bring was measured on the other provider's model. So on this provider
         # nothing is done about a model that searches again while a search is pending.
         settings = _ANTHROPIC_SETTINGS[self._name]
-        # What a model writes as thinking is never sent back to it. The history is cut
-        # down to what the user heard, and thinking sent back after such a change is
-        # refused.
-        messages = to_messages(items, self._names)
+        if structured is not None:
+            # A structured call is a new chain (a summary), so no earlier reasoning is
+            # replayed into it.
+            items = [item for item in items if not is_reasoning(item)]
+        # Thinking is replayed to the model that produced it, with its signature: sent
+        # back after the history was cut, or to another model, it is refused.
+        messages = to_messages(items, self._names, self._name)
         if structured is not None:
             # The model's own setting (Opus 5.5's effort) stays, with the format beside it.
             config: OutputConfigParam = (
@@ -704,13 +776,45 @@ class _AnthropicModel:
             # A tool call cut off this way would still parse, as part of its arguments,
             # and a reply cut off this way must not pass for one the model finished.
             raise RuntimeError("the model stopped before finishing")
+        calls = [block for block in message.content if block.type == "tool_use"]
+        # Thinking must open the assistant message that carries its tool call, in the
+        # order it was written, never moved or repeated. A round of several calls is sent
+        # back as several messages, one per call, so there is no one message to open: it
+        # is not replayed then. What it said is still kept, for the log.
+        replay = len(calls) <= 1
+        reasoning: list[Reasoning] = []
+        for block in message.content:
+            if block.type == "thinking":
+                reasoning.append(
+                    Reasoning(
+                        type="reasoning",
+                        model=self._name,
+                        text=block.thinking,
+                        block=(
+                            {
+                                "type": "thinking",
+                                "thinking": block.thinking,
+                                "signature": block.signature,
+                            }
+                            if replay
+                            else {}
+                        ),
+                    )
+                )
+            elif block.type == "redacted_thinking":
+                # Nothing readable was given, but the provider's block still goes back.
+                reasoning.append(
+                    Reasoning(
+                        type="reasoning",
+                        model=self._name,
+                        text="",
+                        block={"type": "redacted_thinking", "data": block.data} if replay else {},
+                    )
+                )
         yield RoundDone(
-            [
-                ModelCall(block.id, block.name, json.dumps(block.input))
-                for block in message.content
-                if block.type == "tool_use"
-            ],
+            [ModelCall(block.id, block.name, json.dumps(block.input)) for block in calls],
             _anthropic_usage(message),
+            reasoning,
         )
 
 
@@ -729,7 +833,8 @@ def _mark_far_back(messages: list[MessageParam]) -> None:
     """Put the second cache mark on the block `_FAR_BACK` blocks before the end, if any.
 
     A result that loads tools (references to them, not text) is passed over for the block
-    before it: a mark on one has not been tried with the provider.
+    before it: a mark on one has not been tried with the provider. Thinking is passed over
+    too: it takes no mark, and one there is refused.
     """
     blocks = [
         block
@@ -737,6 +842,8 @@ def _mark_far_back(messages: list[MessageParam]) -> None:
         for block in message["content"]
     ]
     for block in reversed(blocks[:-_FAR_BACK]):
+        if block.get("type") in ("thinking", "redacted_thinking"):
+            continue
         if not isinstance(block.get("content"), list):
             block["cache_control"] = {"type": "ephemeral"}
             return
@@ -756,7 +863,9 @@ def _anthropic_usage(message: object) -> Usage | None:
     )
 
 
-def to_messages(items: Sequence[Item], tools: Collection[str] = ()) -> list[MessageParam]:
+def to_messages(
+    items: Sequence[Item], tools: Collection[str] = (), model: str | None = None
+) -> list[MessageParam]:
     """Translate the history into Messages API form.
 
     Neighbouring items of one side are joined into one message, which is what the API
@@ -765,10 +874,21 @@ def to_messages(items: Sequence[Item], tools: Collection[str] = ()) -> list[Mess
 
     A search's result becomes a reference to each tool it loads, of those in `tools`
     (the request's): a reference to any other is refused.
+
+    Reasoning opens the assistant message that follows it, and is kept only for the
+    model that produced it: thinking sent back to another model is refused. One that
+    arrives before a user-side item is dropped, as it cannot be attached to one.
     """
     messages: list[dict[str, object]] = []
     searches: set[str] = set()
+    thinking: list[dict[str, object]] = []
     for item in items:
+        if is_reasoning(item):
+            if item["model"] == model and item["block"]:
+                # A copy: the request is marked for the cache in place, and the mark must
+                # never be written into the history, which is sent again and again.
+                thinking.append({**item["block"]})
+            continue
         role: str
         block: dict[str, object]
         if "role" in item:
@@ -787,12 +907,25 @@ def to_messages(items: Sequence[Item], tools: Collection[str] = ()) -> list[Mess
                 "input": _input(item["arguments"]),
             }
         else:
+            # Reasoning was taken above, so what is left here is a call's result.
+            result = cast("CallResult", item)
             role = "user"
             block = {
                 "type": "tool_result",
-                "tool_use_id": item["call_id"],
-                "content": _result(item, searches, tools),
+                "tool_use_id": result["call_id"],
+                "content": _result(result, searches, tools),
             }
+        if role == "assistant":
+            if messages and messages[-1]["role"] == role:
+                content = cast("list[dict[str, object]]", messages[-1]["content"])
+                content[0:0] = thinking
+                content.append(block)
+            else:
+                messages.append({"role": role, "content": [*thinking, block]})
+            thinking.clear()
+            continue
+        # A user-side item cannot carry thinking, so a buffered one is dropped.
+        thinking.clear()
         if messages and messages[-1]["role"] == role:
             cast("list[dict[str, object]]", messages[-1]["content"]).append(block)
         else:
@@ -864,7 +997,7 @@ class _SubQModel:
         # The instructions are the request's first message, the history follows whole.
         messages: list[ChatCompletionMessageParam] = [
             {"role": "system", "content": instructions},
-            *to_chat_messages(items),
+            *to_chat_messages(items, self._name),
         ]
         if structured is None:
             stream = await self._llm.stream_completion(
@@ -899,6 +1032,7 @@ class _SubQModel:
         calls: dict[int, _PartialCall] = {}
         usage: Usage | None = None
         finish: str | None = None
+        thoughts: list[str] = []
         # Leaving this block closes the connection, which is what stops the model when
         # the reply is cut off while it is busy with something else.
         async with stream:
@@ -909,6 +1043,10 @@ class _SubQModel:
                     continue  # the last chunk, which carries only the usage
                 choice = chunk.choices[0]
                 delta = choice.delta
+                # Reasoning arrives apart from the answer, and is never read as part of
+                # the reply. It is kept for the round's end.
+                if reasoned := getattr(delta, "reasoning", None):
+                    thoughts.append(reasoned)
                 if delta.content:
                     yield TextDelta(delta.content)
                 for piece in delta.tool_calls or ():
@@ -929,6 +1067,13 @@ class _SubQModel:
             raise RuntimeError("the model stopped before finishing")
         if finish == "content_filter":
             raise RuntimeError("the model declined to answer")
+        # Chat Completions has no reasoning input field, so there is no block to send
+        # back: only what was reasoned is kept.
+        reasoning = (
+            [Reasoning(type="reasoning", model=self._name, text="".join(thoughts), block={})]
+            if thoughts
+            else []
+        )
         yield RoundDone(
             [
                 ModelCall(call.id, call.name, call.arguments)
@@ -936,6 +1081,7 @@ class _SubQModel:
                 if call.id and call.name
             ],
             usage,
+            reasoning,
         )
 
 
@@ -948,12 +1094,15 @@ class _PartialCall:
     arguments: str = ""
 
 
-def to_chat_messages(items: Sequence[Item]) -> list[ChatCompletionMessageParam]:
+def to_chat_messages(items: Sequence[Item], model: str) -> list[ChatCompletionMessageParam]:
     """Translate the history into Chat Completions form.
 
     Calls that come together become one assistant message carrying all of them, as the
     API wants each tool result to follow the message that asked for it. A note of ours
     is a system message, wherever it falls in the history.
+
+    Reasoning is left out: this API has no field to send it back in, so it is never
+    replayed, whatever model produced it.
     """
     messages: list[ChatCompletionMessageParam] = []
     calls: list[ChatCompletionMessageFunctionToolCallParam] = []
@@ -964,6 +1113,8 @@ def to_chat_messages(items: Sequence[Item]) -> list[ChatCompletionMessageParam]:
             calls.clear()
 
     for item in items:
+        if is_reasoning(item):
+            continue
         if "role" in item:
             flush()
             if item["role"] == "developer":
@@ -981,12 +1132,14 @@ def to_chat_messages(items: Sequence[Item]) -> list[ChatCompletionMessageParam]:
                 }
             )
         else:
+            # Reasoning was skipped above, so what is left here is a call's result.
+            result = cast("CallResult", item)
             flush()
             messages.append(
                 {
                     "role": "tool",
-                    "tool_call_id": item["call_id"],
-                    "content": item["output"] or _NO_OUTPUT,
+                    "tool_call_id": result["call_id"],
+                    "content": result["output"] or _NO_OUTPUT,
                 }
             )
     flush()

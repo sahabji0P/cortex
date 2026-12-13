@@ -343,10 +343,14 @@ def added_reply(items: Sequence[Item], calls: Sequence[ToolCall], at: datetime) 
             added.append(Added(item, at, source="gem"))
         elif item["type"] == "function_call":
             added.append(Added(item, at, shown=shown(by_id[item["call_id"]]), source="gem"))
-        else:
+        elif item["type"] == "function_call_output":
             mark = by_id[item["call_id"]].mark
             source: Source = "placeholder" if mark == "placeholder" else "tool"
             added.append(Added(item, at, mark=mark, source=source))
+        else:
+            # Reasoning has no call: it is the gem's own, and whoever keeps the history
+            # decides whether to remember it (a reply never does).
+            added.append(Added(item, at, source="gem"))
     return added
 
 
