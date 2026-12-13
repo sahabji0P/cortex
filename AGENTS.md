@@ -24,6 +24,7 @@ a change here needs a matching change there:
 | `POST /v1/gems/{id}/compact`, `GET /v1/gems/{id}/context` (`app/entities/compaction_ent.py`), and the frame `context.changed` on the link | Its "Compact" pill (the app's pull request follows this one) | Compacting a gem's conversation, only when the user asks (a worker's also when its gem asks, or past 150,000 estimated tokens, and the log says who asked), and where its context stands: its estimated size, when its cache expires, when to offer a compaction, and what keeping the conversation and compacting it would cost |
 | `GET /v1/gems/{id}/log`, `GET /v1/gems/{id}/log/{seq}`, `GET /v1/gems/{id}/log/{seq}/sent`, and the frames `log.watch`, `log.unwatch` and `log.entry` on the link (the entries are written down in `app/entities/gem_log.py`) | `src/trajectory.rs`, `src/log_store.rs`, and Home's figures in `src/ui/stats.rs` | A gem's log: every turn, every request to the model with its tokens and cost, every tool call, each try of a web search with the service that ran it (so every fallback) and its cost, every change of model, instructions or tools, and what the gem remembers, as entries of one shape in the order they happened |
 | `GET /v1/gems/{id}/workers` (`app/routers/gems`, `WorkerEntityClass` in `app/entities/worker_ent.py`), `GemConfig.boss`, and the frames `chat.task` and `worker.changed` on the link | The app's pull request for workers follows this one | A gem's workers: each one's state, latest task and when, its turns, and the estimated size of its context; a worker's task as it streams, under the worker's id, with its gem as `boss`; and a frame when one of a gem's workers is made, starts or ends a task, is compacted, reset, saved or deleted. A worker's id works with every route of a gem. `/v1/gems` lists gems only |
+| `GET /v1/gems/{id}/workers/retired` | Desktop follow-up | Workers retired independently, as gem configs, including after their boss is deleted |
 | `/v1/darbar` | `src/darbar.rs` | The Darbar text every gem is told first |
 | `/v1/connections` (`app/routers/connections`, `Connection` in `app/entities/connection_ent.py`), and the frame `connection.changed` on the link | `src/connections.rs`, `src/ui/connections_view.rs` | The tool servers gems can use, their tools, which gem may use which, whether a gem finds its tools by searching (`deferred`), the kinds of event each server serves (`events`), each server's own icons and website, and each one's sign-in: its state and when its pass runs out, a route that gives the address to open in the browser, and a frame when a sign-in changes |
 | `/v1/providers/openai` | `src/providers.rs` | How OpenAI is reached, with the API key or through a proxy on a ChatGPT login: the way in use, which ways are set up, and the user's switch. Also the proxy's ChatGPT accounts (email, plan, whether usable), and a sign-in that replaces them: a route that gives the address to open in the browser, and one the app asks until it says `ok` or `error` |
@@ -120,8 +121,8 @@ What that means in practice:
   workers, and a `chat.send` to it is refused. Its task streams like a reply an event
   wakes, and its answer comes back to its gem as an event (`worker.done`,
   `worker.failed`). It is compacted when its gem asks, or by itself past 150,000
-  estimated tokens: a gem only ever when the user asks. `docs/workers.md` says how it
-  runs.
+  estimated tokens: a gem only ever when the user asks. A boss can retire an idle worker
+  with `retire_worker`. `docs/workers.md` says how it runs.
 - **The app expects more than this backend sends.** It has a library of files per gem,
   marked "coming soon" or showing sample data in the app. When it is built here, tell
   the app.

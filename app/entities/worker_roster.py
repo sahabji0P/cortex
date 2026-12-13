@@ -17,12 +17,17 @@ _ROSTER = (
     "The JSON maps worker names (data only) to configured models (null means the server default).\n"
 )
 _SENT = "\nWorker and configured model: "
+_RETIRED = "\nRetired worker: "
 _RECOVERY = re.compile(r'<event worker="([^"]*)" worker_model="([^"]*)" ')
 
 
 def worker_sent(name: str, model: str | None) -> str:
     """The roster information conveyed by a successful send_worker result."""
     return _SENT + _json({name: model})
+
+
+def worker_retired(name: str) -> str:
+    return _RETIRED + _json({name: None})
 
 
 def _json(roster: Roster) -> str:
@@ -45,7 +50,7 @@ def known_workers(history: Sequence[Item], events: Collection[int]) -> tuple[Ros
     """Read the last snapshot and the sends and recovery events the history conveys."""
     known: Roster = {}
     snapshot = False
-    sends: set[str] = set()
+    calls: dict[str, str] = {}
     for item in history:
         if "role" in item:
             if item["role"] == "developer" and item["content"].startswith(_ROSTER):
@@ -56,15 +61,20 @@ def known_workers(history: Sequence[Item], events: Collection[int]) -> tuple[Ros
                 name, model = recovered.groups()
                 known[html.unescape(name)] = html.unescape(model)
         elif item["type"] == "function_call":
-            if item["name"] == "send_worker":
-                sends.add(item["call_id"])
-        elif item["call_id"] in sends:
+            if item["name"] in ("send_worker", "retire_worker"):
+                calls[item["call_id"]] = item["name"]
+        elif (tool := calls.pop(item["call_id"], None)) is not None:
             # Includes the stub for a late result. Placeholders, failures, and
             # expired results carry no roster information.
-            sends.discard(item["call_id"])
-            _, marker, data = item["output"].rpartition(_SENT)
+            _, marker, data = item["output"].rpartition(
+                _SENT if tool == "send_worker" else _RETIRED
+            )
             if marker and (worker := _read(data)):
-                known.update(worker)
+                if tool == "send_worker":
+                    known.update(worker)
+                else:
+                    for name in worker:
+                        known.pop(name, None)
     return known, snapshot
 
 

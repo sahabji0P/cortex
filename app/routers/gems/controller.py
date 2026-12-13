@@ -52,6 +52,14 @@ async def list_workers(
     return await service.list_workers(gem_id)
 
 
+@router.get("/{gem_id}/workers/retired")
+async def list_retired_workers(
+    gem_id: str, service: GemsServiceRegistry.V1
+) -> list[GemsModels.V1.Output.Gem]:
+    """Workers deleted on their own, by retirement or by the user, most recent first."""
+    return await service.list_retired_workers(gem_id)
+
+
 @router.get("/{gem_id}/chat")
 async def get_chat(gem_id: str, service: GemsServiceRegistry.V1) -> GemsModels.V1.Output.Chat:
     """The gem's conversation so far, calls included, oldest first, for showing on screen."""

@@ -72,14 +72,20 @@ from app.core.times import ago, lasted
 from app.entities.compaction import WORKER_COMPACT_OVER, Compacted
 from app.entities.conversation_ent import ConversationEntityClass, Settled, Stored
 from app.entities.conversation_store import ConversationStoreClass, LogEntry
-from app.entities.gem_ent import GemConfig, GemEntityClass, GemModelName
+from app.entities.gem_ent import GemConfig, GemEntityClass, GemModelName, name_key
 from app.entities.gem_event import EVENT_TEXT_LIMIT, EventSink, GemEvent
 from app.entities.gem_log import CompactedBy
 from app.entities.history import Added
 from app.entities.model import MODELS, Item, ToolSpec
 from app.entities.model_recovery import ModelFallback
 from app.entities.tools import Tool
-from app.entities.worker_roster import RosterNote, known_workers, roster_note, worker_sent
+from app.entities.worker_roster import (
+    RosterNote,
+    known_workers,
+    roster_note,
+    worker_retired,
+    worker_sent,
+)
 from app.entities.written_ent import Progress
 
 __all__ = [
@@ -352,6 +358,24 @@ _STOP_WORKER = ToolSpec(
 )
 
 
+_RETIRE_WORKER = ToolSpec(
+    name="retire_worker",
+    description=(
+        "Retire one of your idle workers. Its history is kept for the user and its name "
+        "is free for a new worker. Retirement cannot be undone."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "worker": {"type": "string", "description": "Your worker's name or id."},
+            "reason": {"type": "string", "description": "Why you are retiring the worker."},
+        },
+        "required": ["worker", "reason"],
+        "additionalProperties": False,
+    },
+)
+
+
 class WorkerEntityClass:
     """Send gems' workers their tasks, stop them, and tell each boss what came of them."""
 
@@ -420,6 +444,9 @@ class WorkerEntityClass:
         async def stop_worker(arguments: str) -> str:
             return await self._stop(gem, _arguments(arguments))
 
+        async def retire_worker(arguments: str) -> str:
+            return await self._retire(gem, _arguments(arguments))
+
         async def workers(arguments: str) -> str:
             return _listed(await self.list_for(str(gem.id)))
 
@@ -435,6 +462,11 @@ class WorkerEntityClass:
             ),
             Tool(
                 _STOP_WORKER, stop_worker, shown=lambda arguments: f"Stopping {_named(arguments)}"
+            ),
+            Tool(
+                _RETIRE_WORKER,
+                retire_worker,
+                shown=lambda arguments: f"Retiring {_named(arguments)}",
             ),
             Tool(_WORKERS, workers, shown=lambda arguments: "Looking at its workers"),
             Tool(
@@ -722,21 +754,40 @@ class WorkerEntityClass:
         await running.over.wait()
         return f"Stopped {worker.name}. What it did so far stays with it."
 
+    async def _retire(self, boss: GemConfig, given: dict[str, Any]) -> str:
+        reason = given.get("reason")
+        if set(given) != {"worker", "reason"} or not isinstance(reason, str) or not reason.strip():
+            raise ValueError("Give only a worker name or id and a nonblank reason")
+        key = str(boss.id)
+        async with self._gems.lock(key):
+            if not await self._gems.is_gem(key):
+                return "No worker was retired: you have been deleted."
+            worker = await self._named(boss, given)
+            worker_key = str(worker.id)
+            kept = self._conversations.find(worker_key)
+            if worker_key in self._working or (kept is not None and kept.writer is not None):
+                return f"{worker.name} is busy. Wait until it is idle before retiring it."
+            await self._gems.delete_worker_locked(worker)
+        return f"Retired {worker.name}. Its history is kept for the user." + worker_retired(
+            worker.name
+        )
+
     async def _named(self, boss: GemConfig, given: dict[str, Any]) -> GemConfig:
         """The worker a call names, among the boss's. Raises, with words the gem can act on."""
         name = given.get("worker")
         if not isinstance(name, str) or not name.strip():
             raise ValueError("Name the worker, in `worker`")
-        worker = await self._gems.worker_named(str(boss.id), name)
-        if worker is None:
-            # Or its id, as `workers` lists it.
-            worker = next(
-                (w for w in await self._gems.workers_of(str(boss.id)) if str(w.id) == name.strip()),
-                None,
-            )
-        if worker is None:
+        key = name_key(name)
+        matches = [
+            worker
+            for worker in await self._gems.workers_of(str(boss.id))
+            if key in (name_key(worker.name), str(worker.id))
+        ]
+        if not matches:
             raise ValueError(f"You have no worker called {name.strip()!r}")
-        return worker
+        if len(matches) > 1:
+            raise ValueError("That matches two workers. Use a unique name or id from workers().")
+        return matches[0]
 
     async def _activity(self, boss: GemConfig, given: dict[str, Any]) -> str:
         """What the worker a `worker_activity` call names is doing, or did last.

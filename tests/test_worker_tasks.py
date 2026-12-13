@@ -406,6 +406,7 @@ async def test_a_worker_uses_its_bosss_connections_and_has_no_tools_for_workers(
         "cancel_tool_call",
         "send_worker",
         "stop_worker",
+        "retire_worker",
         "workers",
         "worker_activity",
     ]
@@ -439,6 +440,7 @@ async def test_a_worker_has_no_calls_and_a_gem_in_a_call_is_offered_its_tools_fo
         "cancel_tool_call",
         "send_worker",
         "stop_worker",
+        "retire_worker",
         "workers",
         "worker_activity",
     ]
@@ -973,3 +975,118 @@ async def test_a_call_reads_worker_changes_on_turns_and_shares_roster_with_chat(
         await call.close()
 
     assert _rosters(await _ask(world)) == [{"reader": "6 Luna"}, {"reviewer": "6 Luna"}]
+
+
+def _retire_worker(worker: str) -> list[Any]:
+    call = _Item(
+        type="function_call",
+        call_id="call_retire",
+        name="retire_worker",
+        arguments=json.dumps({"worker": worker, "reason": "Train research finished"}),
+    )
+    return [_starts(call), _completed(call)]
+
+
+async def test_retire_in_chat_keeps_the_old_workers_history_and_reuses_its_name() -> None:
+    world = await _world(
+        boss=[
+            _send_worker("Find trains."),
+            _said("Asked."),
+            _said("Got it."),
+            _retire_worker("READER"),
+            _said("Retired."),
+            _said("Okay."),
+            _send_worker("Find buses.", "call_bus"),
+            _said("Asked again."),
+            _said("Got it again."),
+        ],
+        worker=[_said("The 9:10."), _said("The 10:10 bus.")],
+    )
+    boss = str(world.boss.id)
+    await _ask(world)
+    await _until(lambda: len(world.boss_model.requests) == 3)
+    old = await world.worker()
+    await _quiet(world, world.boss.id, old.id)
+    old_log = await world.log(old.id)
+    old_chat = await world.conversations.messages(str(old.id))
+    changed: list[tuple[str, str]] = []
+
+    async def listener(gem: str, worker: str) -> None:
+        changed.append((gem, worker))
+
+    world.workers.listen(listener)
+    await _ask(world, "Retire reader")
+    await _until(lambda: changed == [(boss, str(old.id))])
+    assert await world.gems.workers_of(boss) == []
+    retired = await world.gems.get(str(old.id), or_deleted=True)
+    assert retired.deleted_at is not None
+    assert retired.model == old.model
+    assert await world.log(old.id) == old_log
+    assert await world.conversations.messages(str(old.id)) == old_chat
+    assert old_chat[-1].text == "The 9:10."
+    log = await world.log(world.boss.id)
+    [started] = [
+        entry
+        for entry in log
+        if entry["kind"] == "tool.called" and entry["item"]["call_id"] == "call_retire"
+    ]
+    assert json.loads(started["item"]["arguments"])["reason"] == "Train research finished"
+    assert [e["name"] for e in log if e["kind"] == "event.came"] == ["worker.done"]
+    assert len(world.boss_model.requests) == 5
+    assert _rosters(await _ask(world)) == []
+
+    await _ask(world, "Find buses")
+    await _until(lambda: len(world.boss_model.requests) == 9)
+    new = await world.worker()
+    await _quiet(world, world.boss.id, new.id)
+    assert new.id != old.id and new.name == old.name
+
+
+async def test_retire_in_a_call_by_id_updates_the_roster_without_an_extra_note() -> None:
+    world = await _world(boss=[_said("In chat.")], worker=[])
+    worker = await world.gems.create_worker(world.boss, "reader")
+    model = _Model(_retire_worker(str(worker.id)), _spoken("Retired."))
+    voice = _Voice(model, _Search())
+    calls = CallEntityClass(
+        gems=world.gems,
+        darbar=DarbarEntityClass(world.adapter),
+        voice=cast("Any", voice),
+        conversations=world.conversations,
+        workers=world.workers,
+    )
+    call = await calls.open(str(world.boss.id))
+    try:
+        f = voice.calls[-1]
+        f.stt.say("Retire reader")
+        await _read_until(f.conversation, "assistant.done")
+        assert _rosters(model.requests[0]) == [{"reader": "6 Luna"}]
+        assert _rosters(model.requests[1]) == [{"reader": "6 Luna"}]
+        assert await world.gems.workers_of(str(world.boss.id)) == []
+    finally:
+        await call.close()
+    assert _rosters(await _ask(world)) == [{"reader": "6 Luna"}]
+
+
+async def test_retirement_refuses_worker_held_by_user_compaction() -> None:
+    gate = asyncio.Event()
+    world = await _world(
+        boss=[_send_worker("Find trains."), _said("Asked."), _said("Got it.")],
+        worker=[_said("The 9:10.")],
+        compaction=([gate, *_summary()],),
+    )
+    await _ask(world)
+    await _until(lambda: len(world.boss_model.requests) == 3)
+    worker = await world.worker()
+    await _quiet(world, world.boss.id, worker.id)
+    key = str(worker.id)
+    compacting = asyncio.create_task(world.compactions.compact(key))
+    try:
+        await _until(lambda: world.conversations.find(key) is not None)
+        result = await world.tools().run(
+            "retire_worker", '{"worker":"reader","reason":"Finished"}', show=print
+        )
+        assert "is busy" in result
+        assert (await world.gems.get(key)).deleted_at is None
+    finally:
+        gate.set()
+        await asyncio.wait_for(compacting, 2)

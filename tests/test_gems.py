@@ -860,6 +860,7 @@ def test_the_routes_are_the_ones_a_client_expects() -> None:
         ("GET", "/v1/gems/{gem_id}/log/{seq}/sent", None),
         # Its workers, each with what it does now.
         ("GET", "/v1/gems/{gem_id}/workers", None),
+        ("GET", "/v1/gems/{gem_id}/workers/retired", None),
         ("PATCH", "/v1/gems/{gem_id}", None),
         ("DELETE", "/v1/gems/{gem_id}", 204),
     }
