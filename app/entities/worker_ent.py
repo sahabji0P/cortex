@@ -59,7 +59,7 @@ import asyncio
 import contextlib
 import json
 import logging
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Literal, Protocol, cast
@@ -70,14 +70,16 @@ from pydantic import ValidationError
 from app.core.errors import ConflictError, NotFoundError
 from app.core.times import ago, lasted
 from app.entities.compaction import WORKER_COMPACT_OVER, Compacted
-from app.entities.conversation_ent import ConversationEntityClass, Settled
+from app.entities.conversation_ent import ConversationEntityClass, Settled, Stored
 from app.entities.conversation_store import ConversationStoreClass, LogEntry
 from app.entities.gem_ent import GemConfig, GemEntityClass, GemModelName
 from app.entities.gem_event import EVENT_TEXT_LIMIT, EventSink, GemEvent
 from app.entities.gem_log import CompactedBy
-from app.entities.model import MODELS, ToolSpec
+from app.entities.history import Added
+from app.entities.model import MODELS, Item, ToolSpec
 from app.entities.model_recovery import ModelFallback
 from app.entities.tools import Tool
+from app.entities.worker_roster import RosterNote, known_workers, roster_note, worker_sent
 from app.entities.written_ent import Progress
 
 __all__ = [
@@ -442,6 +444,42 @@ class WorkerEntityClass:
             ),
         ]
 
+    def roster_for(self, boss: ObjectId, stored: Stored) -> RosterNote:
+        """Read live worker configs when the boss is about to make a request."""
+        compacted = stored.compacted
+        # The sent view preserves event items. A user message that looks like an
+        # event cannot establish what the backend delivered. Keep the original
+        # objects alive so their identities cannot be reused.
+        events = {
+            id(entry.item): entry.item
+            for entry in stored.entries
+            if isinstance(entry.delivers, int)
+        }
+        summarized = compacted is not None and bool(
+            known_workers(
+                [
+                    entry.item
+                    for entry in stored.entries
+                    if entry.seq is not None and entry.seq < compacted.through
+                ],
+                events.keys(),
+            )[0]
+        )
+
+        async def note(history: Sequence[Item], added: Sequence[Added]) -> Added | None:
+            current = {
+                worker.name: worker.model for worker in await self._gems.workers_of(str(boss))
+            }
+            return roster_note(
+                current,
+                history,
+                events.keys() | {id(one.item) for one in added if one.source == "event"},
+                after_compaction=compacted is not None,
+                summarized_workers=summarized,
+            )
+
+        return note
+
     async def list_for(self, boss_id: str, *, deleted: bool = False) -> list[WorkerState]:
         """The gem's workers, the newest first, each as it stands now.
 
@@ -534,7 +572,10 @@ class WorkerEntityClass:
             sent=lambda turn: self._sent(boss, worker, text, call_id, context, turn),
         )
         self._chore(self._work(running, task))
-        return f"Sent to {worker.name}.{switched} Its answer comes back to you as an event."
+        return (
+            f"Sent to {worker.name}.{switched} Its answer comes back to you as an event."
+            + worker_sent(worker.name, worker.model)
+        )
 
     def _sent(
         self,

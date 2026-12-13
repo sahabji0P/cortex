@@ -190,7 +190,10 @@ async def test_a_task_makes_its_worker_runs_at_once_and_its_answer_is_told_to_it
 
     result = await world.send("reader", "Find the train times.")
 
-    assert result == "Sent to reader. Its answer comes back to you as an event."
+    assert result == (
+        'Sent to reader. Its answer comes back to you as an event.\n'
+        'Worker and configured model: {"reader":"Opus 5.5"}'
+    )
     [worker] = await world.gems.workers_of(str(world.boss.id))
     await _until(lambda: len(world.turns) == 1)
     task = world.turns[0].task

@@ -322,6 +322,9 @@ class CallEntityClass:
                     connected=connected,
                     record=record,
                     time_told=TimeTold(time_zone),
+                    roster=(
+                        None if self._workers is None else self._workers.roster_for(gem_id, stored)
+                    ),
                 )
             except BaseException:
                 # It did not open after all: the log does not leave it open.

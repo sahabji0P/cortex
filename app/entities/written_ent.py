@@ -57,6 +57,7 @@ from app.entities.loop import CUT_MARK, Reply, RoundInput, ToolCall, run_reply
 from app.entities.model import Item, Model
 from app.entities.model_recovery import ModelPlan
 from app.entities.tools import Toolbox
+from app.entities.worker_roster import RosterNote
 
 __all__ = ["STOPPED", "CallSeen", "Progress", "WrittenConversation", "WrittenEvent"]
 
@@ -181,6 +182,7 @@ class WrittenConversation:
         last_mode: Mode = "chat",
         record: Recording | None = None,
         time_told: TimeTold | None = None,
+        roster: RosterNote | None = None,
     ) -> None:
         # `model` has to be told of exactly the tools in `tools`, and `instructions` are
         # the whole instructions, with what the model needs already in them. `late` holds
@@ -202,6 +204,7 @@ class WrittenConversation:
         # The user's time zone and when the time was last given, for the line that gives
         # it before a message (see `history.py`). Left out, no such line is written.
         self._time = time_told
+        self._roster = roster
         # After a call, a line says the conversation is written from here on. It is
         # stored with the first item that follows it (see `history.py`).
         for added in mode_line("chat", last_mode):
@@ -355,6 +358,8 @@ class WrittenConversation:
 
     async def _produce(self, reply: Reply, out: asyncio.Queue[_Handed], turn: TurnRecord) -> None:
         try:
+            if self._roster is not None and (note := await self._roster(self._history, ())):
+                self._add(note)
             await run_reply(
                 reply,
                 self._model,

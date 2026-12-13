@@ -442,6 +442,11 @@ class ChatEntityClass:
             late=late,
             record=made.plan.record,
             time_told=TimeTold(time_zone, history.last_time),
+            roster=(
+                self._workers.roster_for(gem.id, history)
+                if self._workers is not None and gem.boss is None
+                else None
+            ),
         )
         turn.begin(conversation)
         ended, failure = await _read(

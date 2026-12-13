@@ -66,6 +66,7 @@ from app.entities.pending_events import PendingEvent, PendingEvents, told_events
 from app.entities.providers_ent import DEFAULT_FALLBACKS, ProviderEntityClass
 from app.entities.tools import Tool, Toolbox, gem_toolbox
 from app.entities.voice_speech import Clock, Playback, Speech, Standby
+from app.entities.worker_roster import RosterNote
 
 __all__ = ["VoiceConversation", "VoiceEntityClass", "VoiceEvent", "VoiceLine"]
 
@@ -162,6 +163,7 @@ class VoiceConversation:
         clock: Clock = time.monotonic,
         record: Recording | None = None,
         time_told: TimeTold | None = None,
+        roster: RosterNote | None = None,
     ) -> None:
         # `record` is where what happens in the call is written down (see `gem_log.py`).
         # Left out, nothing is. `time_told` holds the user's time zone, for the line that
@@ -181,6 +183,7 @@ class VoiceConversation:
         # sent it (see `cold_start.py`). Left out, it is sent `history` as it is.
         self._stt = stt
         self._tts = tts
+        self._roster = roster
         self._clock = clock
         self._playback = Playback(clock)
         # Everything the model sees, oldest first. It only ever grows at the end, and
@@ -538,6 +541,8 @@ class VoiceConversation:
         reply = _Reply(speech, turn, brings_results=brings_results)
         self._reply = reply
         try:
+            if self._roster is not None and (note := await self._roster(self._history, self.added)):
+                self._add(note)
             await run_reply(
                 reply,
                 self._model,
@@ -700,6 +705,7 @@ class VoiceLine:
         connected: Sequence[Tool] = (),
         record: Recording | None = None,
         time_told: TimeTold | None = None,
+        roster: RosterNote | None = None,
     ) -> VoiceConversation:
         """Start listening. The conversation owns the line from here, and the caller owns it.
 
@@ -727,6 +733,7 @@ class VoiceLine:
             connected=connected,
             record=record,
             time_told=time_told,
+            roster=roster,
         )
 
     async def close(self) -> None:
