@@ -32,6 +32,7 @@ Things that came up while planning. One line each, as a reminder. Started 2026-1
 - No two gems have one name, whatever its case; a deleted gem's name is free. Asked by the owner 2026-12-03.
 - Web search is one tool, `web_search`, on every model. OpenAI models: OpenAI's own search, Parallel if it fails. Claude models: Parallel. Built 2026-11-30.
 - SubQ Savant 1.4 is a third model provider, over its Chat Completions API (OpenAI-compatible). Built 2026-12-13.
+- Vercel AI Gateway is a fourth model provider, over its Chat Completions API (OpenAI-compatible): Gemini 3.6 Flash, Kimi K2.5, DeepSeek V4 Pro. Built 2026-12-13.
 - Reasoning is kept and passed back within a reply, only to the model that made it; a model change drops it. Built 2026-12-13.
 - A gem is defined by a GemConfig: in the database, treated like a config file.
 - No cap on tool rounds in one reply. No fuse either: watch first, build if it loops.
