@@ -49,6 +49,13 @@ writing, after its tools to watch with:
   round cannot make the same worker twice or pass the four.
 - **`stop_worker(worker)`** stops one. Its result says it stopped, once its task's turn
   is stored. Nothing else tells the boss.
+- **`retire_worker(worker, reason)`** soft deletes an idle worker owned by the gem making
+  the call. The gem gives its name or id and a nonblank reason. The tool refuses to
+  retire a worker during a task or compaction and lets the work finish. The reason is
+  kept in the boss's tool arguments. The tool returns the result to the boss
+  and sends `worker.changed` to the app. Retirement creates no event or wake.
+  The worker's config, chat, log and cost stay readable under its original id, and
+  its name is free for a new worker.
 - **`workers()`** lists them, a line each: its name, id and model, `idle`, `working` or `compacting`, the first line
   of its latest task, the size of its context in tokens (the estimate
   [`GET /context`](chat-contract.md#get-v1gemsgem_idcontext) gives), and how long ago
@@ -75,11 +82,11 @@ names or models. A deletion can leave an empty roster. The note contains only wo
 names and configured models. A blank model uses the server default. The note stays
 in the boss's history, outside the instructions. Cache expiry alone adds no note.
 
-Successful `send_worker` results include the name and configured model. The existing
-historical credit recovery event can include the saved model. Cortex uses
-results and events already in the request's history when deciding if a roster note
-is needed. Worker config edits wait for the next turn. They create no event and
-wake no gem.
+Successful `send_worker` results include the name and configured model, and
+successful `retire_worker` results remove the name from the known roster. The
+historical credit recovery event can include the saved model. Cortex uses results
+and events already in the request's history when deciding if a roster note is needed.
+Worker config edits wait for the next turn. They create no event and wake no gem.
 
 | `send_worker` model | New worker | Existing idle worker |
 | --- | --- | --- |
@@ -176,11 +183,12 @@ other way still leaves its calls running, as before.
   and the boss's `deleted_at`, and listed by its boss's `/workers` still. Deleting a
   worker that is working stops its task, which is written down as cut. A worker deleted
   on its own leaves its boss's list, even once the boss is deleted, and its name is free:
-  the boss's next task under it makes a new worker.
-- **A delete and `send_worker` take turns.** A delete holds the boss's lock (the one
-  above; a worker's delete holds its boss's), and `send_worker` holds it from its check
-  of the boss until its task is counted as working. A task sent just before the delete
-  is cut by it, and its worker, new or not, is deleted with the boss. A boss's reply
+  the boss's next task under it makes a new worker. The app can list independently
+  deleted workers through the [retired workers route](chat-contract.md#workers).
+- **Deletion, retirement and dispatch take turns.** They share the boss's lock.
+  `send_worker` holds it from its check of the boss until its task is counted as
+  working. Compaction takes the same lock to claim the worker's conversation. Deleting
+  a boss cuts tasks already sent and deletes the workers carrying them out. A boss's reply
   that runs on after the delete sends no task: `send_worker` answers that it was
   deleted.
 - **A restart.** A task runs in the backend's memory, so a restart loses it. At startup
