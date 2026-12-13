@@ -8,21 +8,23 @@ tokens of the model that runs it too.
 
 Every price is in US dollars for a million tokens. They were read, on the date in
 `PRICED`, from each provider's public price page: OpenAI's standard prices at
-https://developers.openai.com/api/docs/pricing, and Anthropic's at
-https://platform.claude.com/docs/en/about-claude/pricing. A model with no price here,
-or a request no price here covers, has no cost: it is shown as unknown, never as
-nothing.
+https://developers.openai.com/api/docs/pricing, Anthropic's at
+https://platform.claude.com/docs/en/about-claude/pricing, and SubQ's at
+https://docs.subq.ai/using-the-api/models/ (its cached input is a tenth of its input).
+A model with no price here, or a request no price here covers, has no cost: it is shown
+as unknown, never as nothing.
 
-Writing to a cache is charged, by both. Anthropic's price is the one for a 5-minute
-cache, which is all the backend asks for. OpenAI's is the one for its default 30-minute
-cache: its guide to prompt caching, at
+Writing to a cache is charged, by OpenAI and Anthropic; SubQ reports no cache writes, and
+has no price for one. Anthropic's price is the one for a 5-minute cache, which is all the
+backend asks for. OpenAI's is the one for its default 30-minute cache: its guide to
+prompt caching, at
 https://developers.openai.com/api/docs/guides/prompt-caching, says that from GPT-5.6 on
 a write costs 1.25 times the input price, the same as the page's "30m write".
 
 Some models charge a whole request at higher prices once it is long: OpenAI's above
 272K input tokens, Anthropic's Haiku 5.5 above 100,000. Every token sent counts towards
 that, a cache's included. Sonnet 5.5 and Opus 5.5 keep one price up to their whole
-window.
+window. SubQ charges the same at any prompt length.
 
 A web search's prices are for a thousand searches, read on the same date: OpenAI's
 built-in `web_search` tool from the "Tools" section of OpenAI's page, and Parallel's
@@ -34,10 +36,6 @@ charged as the tokens of the model that ran it, at that model's prices.
 What a cost leaves out: tax, discounts, and anything a provider charges for beyond
 tokens and searches. A request made through the ChatGPT proxy is costed as one made with
 the API key: it is the same API.
-
-SubQ's prices are not published in its documentation (its pages show them as
-placeholders), so no SubQ model has a price here and every SubQ cost is unknown. Adding
-them is one entry each, when the real rates are known.
 
 To change a price, change it here and move `PRICED` on. A cost already worked out keeps
 the date it was worked out with.
@@ -51,10 +49,11 @@ from app.entities.model import ModelName, Usage
 __all__ = ["PRICED", "cost", "search_cost"]
 
 # The day these prices were read.
-PRICED = "2026-11-30"
+PRICED = "2026-12-13"
 
 _OPENAI = "https://developers.openai.com/api/docs/pricing"
 _ANTHROPIC = "https://platform.claude.com/docs/en/about-claude/pricing"
+_SUBQ = "https://docs.subq.ai/using-the-api/models/"
 _PARALLEL = "https://docs.parallel.ai/getting-started/pricing"
 
 
@@ -110,6 +109,8 @@ _PRICES: dict[ModelName, _Price] = {
     ),
     "Sonnet 5.5": _price(_ANTHROPIC, ("2", "0.10", "2.50", "10")),
     "Opus 5.5": _price(_ANTHROPIC, ("4", "0.20", "5", "20")),
+    # No cache-write price: SubQ reports no cache writes, and publishes no price for them.
+    "Savant 1.4": _price(_SUBQ, ("0.10", "0.01", None, "0.50")),
 }
 
 _MILLION = Decimal(1_000_000)
