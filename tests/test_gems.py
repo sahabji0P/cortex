@@ -877,6 +877,16 @@ async def test_a_gem_cannot_be_given_a_thinking_level_there_is_not() -> None:
     assert (await gems.get(str(made.id))).thinking is None
 
 
+async def test_the_routes_carry_a_gems_thinking_level_and_take_null_to_clear_it() -> None:
+    service = GemsServiceV1Class(_gems()[0])
+
+    made = await service.create_gem(GemsModels.V1.Input.CreateGem(name="Gem Two", thinking="high"))
+    assert made.thinking == "high"
+
+    patch = GemsModels.V1.Input.UpdateGem.model_validate({"thinking": None})
+    assert (await service.update_gem(made.id, patch)).thinking is None
+
+
 def _service() -> GemsServiceV1Class:
     return GemsServiceV1Class(_gems()[0])
 
