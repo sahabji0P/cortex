@@ -2,6 +2,7 @@ from collections.abc import Iterable
 from types import MappingProxyType
 from typing import Literal
 
+from anthropic import APIConnectionError as AnthropicConnectionError
 from anthropic import AsyncAnthropic, Omit, omit
 from anthropic.lib.streaming import AsyncMessageStreamManager
 from anthropic.types import (
@@ -20,6 +21,7 @@ from app.config import settings
 # Re-exported so callers can type a conversation without importing the SDK themselves.
 __all__ = [
     "AnthropicAdapterClass",
+    "AnthropicConnectionError",
     "MessageParam",
     "Omit",
     "OutputConfigParam",

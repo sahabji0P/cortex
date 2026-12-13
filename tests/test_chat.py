@@ -471,7 +471,9 @@ class _Chat(SimpleNamespace):
             conversations=conversations,
             openai=parts.get("openai", cast("Any", self.llm)),
             anthropic=parts.get("anthropic", cast("Any", _NoKey())),
+            subq=parts.get("subq", cast("Any", _NoKey())),
             search=parts.get("search", self.search),
+            providers=parts.get("providers"),
         )
         return _Chat(**{**vars(self), "conversations": conversations, "chat": chat})
 
@@ -495,6 +497,7 @@ async def _chat(*rounds: list[Any], search: Any = None, **gem: Any) -> _Chat:
         conversations=conversations,
         openai=cast("Any", llm),
         anthropic=cast("Any", _NoKey()),
+        subq=cast("Any", _NoKey()),
         search=search,
     )
     made = await gems.create(

@@ -38,6 +38,7 @@ config ← core ← adapters ← entities ← routers ← main
 | --- | --- |
 | `openai_adp.py` | OpenAI, with the API key or through the proxy |
 | `anthropic_adp.py` | Anthropic's Claude API |
+| `subq_adp.py` | SubQ, through its OpenAI-compatible Chat Completions API |
 | `cartesia_stt_adp.py` | Cartesia speech-to-text, which also detects turns, and the base both Cartesia adapters build their client from |
 | `cartesia_tts_adp.py` | Cartesia text-to-speech, with each word's timing |
 | `parallel_adp.py` | Parallel web search |
@@ -50,6 +51,7 @@ config ← core ← adapters ← entities ← routers ← main
 | File | What it holds |
 | --- | --- |
 | `loop.py` | the loop that makes one reply, on any surface, and the hooks a record of it uses |
+| `model_recovery.py` | the ordered model attempts for a reply round or structured compaction |
 | `voice_ent.py` | a call's conversation: the cascade, interruption, and when a late result is told |
 | `voice_speech.py` | speaking a reply, working out how much of it was heard, and timing the words the app shows |
 | `written_ent.py` | a conversation in writing: one message in, its reply streamed out |
@@ -65,7 +67,7 @@ config ← core ← adapters ← entities ← routers ← main
 | `compaction.py` | what there is to compact, the summary request's instructions, ask and schema, how the summary is written from what the model wrote, the items as they are sent with a compaction in force (its summary, then what came after it), the estimated size of a request, and what keeping and compacting would cost |
 | `compaction_ent.py` | compacting a gem's conversation when the user asks (a worker's also before a task), and where its context stands |
 | `gem_log.py` | everything that happens with a gem, numbered and written down as it happens |
-| `model.py` | either provider's model behind one interface, and the list of models |
+| `model.py` | every provider's model behind one interface, and the list of models |
 | `prices.py` | what a model request cost, from its tokens, and what a web search cost, from its searches (and for OpenAI's own, its tokens) |
 | `providers_ent.py` | how OpenAI is reached (the API key or the proxy), and the proxy's account |
 | `instructions.py` | what the model is told, in layers |
@@ -102,6 +104,11 @@ moment.
   at a time; or a reply with no new message, written from the history as it stands.
 
 The history holds what was delivered, by the rules below, on any surface.
+
+The loop takes the next round's history once, then passes it to the shared
+[model fallback](models.md#fallback-models) path. Compaction uses the same path with
+its JSON schema. Tools run only after an attempt completes.
+
 
 ## One conversation
 
@@ -235,6 +242,9 @@ writing.
 a message sent, before a reply to the one before has got through are one more user
 message after it, and the next reply answers both. The rule is one, for a call and for
 writing, in [`history.py`](../app/entities/history.py).
+
+**A boss gets its worker roster in a history note.** It joins just before the first
+request of a turn that needs it. See [Workers](workers.md#the-model-of-a-worker).
 
 **An event is told as outside data.** The gem is told it as a user message in an event
 tag, which says what the watch caught, which worker answered, or which connection the

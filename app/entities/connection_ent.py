@@ -441,7 +441,7 @@ def _kept(key: str, listed: Sequence[McpTool]) -> tuple[list[ConnectionTool], in
 
 # What a provider takes as the name of one of a tool's arguments.
 _ARGUMENT_NAME = re.compile(r"[A-Za-z0-9_.-]{1,64}")
-# What neither provider takes at the top of a tool's schema.
+# What no provider takes at the top of a tool's schema.
 _NOT_AT_THE_TOP = ("anyOf", "oneOf", "allOf", "enum", "not")
 
 

@@ -20,6 +20,15 @@ class ProvidersServiceV1Class:
         # Tests hand in their own. The app uses the one the registry made at startup.
         self.providers = EntitiesRegistry.Providers if providers is None else providers
 
+    def get_fallbacks(self) -> ProvidersModels.V1.Fallbacks:
+        return ProvidersModels.V1.Fallbacks(models=list(self.providers.fallback_models))
+
+    async def set_fallbacks(
+        self, payload: ProvidersModels.V1.Fallbacks
+    ) -> ProvidersModels.V1.Fallbacks:
+        models = await self.providers.set_fallbacks(payload.models)
+        return ProvidersModels.V1.Fallbacks(models=list(models))
+
     @staticmethod
     def _route_out(route: OpenAIRoute) -> ProvidersModels.V1.Output.OpenAIRoute:
         return ProvidersModels.V1.Output.OpenAIRoute(

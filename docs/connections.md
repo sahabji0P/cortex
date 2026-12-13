@@ -171,17 +171,18 @@ definition lands at the end of the context, where the search was:
 
 The search is an ordinary call and result in the one history, known by its name,
 `tool_search` (no connection's tool can have it: theirs have `__`). Only the translation
-for OpenAI turns it into that provider's search items. So the history works on either
+for OpenAI turns it into that provider's search items. So the history works on every
 provider, and a loaded tool stays loaded for the rest of the conversation.
 
 - **The cache holds.** The request's tools and instructions are identical from first to
-  last. On both providers each request after a search read the whole of the request
-  before it from the cache.
+  last (SubQ has no deferred loading: it is declared every tool from the start). On
+  OpenAI and Anthropic each request after a search read the whole of the request before
+  it from the cache.
 - **The cost** is one extra model round before a tool's first use. In a call that is a
   wait before the first word.
 - **Turning `deferred` on or off** applies from the next reply or call, like any change
   to a connection. A conversation that called a connection's tools before it was
-  deferred is still accepted by both providers, with no search before those calls.
+  deferred is still accepted by every provider, with no search before those calls.
 - A tool a search loaded and that is no longer offered stays declared, deferred, as not
   available: a reference to a tool that is not declared is refused.
 

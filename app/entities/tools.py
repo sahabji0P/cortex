@@ -253,7 +253,7 @@ def gem_toolbox(
     return Toolbox(tools)
 
 
-# What either provider takes as a tool's name. A call of anything else in the history
+# What every provider takes as a tool's name. A call of anything else in the history
 # was never of a tool, and cannot be declared.
 _TOOL_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 

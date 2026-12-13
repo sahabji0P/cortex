@@ -27,6 +27,7 @@ from app.entities.model import Item
 from app.entities.pending_events import PendingEvents
 from app.entities.tools import Tool
 from app.entities.voice_ent import VoiceConversation
+from app.entities.worker_roster import RosterNote
 from tests.test_chat import _docdb, _kept, _NoKey, _said
 from tests.test_voice_conversation import (
     _DELAY,
@@ -112,6 +113,7 @@ class _Line:
         connected: Sequence[Tool] = (),
         record: Recording | None = None,
         time_told: TimeTold | None = None,
+        roster: RosterNote | None = None,
     ) -> VoiceConversation:
         voice = self._voice
         stt, tts = _STT(), _TTS()
@@ -131,6 +133,7 @@ class _Line:
             connected=connected,
             record=record,
             time_told=time_told,
+            roster=roster,
             clock=voice.clock,
         )
         voice.calls.append(
@@ -209,6 +212,7 @@ async def _world(*rounds: list[Any], search: _Search | None = None, **gem: Any) 
         conversations=conversations,
         openai=cast("Any", llm),
         anthropic=cast("Any", _NoKey()),
+        subq=cast("Any", _NoKey()),
         search=cast("Any", search),
     )
     voice = _Voice(llm, search)

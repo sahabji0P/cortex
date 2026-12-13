@@ -34,6 +34,13 @@ def test_every_model_on_offer_has_a_price(model: ModelName, price: str) -> None:
     assert cost(model, usage) == Decimal(price)
 
 
+def test_subqs_cached_input_is_a_tenth_of_its_input() -> None:
+    usage = Usage(input=1000, cache_read=10_000, cache_write=0, output=500)
+
+    # 1,000 at $0.10, 10,000 at $0.01 and 500 at $0.50, each for a million.
+    assert cost("Savant 1.4", usage) == Decimal("0.00045")
+
+
 def test_thinking_is_part_of_the_output_and_not_charged_twice() -> None:
     quiet = Usage(input=0, cache_read=0, cache_write=0, output=100)
     thought = Usage(input=0, cache_read=0, cache_write=0, output=100, thinking=60)

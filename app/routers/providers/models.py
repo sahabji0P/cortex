@@ -3,10 +3,14 @@ from typing import Literal
 from pydantic import BaseModel
 
 from app.adapters.openai_adp import OpenAIVia
+from app.entities.providers_ent import FallbackModels
 
 
 class ProvidersModels:
     class V1:
+        class Fallbacks(BaseModel):
+            models: FallbackModels
+
         class Input:
             class SetOpenAIRoute(BaseModel):
                 via: OpenAIVia

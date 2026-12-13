@@ -2,22 +2,22 @@
 when that way is not set up. And the proxy's ChatGPT account, changed by a sign-in."""
 
 import asyncio
-from typing import TYPE_CHECKING, cast
+from typing import cast
 
 import httpx
 import pytest
+from fastapi import FastAPI
 
 from app.adapters.cliproxy_adp import CLIProxyAdapterClass, CLIProxyError, ProxyLogin
+from app.adapters.docdb_adp import DocDBAdapterClass
 from app.adapters.openai_adp import OpenAIAdapterClass
 from app.core.errors import ConflictError
 from app.entities import providers_ent
-from app.entities.providers_ent import OpenAIRoute, OpenAIRouteSetting, ProviderEntityClass
+from app.entities.providers_ent import OpenAIRoute, ProviderEntityClass
+from app.routers.providers.controller import router
 from app.routers.providers.models import ProvidersModels
-from app.routers.providers.service import ProvidersServiceV1Class
-from tests.test_darbar import _DocDBFake
-
-if TYPE_CHECKING:
-    from app.adapters.docdb_adp import DocDBAdapterClass
+from app.routers.providers.service import ProvidersServiceV1Class, get_providers_service_v1
+from tests.test_chat import _docdb
 
 
 def _login(name: str, modified: str, *, plan: str = "free", active: bool = True) -> ProxyLogin:
@@ -57,10 +57,10 @@ class _ProxyFake:
 
 
 def _providers(
-    docdb: _DocDBFake, openai: OpenAIAdapterClass, proxy: _ProxyFake | None = None
+    docdb: DocDBAdapterClass, openai: OpenAIAdapterClass, proxy: _ProxyFake | None = None
 ) -> ProviderEntityClass:
     return ProviderEntityClass(
-        cast("DocDBAdapterClass", docdb),
+        docdb,
         openai,
         cast("CLIProxyAdapterClass", proxy or _ProxyFake(configured=False)),
     )
@@ -77,7 +77,7 @@ async def _openai(monkeypatch: pytest.MonkeyPatch, *, api: bool, proxy: bool) ->
 
 
 async def test_the_choice_is_kept_and_put_back_at_startup(monkeypatch: pytest.MonkeyPatch) -> None:
-    docdb = _DocDBFake(OpenAIRouteSetting)
+    docdb = _docdb()[1]
     openai = await _openai(monkeypatch, api=True, proxy=True)
     providers = _providers(docdb, openai)
     assert await providers.openai_route() == OpenAIRoute(
@@ -100,7 +100,7 @@ async def test_the_choice_is_kept_and_put_back_at_startup(monkeypatch: pytest.Mo
 
 
 async def test_a_way_not_set_up_is_refused_with_409(monkeypatch: pytest.MonkeyPatch) -> None:
-    docdb = _DocDBFake(OpenAIRouteSetting)
+    docdb = _docdb()[1]
     openai = await _openai(monkeypatch, api=True, proxy=False)
     service = ProvidersServiceV1Class(_providers(docdb, openai))
 
@@ -108,7 +108,7 @@ async def test_a_way_not_set_up_is_refused_with_409(monkeypatch: pytest.MonkeyPa
         await service.set_openai(ProvidersModels.V1.Input.SetOpenAIRoute(via="proxy"))
     assert refused.value.status_code == 409
     assert "OPENAI_PROXY_URL" in refused.value.message
-    assert docdb.documents == {}
+    assert await docdb.get(providers_ent.OpenAIRouteSetting, filters={"id": "openai"}) is None
     assert await service.get_openai() == ProvidersModels.V1.Output.OpenAIRoute(
         via="api", api=True, proxy=False, manageable=False, accounts=None
     )
@@ -124,9 +124,7 @@ async def test_a_finished_sign_in_replaces_the_proxys_other_accounts(
 ) -> None:
     monkeypatch.setattr(providers_ent, "_SIGN_IN_ASK_SECONDS", 0.01)
     proxy = _ProxyFake(_login("old", "t1", plan="team", active=False), _login("kept", "t1"))
-    providers = _providers(
-        _DocDBFake(OpenAIRouteSetting), await _openai(monkeypatch, api=True, proxy=True), proxy
-    )
+    providers = _providers(_docdb()[1], await _openai(monkeypatch, api=True, proxy=True), proxy)
     service = ProvidersServiceV1Class(providers)
 
     shown = await service.get_openai()
@@ -156,9 +154,7 @@ async def test_a_failed_sign_in_removes_nothing_and_a_silent_proxy_keeps_the_cho
 ) -> None:
     monkeypatch.setattr(providers_ent, "_SIGN_IN_ASK_SECONDS", 0.01)
     proxy = _ProxyFake(_login("kept", "t1"))
-    providers = _providers(
-        _DocDBFake(OpenAIRouteSetting), await _openai(monkeypatch, api=True, proxy=True), proxy
-    )
+    providers = _providers(_docdb()[1], await _openai(monkeypatch, api=True, proxy=True), proxy)
 
     _, state = await providers.start_sign_in()
     proxy.status = ("error", "the sign-in was refused")
@@ -188,3 +184,34 @@ async def test_an_answer_that_is_not_the_management_api_is_an_error_not_a_crash(
         with pytest.raises(CLIProxyError, match="could not be read"):
             await ask
     await adapter.close()
+
+
+async def test_fallbacks_are_validated_ordered_and_restored(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    docdb = _docdb()[1]
+    openai = await _openai(monkeypatch, api=True, proxy=False)
+    providers = _providers(docdb, openai)
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_providers_service_v1] = lambda: ProvidersServiceV1Class(providers)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        path = "/v1/providers/fallbacks"
+        assert (await client.get(path)).json() == {"models": ["Savant 1.4", "6 Luna"]}
+        for models in [["6 Luna", "6 Luna"], ["unknown"], ["6 Luna", "6.1 Sol", "Savant 1.4"]]:
+            assert (await client.put(path, json={"models": models})).status_code == 422
+
+        chosen = {"models": ["6.1 Sol", "Savant 1.4"]}
+        assert (await client.put(path, json=chosen)).json() == chosen
+        assert (await client.get(path)).json() == chosen
+        restored = _providers(docdb, openai)
+        await restored.restore()
+        assert list(restored.fallback_models) == chosen["models"]
+
+        assert (await client.put(path, json={"models": []})).json() == {"models": []}
+        await restored.restore()
+        assert restored.fallback_models == ()
+        assert openai.via == "api"
+    await openai.close()

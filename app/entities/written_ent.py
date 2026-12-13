@@ -55,7 +55,9 @@ from app.entities.history import (
 from app.entities.late_results import LateResults
 from app.entities.loop import CUT_MARK, Reply, RoundInput, ToolCall, run_reply
 from app.entities.model import Item, Model
+from app.entities.model_recovery import ModelPlan
 from app.entities.tools import Toolbox
+from app.entities.worker_roster import RosterNote
 
 __all__ = ["STOPPED", "CallSeen", "Progress", "WrittenConversation", "WrittenEvent"]
 
@@ -172,14 +174,15 @@ class WrittenConversation:
     def __init__(
         self,
         *,
-        model: Model,
+        model: Model | ModelPlan,
         tools: Toolbox,
-        instructions: str,
+        instructions: str = "",
         late: LateResults,
         history: Sequence[Item] = (),
         last_mode: Mode = "chat",
         record: Recording | None = None,
         time_told: TimeTold | None = None,
+        roster: RosterNote | None = None,
     ) -> None:
         # `model` has to be told of exactly the tools in `tools`, and `instructions` are
         # the whole instructions, with what the model needs already in them. `late` holds
@@ -201,6 +204,7 @@ class WrittenConversation:
         # The user's time zone and when the time was last given, for the line that gives
         # it before a message (see `history.py`). Left out, no such line is written.
         self._time = time_told
+        self._roster = roster
         # After a call, a line says the conversation is written from here on. It is
         # stored with the first item that follows it (see `history.py`).
         for added in mode_line("chat", last_mode):
@@ -260,10 +264,10 @@ class WrittenConversation:
                 self._add(time_line(self._time.zone, at))
                 self._time = TimeTold(self._time.zone, at)
         # A reply with no message is written to tell a late result, or an event.
-        if text is None:
-            turn = self._record.turn(woken_by, cause)
-        elif by == "boss":
+        if by == "boss":
             turn = self._record.turn("boss", cause, number=number)
+        elif text is None:
+            turn = self._record.turn(woken_by, cause)
         else:
             turn = self._record.turn("user")
         if text is not None:
@@ -354,6 +358,8 @@ class WrittenConversation:
 
     async def _produce(self, reply: Reply, out: asyncio.Queue[_Handed], turn: TurnRecord) -> None:
         try:
+            if self._roster is not None and (note := await self._roster(self._history, ())):
+                self._add(note)
             await run_reply(
                 reply,
                 self._model,

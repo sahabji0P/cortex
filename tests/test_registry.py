@@ -28,7 +28,7 @@ class _Adapter:
     def __init__(self) -> None:
         self.DocDB = _Indexed()
         self.OpenAI = SimpleNamespace(configured=False, is_set_up=lambda via: False)
-        for name in ("Cache", "Mcp", "CLIProxy", "Anthropic", "Parallel"):
+        for name in ("Cache", "Mcp", "CLIProxy", "Anthropic", "SubQ", "Parallel"):
             setattr(self, name, SimpleNamespace(configured=False))
         self.CartesiaSTT = self.CartesiaTTS = SimpleNamespace()
 

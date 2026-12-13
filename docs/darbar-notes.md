@@ -28,8 +28,10 @@ Things that came up while planning. One line each, as a reminder. Started 2026-1
 - It goes both ways: a gem can call or message you.
 - Call and chat are a medium between any two: you and a gem, or gem and gem.
 - One agentic loop for call, chat and workers. Only the config differs.
+- Global model fallbacks, saved in order. Defaults: Savant 1.4, then 6 Luna through CLIProxy. See models.md.
 - No two gems have one name, whatever its case; a deleted gem's name is free. Asked by the owner 2026-12-03.
 - Web search is one tool, `web_search`, on every model. OpenAI models: OpenAI's own search, Parallel if it fails. Claude models: Parallel. Built 2026-11-30.
+- SubQ Savant 1.4 is a third model provider, over its Chat Completions API (OpenAI-compatible). Built 2026-12-13.
 - A gem is defined by a GemConfig: in the database, treated like a config file.
 - No cap on tool rounds in one reply. No fuse either: watch first, build if it loops.
 - Before a wait, the gem says a few words first. Same in chat as in a call.
@@ -154,8 +156,9 @@ Things that came up while planning. One line each, as a reminder. Started 2026-1
 - The boss sees only the answer, as an event. The user sees everything.
 - At most 4 of a gem's workers work at once.
 - Built: send_worker, stop_worker, the answer as an event, the workers route, worker.changed.
+- Built: a boss gets changes to its worker roster in a history note as its next turn starts.
 - Built: compact for a task, a worker compacted by itself past 150,000 tokens (`by` auto), workers(), worker_activity(), context_tokens.
-- Built: send_worker's `model`. `same` (the gem's), or a model's name, for a new worker only. A worker's model is fixed for its gem: another model is another worker. No fallback: a wrong name, or a model with no key, is refused.
+- Built: a gem can switch an idle worker’s model with send_worker. See workers.md.
 
 ### Watches: not ruled yet (the owner's to decide)
 

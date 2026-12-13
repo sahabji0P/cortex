@@ -190,7 +190,10 @@ async def test_a_task_makes_its_worker_runs_at_once_and_its_answer_is_told_to_it
 
     result = await world.send("reader", "Find the train times.")
 
-    assert result == "Sent to reader. Its answer comes back to you as an event."
+    assert result == (
+        'Sent to reader. Its answer comes back to you as an event.\n'
+        'Worker and configured model: {"reader":"Opus 5.5"}'
+    )
     [worker] = await world.gems.workers_of(str(world.boss.id))
     await _until(lambda: len(world.turns) == 1)
     task = world.turns[0].task
@@ -253,7 +256,7 @@ async def test_a_new_worker_is_made_with_the_model_its_task_names_or_its_bosss()
     assert [turn.task.worker.model for turn in world.turns] == ["Haiku 5.5", "Opus 5.5"]
 
 
-async def test_a_worker_keeps_its_model_and_a_task_that_names_another_is_refused() -> None:
+async def test_same_keeps_the_saved_model_and_an_explicit_switch_persists() -> None:
     world = await _world()
     await world.send("reader", model="Haiku 5.5")
     await _until(lambda: len(world.turns) == 1)
@@ -271,15 +274,22 @@ async def test_a_worker_keeps_its_model_and_a_task_that_names_another_is_refused
     world.turns[2].end(Worked("done", "Found.", 11))
     await _until(lambda: len(world.sink.events) == 3)
 
-    result = await world.send("reader", model="Sonnet 5.5")
-
-    assert result == (
-        "reader works with Haiku 5.5, and that cannot be changed here: send it with "
-        "`same`, or use a new name for a worker with Sonnet 5.5"
-    )
+    original = world.turns[0].task.worker
+    world.workers.check_models_with(lambda name: "no key" if name == "Sonnet 5.5" else None)
+    assert "unchanged" in await world.send("reader", model="Sonnet 5.5")
+    assert (await world.gems.get(str(original.id))).model == "Haiku 5.5"
     assert len(world.turns) == 3
-    reader = await world.gems.worker_named(str(world.boss.id), "reader")
-    assert reader is not None and reader.model == "Haiku 5.5"
+    world.workers.check_models_with(lambda name: None)
+    result = await world.send("reader", model="Sonnet 5.5")
+    assert "Switched from Haiku 5.5 to Sonnet 5.5" in result
+    await _until(lambda: len(world.turns) == 4)
+    assert world.turns[-1].task.worker.id == original.id
+    assert (await world.gems.get(str(original.id))).model == "Sonnet 5.5"
+    world.turns[-1].end(Worked("done", "Found.", 12))
+    await _until(lambda: len(world.sink.events) == 4)
+    await world.send("reader")
+    await _until(lambda: len(world.turns) == 5)
+    assert world.turns[-1].task.worker.model == "Sonnet 5.5"
 
 
 async def test_no_worker_is_made_with_a_model_that_cannot_be_used() -> None:
@@ -303,6 +313,10 @@ async def test_a_task_can_name_every_model_and_all_its_arguments_are_required() 
 
     properties = cast("dict[str, dict[str, Any]]", send.spec.parameters["properties"])
     assert properties["model"]["enum"] == ["same", *(m.name for m in MODELS)]
+    # A model's name does not say its provider, so the description does: a model asked
+    # to switch a worker to SubQ has said no SubQ model was offered, listing Savant 1.4.
+    description = properties["model"]["description"]
+    assert all(f"{info.provider}'s" in description for info in MODELS)
     # A strict tool's every argument is required.
     assert send.spec.strict
     assert send.spec.parameters["required"] == list(properties)

@@ -1,6 +1,6 @@
 # Models and providers
 
-Which models a gem can answer with, how the two providers differ, how OpenAI can be
+Which models a gem can answer with, how the providers differ, how OpenAI can be
 reached through a ChatGPT login, and how a request's cost is worked out.
 
 ## The models
@@ -16,6 +16,7 @@ A conversation is always held with its gem's model. A gem that names none gets
 | `Haiku 5.5` | Anthropic | no | `ANTHROPIC_API_KEY` |
 | `Sonnet 5.5` | Anthropic | as little as it allows | `ANTHROPIC_API_KEY` |
 | `Opus 5.5` | Anthropic | a little: it cannot be turned off | `ANTHROPIC_API_KEY` |
+| `Savant 1.4` | SubQ | always: it cannot be turned off | `SUBQ_API_KEY` |
 
 `GET /v1/voice/models` lists them, one object each: `name` (what to send), `provider`,
 `label` (what to show), `available` (its key is set), `default` (used when none is
@@ -29,18 +30,24 @@ every reply. Opus 5.5 has the same limit and is offered anyway, for comparing.
 The Anthropic models are reached through the Claude API directly, with a key from
 platform.claude.com, never through a cloud provider.
 
+The SubQ model is reached through SubQ's OpenAI-compatible API at `api.subq.ai`, with a
+key from docs.subq.ai.
+
 The models are in [`app/entities/model.py`](../app/entities/model.py), and each
 provider's SDK is called only from its adapter
 ([`openai_adp.py`](../app/adapters/openai_adp.py),
-[`anthropic_adp.py`](../app/adapters/anthropic_adp.py)).
+[`anthropic_adp.py`](../app/adapters/anthropic_adp.py),
+[`subq_adp.py`](../app/adapters/subq_adp.py)).
 
-## One history, two providers
+## One history, three providers
 
 A conversation keeps one history, and only the last step differs. OpenAI's Responses API
 is sent it as it stands. For Anthropic's Messages API it is translated on every request
 into alternating user and assistant messages
-([the spec](voice-spec.md#the-same-history-for-either-provider) has the table). Nothing
-is stored at the provider.
+([the spec](voice-spec.md#the-same-history-for-either-provider) has the table). SubQ's
+Chat Completions API takes messages too: calls that came together go in one assistant
+message, each result follows as a tool message, and our notes are system messages.
+Nothing is stored at the provider.
 
 These things differ on an Anthropic model:
 
@@ -56,6 +63,17 @@ These things differ on an Anthropic model:
   reply of the model's own.
 - **Caching is asked for on every request** (see [Caching](#caching)).
 - **Two searches made in one round** are sent back as two rounds, one after the other.
+
+These things differ on a SubQ model:
+
+- **It always reasons**, at `low` effort for a reply and `high` when it is asked to think a
+  little (while a search has no result). The reasoning is billed as output and shares
+  the ceiling with the answer, but it is never read as part of the reply.
+- **No tool is deferred.** Chat Completions has no way to load a tool into the middle of
+  a request, so every tool is declared at the start, deferred ones included. A search
+  still works: what it finds is already callable.
+- **A search is always Parallel's**: this API has no built-in web search.
+- **It is cached by session** (see [Caching](#caching)).
 
 ## Caching
 
@@ -77,9 +95,18 @@ more than input (see [Cost](#cost)).
   has a second mark 18 blocks before its end. A round of up to some 18 calls still reads
   the cache ([measured](voice-spec.md#measured-in-live-runs)). A request shorter than 512
   tokens is not cached.
+- **SubQ caches by itself, for a session.** Every request sends the gem's id as
+  `prompt_cache_key`, so all its turns are one session and a shared start is more likely
+  to be read from the cache. `cached_tokens` says how much was read, and no write is
+  reported. A live check: a prefix of about 8,400 tokens was read (8,320 of it) when the
+  same request was sent ten seconds later, while an immediate repeat read none; a long
+  prefix of about 57,000 tokens was read on its repeat; and a prompt of about 100 tokens
+  read none. So the cache needs a long enough prefix and a moment before it is read.
+  The least size and the lifetime are not published.
 - **How long a cache lasts** is taken to be 5 minutes from its last use on Anthropic
-  (ours ask for no longer) and 30 minutes on OpenAI (its default from GPT-5.6 on; through
-  the proxy it is not known). When a conversation starts cold is the contract's (see
+  (ours ask for no longer), 30 minutes on OpenAI (its default from GPT-5.6 on; through
+  the proxy it is not known), and 30 minutes on SubQ, which does not publish it. When a
+  conversation starts cold is the contract's (see
   [A cold start](chat-contract.md#a-cold-start)).
 - **A compaction reads no cache.** Its summary request is told our instructions, not
   the gem's, so it does not start as the gem's requests do. It is not marked for a cache
@@ -89,14 +116,16 @@ more than input (see [Cost](#cost)).
   the cache again: it is a cold start (see [the contract](chat-contract.md#a-cold-start)).
 - **A summary request is one structured call.** Tool use is off (`tool_choice` none),
   and it writes JSON held to a schema: on Anthropic by `output_config.format`
-  (`json_schema`), on OpenAI by `text.format` (`json_schema`, strict). A refusal raises
-  on both. Anthropic takes a history of tool calls and results with no tools declared,
-  but refuses a search's result that loads a tool not declared (measured on Haiku 5.5
-  and Sonnet 5.5), so it is told of the tools only when the history holds such a
-  result. OpenAI is always told of them: what it takes without them is not measured.
+  (`json_schema`), on OpenAI by `text.format` (`json_schema`, strict), on SubQ by
+  `response_format` (`json_schema`, strict). A refusal raises on all. Anthropic takes a
+  history of tool calls and results with no tools declared, but refuses a search's
+  result that loads a tool not declared (measured on Haiku 5.5 and Sonnet 5.5), so it is
+  told of the tools only when the history holds such a result. OpenAI and SubQ are
+  always told of them: what they take without them is not measured.
 - **A summary has more room than a reply.** On Anthropic a reply may write at most 8,192
   tokens, thinking included, and one that reaches it fails. The summary request may write
-  32,000, which every model a gem can use allows. OpenAI is sent no ceiling.
+  32,000, which every model a gem can use allows. OpenAI is sent no ceiling, and SubQ
+  none for a reply, its own for a summary.
 
 ## OpenAI through a ChatGPT login
 
@@ -135,6 +164,29 @@ No login ever reaches this backend's database or the app. The way in is in
 [`app/entities/providers_ent.py`](../app/entities/providers_ent.py), and the proxy's
 management API in [`app/adapters/cliproxy_adp.py`](../app/adapters/cliproxy_adp.py).
 
+## Fallback models
+
+Cortex starts each model request on the gem's configured model, or its default. If the
+provider still reports a temporary failure or a definite billing refusal after any SDK
+retries, Cortex tries the saved fallback models in order. The default order is Savant
+1.4 on SubQ, then 6 Luna through CLIProxy. Each OpenAI fallback goes through CLIProxy.
+Cortex skips a tier whose route is unconfigured or whose model and route already ran
+for that request. An OpenAI model on the API key and the same model on CLIProxy are
+different routes.
+
+Fallback applies to chat, calls, worker tasks, event turns and structured compaction.
+Each attempt gets the same conversation items and permitted tools, formatted for its
+provider. Earlier tool results stay in the request. The tools themselves run through
+the services chosen when the reply or call was set up.
+
+A validation error, ordinary bad request, cancellation or text handed off for delivery
+ends recovery. Compaction keeps its JSON private until the attempt finishes, so it can
+discard a partial summary and try the next tier. A fallback applies to that request
+only. The gem's configured model and the global OpenAI route are preserved.
+
+Use [the providers API](chat-contract.md#fallback-model-settings) to read or change the
+ordered list. An empty list disables fallback.
+
 ## Web search
 
 A gem searches with one tool, `web_search`, whatever its model. The model is told the
@@ -153,21 +205,24 @@ same tool either way, and what a search returns never names the service behind i
   the gem's log as it ends (`search.ran`, see [Observability](observability.md)): which
   service ran it, how it went, why it failed, and what it cost ([Cost](#cost)), so a
   fallback shows as two.
-- **On an Anthropic model** a search is always Parallel's.
+- **On an Anthropic or SubQ model** a search is always Parallel's.
 - **When it is offered:** on an OpenAI model whenever OpenAI is set up, on an Anthropic
-  model only with `PARALLEL_API_KEY`. A search runs as a tool call of ours either way, so
+  or SubQ model only with `PARALLEL_API_KEY`. A search runs as a tool call of ours either way, so
   it carries on in the background when a reply is cut, like any other.
 
 ## Cost
 
-No provider reports a cost. Both report the tokens they charged for with every reply:
-read in full, read from a cache, written to a cache, and output. The backend works the
-cost out from its own price table, [`app/entities/prices.py`](../app/entities/prices.py),
-which is kept by hand and dated.
+No provider reports a cost. Each reports the tokens it charged for with every reply:
+read in full, read from a cache, written to a cache, and output (SubQ reports no cache
+writes). The backend works the cost out from its own price table,
+[`app/entities/prices.py`](../app/entities/prices.py), which is kept by hand and dated.
 
 - **Unknown is never nothing.** A model with no price has no cost, and a request cut
   while the model was still producing has no token count (it is read from a reply that
   finished). Both are kept as unknown.
+- **SubQ** is $0.10 for input, $0.01 for cached input (a tenth) and $0.50 for output,
+  for a million tokens. It reports no cache writes, and charges the same at any prompt
+  length.
 - **Long requests.** Where a provider charges a long request more (OpenAI above 272K
   tokens sent, Haiku 5.5 above 100,000), the whole request is costed at the higher
   prices.

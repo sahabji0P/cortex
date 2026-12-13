@@ -102,10 +102,12 @@ class EntitiesRegistry:
             conversations=cls.Conversations,
             openai=adapter.OpenAI,
             anthropic=adapter.Anthropic,
+            subq=adapter.SubQ,
             search=adapter.Parallel,
             connections=cls.Connections,
             watches=cls.Watches,
             workers=cls.Workers,
+            providers=cls.Providers,
         )
         # A gem's conversation is compacted as a reply in writing would be sent it. A
         # worker is compacted here before a task, when it is to be.
@@ -122,7 +124,9 @@ class EntitiesRegistry:
             tts=adapter.CartesiaTTS,
             openai=adapter.OpenAI,
             anthropic=adapter.Anthropic,
+            subq=adapter.SubQ,
             search=adapter.Parallel,
+            providers=cls.Providers,
         )
         cls.Call = CallEntityClass(
             gems=cls.Gems,

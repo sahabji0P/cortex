@@ -11,11 +11,8 @@ in writing:
 
 - `send_worker` sends one a task. A name the gem has not used yet makes a new worker,
   with the worker instructions and the gem's model and built-in tools as they are then.
-  `model` names another model for a new worker, which is made with it. `same`, or none,
-  gives a new worker the gem's model. A worker there already keeps the model it has: the
-  gem cannot change it, and a task that names another for it is refused, as the tool's
-  result. So is one that names a model that cannot be used (`check_models_with`: its
-  provider has no key), and no worker is made. A name that is no model is refused too.
+  A named model is saved before dispatch. `same` keeps an existing worker's model
+  or copies the boss's for a new worker. Unknown or unavailable choices are refused.
   The task runs in the background, and the tool's result says so at once. `context`
   says whether the worker carries on from what it did before (`continue`), starts
   again, reset first (`fresh`), or carries on from a summary of it, compacted first
@@ -46,7 +43,8 @@ the worker's turn says the boss's call opened it (see `gem_log.py`).
 
 When a task ends with an answer, its boss is told it as an event, through the sink every
 watch hands its events to (see `events_ent.py`): `worker.done`, with the worker's last
-message. A task that fails is `worker.failed`, with why. A task its boss stopped, or that
+message. A task that fails
+is `worker.failed`, with why. A task its boss stopped, or that
 its boss's reset stopped, is told by no event. One cut by anything else (the worker was
 reset or deleted by the user) is `worker.failed`, with what cut it.
 
@@ -61,7 +59,7 @@ import asyncio
 import contextlib
 import json
 import logging
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Literal, Protocol, cast
@@ -72,13 +70,16 @@ from pydantic import ValidationError
 from app.core.errors import ConflictError, NotFoundError
 from app.core.times import ago, lasted
 from app.entities.compaction import WORKER_COMPACT_OVER, Compacted
-from app.entities.conversation_ent import ConversationEntityClass, Settled
+from app.entities.conversation_ent import ConversationEntityClass, Settled, Stored
 from app.entities.conversation_store import ConversationStoreClass, LogEntry
 from app.entities.gem_ent import GemConfig, GemEntityClass, GemModelName
 from app.entities.gem_event import EVENT_TEXT_LIMIT, EventSink, GemEvent
 from app.entities.gem_log import CompactedBy
-from app.entities.model import MODELS, ToolSpec
+from app.entities.history import Added
+from app.entities.model import MODELS, Item, ToolSpec
+from app.entities.model_recovery import ModelFallback
 from app.entities.tools import Tool
+from app.entities.worker_roster import RosterNote, known_workers, roster_note, worker_sent
 from app.entities.written_ent import Progress
 
 __all__ = [
@@ -123,6 +124,23 @@ _CONTEXTS: tuple[Context, ...] = ("continue", "fresh", "compact")
 _SAME_MODEL = "same"
 _MODELS: tuple[str, ...] = (_SAME_MODEL, *(info.name for info in MODELS))
 
+
+def _providers() -> str:
+    """Which provider each model is from, in the list's order.
+
+    A model's name does not say it: asked to switch a worker to SubQ, a model has said
+    that no SubQ model was offered while listing Savant 1.4 among them.
+    """
+    grouped: dict[str, list[str]] = {}
+    for info in MODELS:
+        grouped.setdefault(info.provider, []).append(info.name)
+    said: list[str] = []
+    for provider, names in grouped.items():
+        joined = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+        said.append(f"{joined} {'is' if len(names) == 1 else 'are'} {provider}'s")
+    return " The provider of each model: " + "; ".join(said) + "."
+
+
 # Told the boss's id and the worker's of each worker made, started, ended, compacted,
 # reset, saved or deleted. It may raise: that is not passed on.
 type Listener = Callable[[str, str], Coroutine[Any, Any, None]]
@@ -160,6 +178,7 @@ class Worked:
     outcome: Literal["done", "cut", "failed"]
     text: str
     turn: int | None
+    recovery: tuple[ModelFallback, ...] = ()
 
 
 class Working(Protocol):
@@ -277,9 +296,10 @@ _SEND_WORKER = ToolSpec(
                 "type": "string",
                 "enum": list(_MODELS),
                 "description": (
-                    "The model a new worker is made with. same: your model. A worker you "
-                    "have already keeps the model it was made with, so send it same: for "
-                    "another model, make a new worker under a new name."
+                    "same keeps an existing worker's model or copies yours for a new worker. "
+                    "Name a model to switch that worker now and for future tasks. Use continue "
+                    "to keep its history, which the new provider will receive. Tell the user "
+                    "when you change a worker's configured model and why." + _providers()
                 ),
             },
         },
@@ -369,7 +389,7 @@ class WorkerEntityClass:
         self._run = run
 
     def check_models_with(self, unusable: CheckModel) -> None:
-        """What says why a new worker cannot be made with a model: chat, which has the keys."""
+        """What says why a worker cannot use a model: chat, which has the keys."""
         self._unusable = unusable
 
     def compact_with(self, compactions: Compactions) -> None:
@@ -423,6 +443,42 @@ class WorkerEntityClass:
                 shown=lambda arguments: f"Looking at {_named(arguments)}",
             ),
         ]
+
+    def roster_for(self, boss: ObjectId, stored: Stored) -> RosterNote:
+        """Read live worker configs when the boss is about to make a request."""
+        compacted = stored.compacted
+        # The sent view preserves event items. A user message that looks like an
+        # event cannot establish what the backend delivered. Keep the original
+        # objects alive so their identities cannot be reused.
+        events = {
+            id(entry.item): entry.item
+            for entry in stored.entries
+            if isinstance(entry.delivers, int)
+        }
+        summarized = compacted is not None and bool(
+            known_workers(
+                [
+                    entry.item
+                    for entry in stored.entries
+                    if entry.seq is not None and entry.seq < compacted.through
+                ],
+                events.keys(),
+            )[0]
+        )
+
+        async def note(history: Sequence[Item], added: Sequence[Added]) -> Added | None:
+            current = {
+                worker.name: worker.model for worker in await self._gems.workers_of(str(boss))
+            }
+            return roster_note(
+                current,
+                history,
+                events.keys() | {id(one.item) for one in added if one.source == "event"},
+                after_compaction=compacted is not None,
+                summarized_workers=summarized,
+            )
+
+        return note
 
     async def list_for(self, boss_id: str, *, deleted: bool = False) -> list[WorkerState]:
         """The gem's workers, the newest first, each as it stands now.
@@ -487,21 +543,21 @@ class WorkerEntityClass:
                     "or stop one"
                 )
             made = worker is None
+            switched = ""
+            why = None if model is None or self._unusable is None else self._unusable(model)
+            if why is not None:
+                if worker is not None:
+                    return f"{why}: choose another model. {worker.name} is unchanged."
+                return f"{why}: name another model, or `{_SAME_MODEL}` for yours"
             if worker is None:
-                why = None if model is None or self._unusable is None else self._unusable(model)
-                if why is not None:
-                    # Said now, not as the first task of a worker that can never begin one.
-                    return f"{why}: name another model, or `{_SAME_MODEL}` for yours"
                 try:
                     worker = await self._gems.create_worker(boss, name, model=model)
                 except (ValidationError, ConflictError) as err:
                     raise ValueError(f"No worker can be called {name.strip()!r}") from err
             elif model is not None and model != worker.model:
-                has = "the default model" if worker.model is None else worker.model
-                return (
-                    f"{worker.name} works with {has}, and that cannot be changed here: send "
-                    f"it with `{_SAME_MODEL}`, or use a new name for a worker with {model}"
-                )
+                previous = worker.model or "the default model"
+                worker = await self._gems.update(str(worker.id), {"model": model})
+                switched = f" Switched from {previous} to {model}."
             since = self._conversations.log.latest(boss.id)
             running = self._working[str(worker.id)] = _Running(key, text, datetime.now(UTC), since)
         if made:
@@ -516,7 +572,10 @@ class WorkerEntityClass:
             sent=lambda turn: self._sent(boss, worker, text, call_id, context, turn),
         )
         self._chore(self._work(running, task))
-        return f"Sent to {worker.name}. Its answer comes back to you as an event."
+        return (
+            f"Sent to {worker.name}.{switched} Its answer comes back to you as an event."
+            + worker_sent(worker.name, worker.model)
+        )
 
     def _sent(
         self,
@@ -607,7 +666,21 @@ class WorkerEntityClass:
             name, data = "worker.failed", worked.text
         else:
             name, data = "worker.failed", running.why or _RESET
-        await self._tell_boss(task.boss.id, task.worker, name, data, worked.turn, running.since)
+        if worked.recovery:
+            attempts = "\n".join(fallback.describe() for fallback in worked.recovery)
+            data = (
+                "Automatic model fallback for this task. The worker's configured model "
+                "is unchanged by fallback. Tell the user about the fallback and task outcome.\n"
+                f"{attempts}\n\nTask outcome: {data}"
+            )
+        await self._tell_boss(
+            task.boss.id,
+            task.worker,
+            name,
+            data,
+            worked.turn,
+            running.since,
+        )
 
     async def _tell_boss(
         self,
@@ -681,7 +754,7 @@ class WorkerEntityClass:
         if not tasks or tasks[-1].turn is None:
             return f"{worker.name} is idle, and has had no task yet."
         turn = tasks[-1].turn
-        said = await self._store.of_turn(worker.id, turn, "user.said")
+        said = await self._brief(worker.id, tasks)
         answer = await self._store.of_turn(worker.id, turn, "gem.said", last=True)
         lines = [f"{worker.name} is idle.", "Its latest task:", _content(said) or "(not kept)"]
         text = _content(answer)
@@ -690,6 +763,23 @@ class WorkerEntityClass:
         else:
             lines.append("It gave no answer.")
         return "\n".join(lines)
+
+    async def _brief(self, worker_id: ObjectId, tasks: list[LogEntry]) -> LogEntry | None:
+        """Find the worker turn linked to the latest task dispatch."""
+        latest = tasks[-1]
+        if latest.turn is None:
+            return None
+        said = await self._store.of_turn(worker_id, latest.turn, "user.said")
+        if said is None and len(tasks) > 1:
+            previous = tasks[-2]
+            call = latest.data.get("cause", {}).get("call_id")
+            if (
+                call
+                and previous.turn is not None
+                and previous.data.get("cause", {}).get("call_id") == call
+            ):
+                return await self._store.of_turn(worker_id, previous.turn, "user.said")
+        return said
 
     async def _tasks(self, worker_id: ObjectId) -> list[LogEntry]:
         """The `turn.opened` of each of the worker's tasks, oldest first."""
@@ -709,7 +799,7 @@ class WorkerEntityClass:
         last = await self._store.last(worker.id)
         task = started_at = ended_at = None
         if opened and (latest := opened[-1]).turn is not None:
-            said = await self._store.of_turn(worker.id, latest.turn, "user.said")
+            said = await self._brief(worker.id, opened)
             task = None if said is None else _content(said)
             started_at = latest.at
             closed = await self._store.of_turn(worker.id, latest.turn, "turn.closed")

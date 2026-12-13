@@ -66,27 +66,40 @@ writing, after its tools to watch with:
 
 ### The model of a worker
 
-A worker's model is picked when it is made, and its boss cannot change it after.
-`send_worker`'s `model` is `same`, or a model's name: any that
-[`GET /v1/voice/models`](chat-contract.md) lists.
+The boss sees the available models and their providers in the tool description.
+It can call `workers()` to see the live list and each worker's status.
 
-| `model` | A new worker | One the boss has already |
+At the next turn in chat or a call, Cortex appends a roster note if the boss needs
+its first snapshot, a refresh after reset or compaction, or an update for changed
+names or models. A deletion can leave an empty roster. The note contains only worker
+names and configured models. A blank model uses the server default. The note stays
+in the boss's history, outside the instructions. Cache expiry alone adds no note.
+
+Successful `send_worker` results include the name and configured model. The existing
+historical credit recovery event can include the saved model. Cortex uses
+results and events already in the request's history when deciding if a roster note
+is needed. Worker config edits wait for the next turn. They create no event and
+wake no gem.
+
+| `send_worker` model | New worker | Existing idle worker |
 | --- | --- | --- |
-| `same` | Is made with its boss's model, as it is then | Is sent the task, with the model it has |
-| Its own model's name | | Is sent the task |
-| Another model's name | Is made with that model | Refused: "reader works with Haiku 5.5, and that cannot be changed here: send it with `same`, or use a new name for a worker with Sonnet 5.5" |
+| `same` | Copies its boss's model | Keeps its saved model |
+| A model name | Starts on that model | Saves that model before the task starts |
 
-- **For another model, the boss makes another worker**, under a new name. A worker is
-  a name and a model: a slip in `model` is a refusal, never a worker quietly moved to
-  another model, with its whole context sent again uncached.
-- **A name that is no model is refused**, as the tool's result, with the names that are.
-  The boss's model is never used in its place: the boss can send again in the same reply.
-- **No worker is made with a model whose provider has no key.** The tool's result says
-  so ("no Anthropic key is set, so Haiku 5.5 cannot be used: name another model, or
-  `same` for yours"). Chat, which holds the keys, says which
-  ([`chat_ent.py`](../app/entities/chat_ent.py), `unusable`).
-- **The user can change it**, as a gem's: through the gem routes, with the worker's id.
-  It then starts cold, as a gem does.
+A switch keeps the worker's id and follows the requested `context`. With `continue`,
+the new provider gets the retained conversation on a cold start. The tool result tells
+the boss what changed. An unknown model, a missing key for a named model, a busy worker
+or a full set of running workers leaves the config alone.
+
+### When a provider fails
+
+A worker uses the same [fallback models](models.md#fallback-models) as a gem. Its
+task, attempts and tool results stay under one turn. The boss gets one event with
+the task's outcome. When Cortex uses a fallback during the task, that event also
+says which provider and model failed and why, which fallbacks were tried, and whether
+an OpenAI attempt went through CLIProxy. It asks the boss to tell the user about
+the fallback and the outcome. Fallback leaves the worker's configured model as it
+was. The boss can choose a configured model with `send_worker`.
 
 ## How a task runs
 
