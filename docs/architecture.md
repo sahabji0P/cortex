@@ -200,17 +200,21 @@ writing.
    [every case](voice-spec.md#tool-calls-under-interruption).
 3. **Nothing the model has been sent is changed afterwards.** Everything joins the
    history the moment it is final, before the request that carries it, so each request
-   starts with the whole of the one before it. The instructions and the tool list stay
-   the same, so a prompt cache stays valid. One consequence: what the model said before
-   a tool call is kept whole once it is sent back with the result, even if the user cut
-   it off part-way. **One exception: a cold start.** Once the provider's cache has
+   starts with the whole of the one before it, except the reasoning replayed within a
+   reply: it lives for that reply only and is pruned when the next starts, which changes
+   what is sent next, never what was sent (see [Reasoning](models.md#reasoning)). The
+   instructions and the tool list stay the same, so a prompt cache stays valid. One
+   consequence: what the model said before a tool call is kept whole once it is sent
+   back with the result, even if the user cut it off part-way. **One exception: a cold
+   start.** Once the provider's cache has
    gone ([when](chat-contract.md#a-cold-start)), everything is sent at full price
    anyway. So then, and
    only then, long tool results that were sent before are sent expired: a fixed line in
    place of their output. Some results are never expired
    ([which](chat-contract.md#a-cold-start)). What is stored never changes, and from
-   that request on each request again starts with the whole of the one before. It is
-   checked for each reply in writing and once when a call starts, and written down as
+   that request on each request again starts with the whole of the one before, except
+   the reasoning of its reply. It is checked for each reply in writing and once when a
+   call starts, and written down as
    `cache.cold` ([`cold_start.py`](../app/entities/cold_start.py), and
    [the contract](chat-contract.md#a-cold-start)).
 4. **When the user asks, everything is sent summed up.** A worker is also summed up when
@@ -224,9 +228,12 @@ writing.
    one line of ours, then only what was remembered after the compaction's request,
    whole. The first request after it starts cold (rule 3). The summary, and in the
    compaction's own request our instructions and the line that closes the conversation,
-   are the only things sent that are not something the gem remembers. What is stored
-   never changes, and each request again starts with the whole of the one before. A
-   compaction is no turn: it is written down from `compaction.started` to
+   are the only things sent from the log that are not something the gem remembers; a
+   model's own reasoning goes back to it within the reply, and is never remembered (see
+   [Reasoning](models.md#reasoning)). What is stored
+   never changes, and each request again starts with the whole of the one before, except
+   the reasoning (rule 3). A compaction is no turn: it is written down from
+   `compaction.started` to
    `compaction.ended`, and its summary as
    `context.compacted`
    ([`compaction.py`](../app/entities/compaction.py), and
