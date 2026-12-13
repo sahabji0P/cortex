@@ -63,6 +63,10 @@ class Settings(BaseSettings):
     # OpenAI's shape, and is reached with the OpenAI SDK.
     subq_api_key: str = ""
 
+    # Vercel AI Gateway: one key for many makers' models (vercel.com/docs/ai-gateway).
+    # Its Chat Completions API speaks OpenAI's shape, and is reached with the OpenAI SDK.
+    vercel_gateway_api_key: str = ""
+
     # Cartesia (speech-to-text and text-to-speech)
     cartesia_api_key: str = ""
 
