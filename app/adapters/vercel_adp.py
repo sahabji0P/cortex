@@ -42,12 +42,15 @@ _BASE_URL = "https://ai-gateway.vercel.sh/v1"
 
 
 class _Types:
-    type AvailableModels = Literal["Gemini 3.6 Flash", "Kimi K2.5", "DeepSeek V4 Pro"]
+    type AvailableModels = Literal[
+        "Gemini 3.6 Flash", "Kimi K2.5", "DeepSeek V4 Pro", "Savant 1.4 (Vercel)"
+    ]
     model_map = MappingProxyType[AvailableModels, str](
         {
             "Gemini 3.6 Flash": "google/gemini-3.6-flash",
             "Kimi K2.5": "moonshotai/kimi-k2.5",
             "DeepSeek V4 Pro": "deepseek/deepseek-v4-pro",
+            "Savant 1.4 (Vercel)": "subquadratic/subq-savant-1.4",
         }
     )
 

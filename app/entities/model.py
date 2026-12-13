@@ -105,7 +105,9 @@ __all__ = [
 type _OpenAIModelName = Literal["6 Luna", "6.1 Terra", "6.1 Sol"]
 type _AnthropicModelName = Literal["Haiku 5.5", "Sonnet 5.5", "Opus 5.5"]
 type _SubQModelName = Literal["Savant 1.4"]
-type _VercelModelName = Literal["Gemini 3.6 Flash", "Kimi K2.5", "DeepSeek V4 Pro"]
+type _VercelModelName = Literal[
+    "Gemini 3.6 Flash", "Kimi K2.5", "DeepSeek V4 Pro", "Savant 1.4 (Vercel)"
+]
 type ModelName = _OpenAIModelName | _AnthropicModelName | _SubQModelName | _VercelModelName
 type Provider = Literal["OpenAI", "Anthropic", "SubQ", "Vercel"]
 type LLM = OpenAIAdapterClass | AnthropicAdapterClass | SubQAdapterClass | VercelAdapterClass
@@ -133,10 +135,18 @@ MODELS: tuple[ModelInfo, ...] = (
     ModelInfo("Gemini 3.6 Flash", "Vercel", "Gemini 3.6 Flash", listed=True),
     ModelInfo("Kimi K2.5", "Vercel", "Kimi K2.5", listed=True),
     ModelInfo("DeepSeek V4 Pro", "Vercel", "DeepSeek V4 Pro", listed=True),
+    # The same model as SubQ's "Savant 1.4", by another way: the gateway serves it too,
+    # and a fallback route is a model and its way, so both can be in the list.
+    ModelInfo("Savant 1.4 (Vercel)", "Vercel", "SubQ Savant 1.4 via Vercel Gateway", listed=True),
 )
 _OPENAI_MODELS: tuple[_OpenAIModelName, ...] = ("6 Luna", "6.1 Terra", "6.1 Sol")
 _SUBQ_MODELS: tuple[_SubQModelName, ...] = ("Savant 1.4",)
-_VERCEL_MODELS: tuple[_VercelModelName, ...] = ("Gemini 3.6 Flash", "Kimi K2.5", "DeepSeek V4 Pro")
+_VERCEL_MODELS: tuple[_VercelModelName, ...] = (
+    "Gemini 3.6 Flash",
+    "Kimi K2.5",
+    "DeepSeek V4 Pro",
+    "Savant 1.4 (Vercel)",
+)
 
 
 def is_openai(name: ModelName) -> TypeIs[_OpenAIModelName]:
@@ -1122,6 +1132,8 @@ _VERCEL_EFFORT: dict[_VercelModelName, tuple[ReasoningEffort, ReasoningEffort]] 
     "Gemini 3.6 Flash": ("minimal", "low"),
     "Kimi K2.5": ("none", "low"),
     "DeepSeek V4 Pro": ("none", "low"),
+    # SubQ's model always reasons, through the gateway too: the least is low.
+    "Savant 1.4 (Vercel)": ("low", "high"),
 }
 
 

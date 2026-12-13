@@ -34,6 +34,7 @@ from app.entities.model import (
     Usage,
     model_for,
     own_instructions,
+    provider_of,
     to_input,
     to_messages,
     tools_declared,
@@ -903,6 +904,13 @@ def test_a_model_needs_the_adapter_of_its_own_provider() -> None:
         model_for(SubQAdapterClass(), "Kimi K2.5", [])
 
 
+def test_the_same_model_by_two_ways_is_two_names() -> None:
+    # A model reached directly and through the gateway: two names, two providers, so a
+    # fallback list may hold both, and each is sent to its own adapter.
+    assert provider_of("Savant 1.4") == "SubQ"
+    assert provider_of("Savant 1.4 (Vercel)") == "Vercel"
+
+
 @pytest.mark.parametrize(
     ("named", "configured", "used", "provider"),
     [
@@ -1013,6 +1021,7 @@ def test_the_models_are_listed_in_order_with_whether_each_can_be_used(
         ("Vercel", "Gemini 3.6 Flash", False, False),
         ("Vercel", "Kimi K2.5", False, False),
         ("Vercel", "DeepSeek V4 Pro", False, False),
+        ("Vercel", "Savant 1.4 (Vercel)", False, False),
     ]
 
 

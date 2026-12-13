@@ -1,11 +1,13 @@
 """The Vercel adapter and the model over it: AI Gateway Chat Completions, its stream,
 and its usage."""
 
+import json
 from types import SimpleNamespace
 from typing import Any, cast
 
+import httpx
 import pytest
-from openai import omit
+from openai import AsyncOpenAI, omit
 
 from app.adapters.vercel_adp import VercelAdapterClass
 from app.entities.model import (
@@ -98,13 +100,19 @@ async def test_each_listed_model_is_sent_as_a_model_the_gateway_serves() -> None
     completions = _Completions()
     adapter = _adapter(completions)
 
-    for name in ("Gemini 3.6 Flash", "Kimi K2.5", "DeepSeek V4 Pro"):
+    for name in (
+        "Gemini 3.6 Flash",
+        "Kimi K2.5",
+        "DeepSeek V4 Pro",
+        "Savant 1.4 (Vercel)",
+    ):
         await adapter.stream_completion(model=name, messages=[])
 
     assert [request["model"] for request in completions.calls] == [
         "google/gemini-3.6-flash",
         "moonshotai/kimi-k2.5",
         "deepseek/deepseek-v4-pro",
+        "subquadratic/subq-savant-1.4",
     ]
 
 
@@ -283,7 +291,12 @@ async def test_thinking_is_asked_for_at_a_higher_effort() -> None:
 
 @pytest.mark.parametrize(
     ("named", "quiet"),
-    [("Gemini 3.6 Flash", "minimal"), ("Kimi K2.5", "none"), ("DeepSeek V4 Pro", "none")],
+    [
+        ("Gemini 3.6 Flash", "minimal"),
+        ("Kimi K2.5", "none"),
+        ("DeepSeek V4 Pro", "none"),
+        ("Savant 1.4 (Vercel)", "low"),
+    ],
 )
 async def test_each_model_is_asked_to_think_as_little_as_it_can(
     named: Any, quiet: str
@@ -396,3 +409,102 @@ def test_the_history_is_sent_as_chat_messages_as_it_is_for_subq() -> None:
         },
         {"role": "tool", "tool_call_id": "call_1", "content": "No output."},
     ]
+
+
+# ---- through the real SDK
+
+
+class _ReplyBody(httpx.AsyncByteStream):
+    """A streamed Chat Completions reply, as the gateway sends it: server-sent events."""
+
+    def __init__(self, chunks: list[dict[str, Any]]) -> None:
+        self._chunks = chunks
+
+    async def __aiter__(self) -> Any:
+        for chunk in self._chunks:
+            yield f"data: {json.dumps(chunk)}\n\n".encode()
+        yield b"data: [DONE]\n\n"
+
+    async def aclose(self) -> None:
+        pass
+
+
+def _sse(
+    *,
+    content: str | None = None,
+    finish: str | None = None,
+    usage: dict[str, int] | None = None,
+) -> dict[str, Any]:
+    """One chunk of the gateway's stream: a piece of the reply, its end, or its usage."""
+    choices = (
+        []
+        if usage is not None
+        else [
+            {
+                "index": 0,
+                "delta": {} if content is None else {"content": content},
+                "finish_reason": finish,
+            }
+        ]
+    )
+    return {
+        "id": "chatcmpl-1",
+        "object": "chat.completion.chunk",
+        "created": 1,
+        "model": "subquadratic/subq-savant-1.4",
+        "choices": choices,
+        "usage": usage,
+    }
+
+
+async def test_a_reply_through_the_real_sdk_reads_the_gateway_s_stream() -> None:
+    sent: list[httpx.Request] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            stream=_ReplyBody(
+                [
+                    _sse(content="Hi"),
+                    _sse(content=" there."),
+                    _sse(finish="stop"),
+                    _sse(usage={"prompt_tokens": 12, "completion_tokens": 4, "total_tokens": 16}),
+                ]
+            ),
+        )
+
+    # The real OpenAI SDK, as Vercel's docs say to use it: only the base URL changed.
+    client = AsyncOpenAI(
+        api_key="test",
+        base_url="https://ai-gateway.vercel.sh/v1",
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(answer)),
+    )
+    adapter = VercelAdapterClass()
+    adapter._client = client
+    try:
+        model = model_for(adapter, "Savant 1.4 (Vercel)", [])
+        events = [
+            event
+            async for event in model.round(
+                [{"role": "user", "content": "hello"}], instructions="Be brief.", think=False
+            )
+        ]
+    finally:
+        await client.close()
+
+    assert events == [
+        TextDelta("Hi"),
+        TextDelta(" there."),
+        RoundDone([], Usage(input=12, cache_read=0, cache_write=0, output=4)),
+    ]
+    [request] = sent
+    body = json.loads(request.content)
+    assert body["model"] == "subquadratic/subq-savant-1.4"
+    assert body["messages"] == [
+        {"role": "system", "content": "Be brief."},
+        {"role": "user", "content": "hello"},
+    ]
+    assert body["reasoning_effort"] == "low"
+    assert body["stream"] is True

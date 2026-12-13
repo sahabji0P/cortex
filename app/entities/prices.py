@@ -120,6 +120,8 @@ _PRICES: dict[ModelName, _Price] = {
     "Gemini 3.6 Flash": _price(_VERCEL, ("0.75", "0.075", None, "3.75")),
     "Kimi K2.5": _price(_VERCEL, ("0.60", "0.06", None, "3.00")),
     "DeepSeek V4 Pro": _price(_VERCEL, ("1.32", "0.132", None, "3.96")),
+    # "Savant 1.4 (Vercel)" has no price: the gateway's catalog lists SubQ's model at
+    # $0, which is not a price but the absence of one, and no cost is shown as nothing.
 }
 
 _MILLION = Decimal(1_000_000)
