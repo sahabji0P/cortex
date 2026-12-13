@@ -25,11 +25,12 @@ import asyncio
 import contextlib
 import functools
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import AsyncGenerator, Callable, Sequence
 from dataclasses import dataclass
 from typing import Literal, NamedTuple, Protocol
 
-from app.entities.model import Item, Model, ModelCall, RoundDone, TextDelta, Usage
+from app.entities.model import Item, Model, ModelCall, ModelEvent, RoundDone, TextDelta, Usage
+from app.entities.model_recovery import ModelPlan, stream_round
 from app.entities.tools import SearchTry, Tool, Toolbox
 
 __all__ = [
@@ -227,7 +228,7 @@ class RequestRecord(Protocol):
 class Record(Protocol):
     """Where what a reply does is written down (see `gem_log.py`). None of it may raise."""
 
-    def sent(self, items: Sequence[Item], think: bool) -> RequestRecord:
+    def sent(self, items: Sequence[Item], think: bool, *, attempt: int = 1) -> RequestRecord:
         """A request is about to be sent these items."""
         ...
 
@@ -254,7 +255,7 @@ class _NoRequestRecord:
 class _NoRecord:
     """Writes nothing down."""
 
-    def sent(self, items: Sequence[Item], think: bool) -> RequestRecord:
+    def sent(self, items: Sequence[Item], think: bool, *, attempt: int = 1) -> RequestRecord:
         return _NoRequestRecord()
 
     def tool(self, call: ToolCall) -> None:
@@ -275,10 +276,10 @@ class RoundInput(NamedTuple):
 
 async def run_reply(
     reply: Reply,
-    model: Model,
+    model: Model | ModelPlan,
     tools: Toolbox,
     *,
-    instructions: str,
+    instructions: str = "",
     next_round: Callable[[], RoundInput],
     said: Callable[[str], None],
     show: Callable[[str], None],
@@ -297,11 +298,23 @@ async def run_reply(
     A failure is raised once the surface has stopped.
     """
     record = _NoRecord() if record is None else record
+
+    def sent(before: RoundInput, attempt: int) -> RequestRecord:
+        return record.sent(before.items, before.think, attempt=attempt)
+
     try:
-        # The model calls what it needs: there is no cap on how many rounds of tool
-        # calls one reply may make. It ends with a round that makes none.
-        while await _model_round(reply, model, tools, instructions, next_round, said, show, record):
-            pass
+        # The model calls what it needs, including across rounds that recover.
+        while True:
+            before = next_round()
+            events = stream_round(
+                model,
+                before.items,
+                instructions=instructions,
+                think=before.think,
+                sent=functools.partial(sent, before),
+            )
+            if not await _model_round(reply, events, tools, said, show, record):
+                break
         await reply.surface.finish()
     except (asyncio.CancelledError, Exception):
         await reply.surface.stop()
@@ -311,47 +324,24 @@ async def run_reply(
 
 async def _model_round(
     reply: Reply,
-    model: Model,
+    events: AsyncGenerator[ModelEvent],
     tools: Toolbox,
-    instructions: str,
-    next_round: Callable[[], RoundInput],
     said: Callable[[str], None],
     show: Callable[[str], None],
     record: Record,
 ) -> bool:
-    """Run one model call, delivering its text. Return True if it called tools (so: again)."""
-    before = next_round()
-    items = before.items
-    request = record.sent(items, before.think)
-    events = model.round(items, instructions=instructions, think=before.think)
+    """Deliver a model round and run its tools if it called any."""
     calls: list[ToolCall] = []
-    produced: list[str] = []
-    done: RoundDone | None = None
-    try:
-        # Closed on the way out whatever happens, so the model call never outlives this.
-        async with contextlib.aclosing(events):
-            async for event in events:
-                if not isinstance(event, RoundDone):
-                    request.first()
-                if isinstance(event, TextDelta):
-                    produced.append(event.text)
-                    await reply.say(event.text)
-                    said(event.text)
-                elif isinstance(event, RoundDone):
-                    done = event
-                    calls = [
-                        ToolCall(call.call_id, call.name, call.arguments, tool=tools.get(call.name))
-                        for call in event.calls
-                    ]
-    except BaseException as stopped:
-        # It failed, or the reply was cut off while the model was still producing.
-        request.stopped("".join(produced), stopped)
-        raise
-    request.done(
-        "".join(produced),
-        [] if done is None else done.calls,
-        None if done is None else done.usage,
-    )
+    async with contextlib.aclosing(events):
+        async for event in events:
+            if isinstance(event, TextDelta) and event.text:
+                await reply.say(event.text)
+                said(event.text)
+            elif isinstance(event, RoundDone):
+                calls = [
+                    ToolCall(call.call_id, call.name, call.arguments, tool=tools.get(call.name))
+                    for call in event.calls
+                ]
     if not calls:
         return False
     # Whatever was said before calling tools ("Let me check") is complete as it stands.

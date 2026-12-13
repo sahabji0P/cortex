@@ -94,7 +94,7 @@ class _Record:
         self.seen: list[tuple[Any, ...]] = []
         self.calls: list[ToolCall] = []
 
-    def sent(self, items: Sequence[Item], think: bool) -> _Request:
+    def sent(self, items: Sequence[Item], think: bool, *, attempt: int = 1) -> _Request:
         self.seen.append(("sent", list(items), think))
         return _Request(self)
 
