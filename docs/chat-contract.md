@@ -1347,8 +1347,8 @@ Deleting a gem deletes its workers, and each is kept as the gem is (see
 [A deleted gem](#a-deleted-gem)): its gem's `/workers` still lists them. A worker deleted
 on its own leaves its gem's list. A worker's config is a gem's, with `boss` its gem's
 id (null for a gem), its instructions the worker instructions it was made with, its
-built-in tools its gem's when it was made, and its model its gem's then, or the one its
-gem named as it made it (see [Workers](workers.md#the-model-of-a-worker)). It uses the
+built-in tools its gem's when it was made, and its model the one saved by its user or
+gem (see [Workers](workers.md#the-model-of-a-worker)). It uses the
 connections its gem may use; a worker's id cannot be named in a connection's `gems`.
 
 A worker, as `GET /v1/gems/{gem_id}/workers` answers:
@@ -1376,7 +1376,7 @@ A worker, as `GET /v1/gems/{gem_id}/workers` answers:
 - `last_active_at` is when its log last had anything written, or null.
 - `context_tokens` is the estimate `GET /v1/gems/{id}/context` gives for the worker
   (its `tokens`), null only when it cannot be worked out.
-- `turns` is how many tasks it has had since it was last reset.
+- `turns` counts worker turns since reset, including a credit retry.
 
 **A task streams like a reply an event wakes.** To every open socket, and made and
 stored even with none: first `chat.task` (`gem` the worker's id, `boss`, `text` the
@@ -1420,6 +1420,12 @@ that entry), the worker's requests and tools, its `turn.closed`, then the gem's
 `event.came` (its `worker` and `worker_turn`), and the gem's `turn.opened` `by` `event`
 (its `cause.events`) and the reply it woke. Every entry of a worker's log is its own,
 costs included.
+
+A [credit retry](workers.md#when-a-provider-runs-out-of-credits) opens a second
+worker turn with another `worker.sent` for the same `call_id`. Only the first stores
+the task as `user.said`. The client sees one `chat.task` and one terminal frame.
+The final event names the second turn and includes the switch before the result in
+`data`.
 
 ## Watches
 
