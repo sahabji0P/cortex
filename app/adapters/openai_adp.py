@@ -2,6 +2,7 @@ from collections.abc import AsyncGenerator, Iterable
 from types import MappingProxyType
 from typing import Literal, NamedTuple
 
+from openai import APIConnectionError as OpenAIConnectionError
 from openai import APIStatusError, AsyncOpenAI, AsyncStream, Omit, omit
 from openai.types.responses import (
     FunctionToolParam,
@@ -28,6 +29,7 @@ __all__ = [
     "AnnotationURLCitation",
     "FunctionToolParam",
     "OpenAIAdapterClass",
+    "OpenAIConnectionError",
     "OpenAIThinking",
     "OpenAIVia",
     "ResponseInputItemParam",
@@ -217,6 +219,16 @@ class OpenAIAdapterClass:
     def is_set_up(self, via: OpenAIVia) -> bool:
         """Whether that way has a client: its key or its address is in the settings."""
         return via in self._clients
+
+    def for_route(self, via: OpenAIVia) -> "OpenAIAdapterClass | None":
+        """Borrow a configured client for requests pinned to a specific route."""
+        client = self._clients.get(via)
+        if client is None:
+            return None
+        route = OpenAIAdapterClass()
+        route._client = client
+        route._via = via
+        return route
 
     async def close(self) -> None:
         for client in self._clients.values():

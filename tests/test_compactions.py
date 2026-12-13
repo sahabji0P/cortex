@@ -341,13 +341,13 @@ async def test_the_summary_request_has_room_to_write_more_than_a_reply(
 
     async def next_request(*args: Any, **kwargs: Any) -> Any:
         found = await made(*args, **kwargs)
-        sent = found.model.round
+        sent = found.plan.primary.model.round
 
         def round_(items: Any, **options: Any) -> Any:
             asked.append(options)
             return sent(items, **options)
 
-        found.model.round = round_
+        found.plan.primary.model.round = round_
         return found
 
     monkeypatch.setattr(setup.chat, "next_request", next_request)

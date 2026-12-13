@@ -24,9 +24,11 @@ a change here needs a matching change there:
 | `POST /v1/gems/{id}/compact`, `GET /v1/gems/{id}/context` (`app/entities/compaction_ent.py`), and the frame `context.changed` on the link | Its "Compact" pill (the app's pull request follows this one) | Compacting a gem's conversation, only when the user asks (a worker's also when its gem asks, or past 150,000 estimated tokens, and the log says who asked), and where its context stands: its estimated size, when its cache expires, when to offer a compaction, and what keeping the conversation and compacting it would cost |
 | `GET /v1/gems/{id}/log`, `GET /v1/gems/{id}/log/{seq}`, `GET /v1/gems/{id}/log/{seq}/sent`, and the frames `log.watch`, `log.unwatch` and `log.entry` on the link (the entries are written down in `app/entities/gem_log.py`) | `src/trajectory.rs`, `src/log_store.rs`, and Home's figures in `src/ui/stats.rs` | A gem's log: every turn, every request to the model with its tokens and cost, every tool call, each try of a web search with the service that ran it (so every fallback) and its cost, every change of model, instructions or tools, and what the gem remembers, as entries of one shape in the order they happened |
 | `GET /v1/gems/{id}/workers` (`app/routers/gems`, `WorkerEntityClass` in `app/entities/worker_ent.py`), `GemConfig.boss`, and the frames `chat.task` and `worker.changed` on the link | The app's pull request for workers follows this one | A gem's workers: each one's state, latest task and when, its turns, and the estimated size of its context; a worker's task as it streams, under the worker's id, with its gem as `boss`; and a frame when one of a gem's workers is made, starts or ends a task, is compacted, reset, saved or deleted. A worker's id works with every route of a gem. `/v1/gems` lists gems only |
+| `GET /v1/gems/{id}/workers/retired` | Desktop follow-up | Workers retired independently, as gem configs, including after their boss is deleted |
 | `/v1/darbar` | `src/darbar.rs` | The Darbar text every gem is told first |
 | `/v1/connections` (`app/routers/connections`, `Connection` in `app/entities/connection_ent.py`), and the frame `connection.changed` on the link | `src/connections.rs`, `src/ui/connections_view.rs` | The tool servers gems can use, their tools, which gem may use which, whether a gem finds its tools by searching (`deferred`), the kinds of event each server serves (`events`), each server's own icons and website, and each one's sign-in: its state and when its pass runs out, a route that gives the address to open in the browser, and a frame when a sign-in changes |
 | `/v1/providers/openai` | `src/providers.rs` | How OpenAI is reached, with the API key or through a proxy on a ChatGPT login: the way in use, which ways are set up, and the user's switch. Also the proxy's ChatGPT accounts (email, plan, whether usable), and a sign-in that replaces them: a route that gives the address to open in the browser, and one the app asks until it says `ok` or `error` |
+| `GET /v1/providers/fallbacks`, `PUT /v1/providers/fallbacks` | Desktop provider settings | The ordered fallback model list. OpenAI fallbacks use CLIProxy, and each model attempt uses the same conversation items |
 | `GET /v1/voice/models` | `src/models.rs` | The models a call can be held with |
 | `GET /v1/gems/{id}/watches`, `DELETE /v1/gems/{id}/watches/{watch_id}`, `GET /v1/gems/{id}/watches/{watch_id}/hook` (`app/routers/watches`, `Watch` in `app/entities/watch_ent.py`), and the frame `watch.changed` on the link | `src/watches.rs`, `src/ui/watches_view.rs` | A gem's watches: what each is for, its source, how its events reach the backend (`delivery`), its state and why, how many events it brought (only those kept), and for a plain webhook how many posts it refused for their signature (`refused`, `last_refused_at`) and whether it takes only signed posts now (`signed`). The user can remove one. A plain webhook's address and secret (not the same: the address ends in a token) come only from the `hook` route, when the user asks to see them: never in the list or a frame |
 
@@ -73,7 +75,7 @@ What that means in practice:
   Nothing in them changes by itself: the date and the time are a line of ours in the
   conversation, in the time zone the app sends on `chat.send` and `call.start`.
 - **A call is always with a gem.** `call.start` names the gem, and may say who speaks
-  first. The gem's config says which model answers: a call cannot ask for another.
+  first. The gem's config says which model answers: a call cannot choose another primary model.
 - **An event wakes a gem.** A watch's event is handed to the sink
   (`app/entities/events_ent.py`), written down as `event.came`, and told to the gem at
   its next turn as a user message in an event tag (`event.received`): never as the
@@ -119,8 +121,8 @@ What that means in practice:
   workers, and a `chat.send` to it is refused. Its task streams like a reply an event
   wakes, and its answer comes back to its gem as an event (`worker.done`,
   `worker.failed`). It is compacted when its gem asks, or by itself past 150,000
-  estimated tokens: a gem only ever when the user asks. `docs/workers.md` says how it
-  runs.
+  estimated tokens: a gem only ever when the user asks. A boss can retire an idle worker
+  with `retire_worker`. `docs/workers.md` says how it runs.
 - **The app expects more than this backend sends.** It has a library of files per gem,
   marked "coming soon" or showing sample data in the app. When it is built here, tell
   the app.

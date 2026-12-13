@@ -39,11 +39,11 @@ request is estimated (`size`).
 """
 
 import asyncio
+import contextlib
 import functools
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import cast
 
 from bson import ObjectId
 
@@ -75,18 +75,17 @@ from app.entities.conversation_ent import (
 from app.entities.conversation_store import COLD, COMPACTED, RESET, ConversationStoreClass
 from app.entities.darbar_ent import DarbarEntityClass
 from app.entities.gem_ent import GemEntityClass
-from app.entities.gem_log import CompactedBy, CompactionRecord, Recording
+from app.entities.gem_log import CompactedBy, CompactionRecord, Recording, RequestRecord
 from app.entities.instructions import instruction_layers, joined
 from app.entities.model import (
     ModelName,
     Provider,
-    RoundDone,
     Structured,
     TextDelta,
-    Usage,
     own_instructions,
     provider_of,
 )
+from app.entities.model_recovery import stream_round
 from app.entities.worker_ent import WorkerEntityClass
 
 __all__ = ["CompactionEntityClass", "Context", "ContextListener"]
@@ -177,14 +176,17 @@ class CompactionEntityClass:
         could not be written, and what stopped it if it could not be stored. In each
         case nothing changes.
         """
-        if not await self._gems.exists(gem_id):
-            raise NotFoundError("Gem")
+        gem = await self._gems.get(gem_id)
         key = gem_key(gem_id)
-        kept = self._conversations.gem(key)
-        if kept.call is not None:
-            raise ConflictError("the gem is in a call")
-        holding = _Compacting()
-        previous, kept.writer = kept.writer, holding
+        # Claim the writer under the same lock used by worker retirement.
+        async with self._gems.lock(gem.boss or key):
+            if not await self._gems.exists(key):
+                raise NotFoundError("Gem")
+            kept = self._conversations.gem(key)
+            if kept.call is not None:
+                raise ConflictError("the gem is in a call")
+            holding = _Compacting()
+            previous, kept.writer = kept.writer, holding
         try:
             # A reply being written is not cut: it is stored first.
             if previous is not None:
@@ -331,34 +333,35 @@ class CompactionEntityClass:
             ready, key, stored, mode=stored.mode, record=record, check_cold=False
         )
         items = [*made.sent, closing()]
-        request = compaction.sent(items)
-        # Everything remembered before the request is in it, and summed up.
-        line = request.seq
-        if line is None:
-            raise RuntimeError("the summary request could not be written down")
-        text, usage, reasoned = "", cast("Usage | None", None), ""
+        line = None
+
+        def sent(attempt: int) -> RequestRecord:
+            nonlocal line
+            request = compaction.sent(items, attempt=attempt)
+            # Everything remembered before the successful attempt is summed up.
+            line = request.seq
+            if line is None:
+                raise RuntimeError("the summary request could not be written down")
+            return request
+
+        text = ""
+        events = stream_round(
+            made.plan,
+            items,
+            instructions=INSTRUCTIONS,
+            think=False,
+            sent=sent,
+            structured=Structured("summary", SCHEMA, SUMMARY_TOKENS),
+        )
         try:
-            async for event in made.model.round(
-                items,
-                instructions=INSTRUCTIONS,
-                think=False,
-                structured=Structured("summary", SCHEMA, SUMMARY_TOKENS),
-            ):
-                if isinstance(event, TextDelta):
-                    request.first()
-                    text += event.text
-                elif isinstance(event, RoundDone):
-                    usage = event.usage
-                    reasoned = "\n\n".join(
-                        item["text"] for item in event.reasoning if item["text"]
-                    )
-        except BaseException as exc:
-            request.stopped(text, exc)
-            if isinstance(exc, Exception):
-                compaction.failed(exc)
-                raise UpstreamError(f"the summary could not be written: {exc}") from exc
-            raise
-        request.done(text, [], usage, reasoned)
+            async with contextlib.aclosing(events):
+                async for event in events:
+                    if isinstance(event, TextDelta):
+                        text = event.text
+        except Exception as exc:
+            compaction.failed(exc)
+            raise UpstreamError(f"the summary could not be written: {exc}") from exc
+        assert line is not None
         try:
             fields = read(text)
         except ValueError as exc:

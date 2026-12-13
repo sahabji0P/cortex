@@ -43,7 +43,7 @@ the worker's turn says the boss's call opened it (see `gem_log.py`).
 
 When a task ends with an answer, its boss is told it as an event, through the sink every
 watch hands its events to (see `events_ent.py`): `worker.done`, with the worker's last
-message. A credit retry includes the model switch before the result. A task that fails
+message. A task that fails
 is `worker.failed`, with why. A task its boss stopped, or that
 its boss's reset stopped, is told by no event. One cut by anything else (the worker was
 reset or deleted by the user) is `worker.failed`, with what cut it.
@@ -59,7 +59,7 @@ import asyncio
 import contextlib
 import json
 import logging
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Literal, Protocol, cast
@@ -70,13 +70,22 @@ from pydantic import ValidationError
 from app.core.errors import ConflictError, NotFoundError
 from app.core.times import ago, lasted
 from app.entities.compaction import WORKER_COMPACT_OVER, Compacted
-from app.entities.conversation_ent import ConversationEntityClass, Settled
+from app.entities.conversation_ent import ConversationEntityClass, Settled, Stored
 from app.entities.conversation_store import ConversationStoreClass, LogEntry
-from app.entities.gem_ent import GemConfig, GemEntityClass, GemModelName
+from app.entities.gem_ent import GemConfig, GemEntityClass, GemModelName, name_key
 from app.entities.gem_event import EVENT_TEXT_LIMIT, EventSink, GemEvent
 from app.entities.gem_log import CompactedBy
-from app.entities.model import MODELS, ToolSpec
+from app.entities.history import Added
+from app.entities.model import MODELS, Item, ToolSpec
+from app.entities.model_recovery import ModelFallback
 from app.entities.tools import Tool
+from app.entities.worker_roster import (
+    RosterNote,
+    known_workers,
+    roster_note,
+    worker_retired,
+    worker_sent,
+)
 from app.entities.written_ent import Progress
 
 __all__ = [
@@ -175,6 +184,7 @@ class Worked:
     outcome: Literal["done", "cut", "failed"]
     text: str
     turn: int | None
+    recovery: tuple[ModelFallback, ...] = ()
 
 
 class Working(Protocol):
@@ -295,8 +305,7 @@ _SEND_WORKER = ToolSpec(
                     "same keeps an existing worker's model or copies yours for a new worker. "
                     "Name a model to switch that worker now and for future tasks. Use continue "
                     "to keep its history, which the new provider will receive. Tell the user "
-                    "when you switch models and why. Report any automatic credit retry and "
-                    "its outcome to the user." + _providers()
+                    "when you change a worker's configured model and why." + _providers()
                 ),
             },
         },
@@ -344,6 +353,24 @@ _STOP_WORKER = ToolSpec(
             "worker": {"type": "string", "description": "The worker's name, or its id."}
         },
         "required": ["worker"],
+        "additionalProperties": False,
+    },
+)
+
+
+_RETIRE_WORKER = ToolSpec(
+    name="retire_worker",
+    description=(
+        "Retire one of your idle workers. Its history is kept for the user and its name "
+        "is free for a new worker. Retirement cannot be undone."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "worker": {"type": "string", "description": "Your worker's name or id."},
+            "reason": {"type": "string", "description": "Why you are retiring the worker."},
+        },
+        "required": ["worker", "reason"],
         "additionalProperties": False,
     },
 )
@@ -417,6 +444,9 @@ class WorkerEntityClass:
         async def stop_worker(arguments: str) -> str:
             return await self._stop(gem, _arguments(arguments))
 
+        async def retire_worker(arguments: str) -> str:
+            return await self._retire(gem, _arguments(arguments))
+
         async def workers(arguments: str) -> str:
             return _listed(await self.list_for(str(gem.id)))
 
@@ -433,6 +463,11 @@ class WorkerEntityClass:
             Tool(
                 _STOP_WORKER, stop_worker, shown=lambda arguments: f"Stopping {_named(arguments)}"
             ),
+            Tool(
+                _RETIRE_WORKER,
+                retire_worker,
+                shown=lambda arguments: f"Retiring {_named(arguments)}",
+            ),
             Tool(_WORKERS, workers, shown=lambda arguments: "Looking at its workers"),
             Tool(
                 _WORKER_ACTIVITY,
@@ -440,6 +475,42 @@ class WorkerEntityClass:
                 shown=lambda arguments: f"Looking at {_named(arguments)}",
             ),
         ]
+
+    def roster_for(self, boss: ObjectId, stored: Stored) -> RosterNote:
+        """Read live worker configs when the boss is about to make a request."""
+        compacted = stored.compacted
+        # The sent view preserves event items. A user message that looks like an
+        # event cannot establish what the backend delivered. Keep the original
+        # objects alive so their identities cannot be reused.
+        events = {
+            id(entry.item): entry.item
+            for entry in stored.entries
+            if isinstance(entry.delivers, int)
+        }
+        summarized = compacted is not None and bool(
+            known_workers(
+                [
+                    entry.item
+                    for entry in stored.entries
+                    if entry.seq is not None and entry.seq < compacted.through
+                ],
+                events.keys(),
+            )[0]
+        )
+
+        async def note(history: Sequence[Item], added: Sequence[Added]) -> Added | None:
+            current = {
+                worker.name: worker.model for worker in await self._gems.workers_of(str(boss))
+            }
+            return roster_note(
+                current,
+                history,
+                events.keys() | {id(one.item) for one in added if one.source == "event"},
+                after_compaction=compacted is not None,
+                summarized_workers=summarized,
+            )
+
+        return note
 
     async def list_for(self, boss_id: str, *, deleted: bool = False) -> list[WorkerState]:
         """The gem's workers, the newest first, each as it stands now.
@@ -533,7 +604,10 @@ class WorkerEntityClass:
             sent=lambda turn: self._sent(boss, worker, text, call_id, context, turn),
         )
         self._chore(self._work(running, task))
-        return f"Sent to {worker.name}.{switched} Its answer comes back to you as an event."
+        return (
+            f"Sent to {worker.name}.{switched} Its answer comes back to you as an event."
+            + worker_sent(worker.name, worker.model)
+        )
 
     def _sent(
         self,
@@ -624,7 +698,21 @@ class WorkerEntityClass:
             name, data = "worker.failed", worked.text
         else:
             name, data = "worker.failed", running.why or _RESET
-        await self._tell_boss(task.boss.id, task.worker, name, data, worked.turn, running.since)
+        if worked.recovery:
+            attempts = "\n".join(fallback.describe() for fallback in worked.recovery)
+            data = (
+                "Automatic model fallback for this task. The worker's configured model "
+                "is unchanged by fallback. Tell the user about the fallback and task outcome.\n"
+                f"{attempts}\n\nTask outcome: {data}"
+            )
+        await self._tell_boss(
+            task.boss.id,
+            task.worker,
+            name,
+            data,
+            worked.turn,
+            running.since,
+        )
 
     async def _tell_boss(
         self,
@@ -666,21 +754,40 @@ class WorkerEntityClass:
         await running.over.wait()
         return f"Stopped {worker.name}. What it did so far stays with it."
 
+    async def _retire(self, boss: GemConfig, given: dict[str, Any]) -> str:
+        reason = given.get("reason")
+        if set(given) != {"worker", "reason"} or not isinstance(reason, str) or not reason.strip():
+            raise ValueError("Give only a worker name or id and a nonblank reason")
+        key = str(boss.id)
+        async with self._gems.lock(key):
+            if not await self._gems.is_gem(key):
+                return "No worker was retired: you have been deleted."
+            worker = await self._named(boss, given)
+            worker_key = str(worker.id)
+            kept = self._conversations.find(worker_key)
+            if worker_key in self._working or (kept is not None and kept.writer is not None):
+                return f"{worker.name} is busy. Wait until it is idle before retiring it."
+            await self._gems.delete_worker_locked(worker)
+        return f"Retired {worker.name}. Its history is kept for the user." + worker_retired(
+            worker.name
+        )
+
     async def _named(self, boss: GemConfig, given: dict[str, Any]) -> GemConfig:
         """The worker a call names, among the boss's. Raises, with words the gem can act on."""
         name = given.get("worker")
         if not isinstance(name, str) or not name.strip():
             raise ValueError("Name the worker, in `worker`")
-        worker = await self._gems.worker_named(str(boss.id), name)
-        if worker is None:
-            # Or its id, as `workers` lists it.
-            worker = next(
-                (w for w in await self._gems.workers_of(str(boss.id)) if str(w.id) == name.strip()),
-                None,
-            )
-        if worker is None:
+        key = name_key(name)
+        matches = [
+            worker
+            for worker in await self._gems.workers_of(str(boss.id))
+            if key in (name_key(worker.name), str(worker.id))
+        ]
+        if not matches:
             raise ValueError(f"You have no worker called {name.strip()!r}")
-        return worker
+        if len(matches) > 1:
+            raise ValueError("That matches two workers. Use a unique name or id from workers().")
+        return matches[0]
 
     async def _activity(self, boss: GemConfig, given: dict[str, Any]) -> str:
         """What the worker a `worker_activity` call names is doing, or did last.
@@ -709,7 +816,7 @@ class WorkerEntityClass:
         return "\n".join(lines)
 
     async def _brief(self, worker_id: ObjectId, tasks: list[LogEntry]) -> LogEntry | None:
-        """A credit retry shares its first attempt's task and call id."""
+        """Find the worker turn linked to the latest task dispatch."""
         latest = tasks[-1]
         if latest.turn is None:
             return None

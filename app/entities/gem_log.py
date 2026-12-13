@@ -164,6 +164,7 @@ from app.entities.model import (
     ModelCall,
     ModelName,
     Provider,
+    ProviderStreamError,
     Usage,
     is_reasoning,
 )
@@ -660,11 +661,13 @@ class Recording:
         via: Callable[[], str],
         layers: Sequence[Layer],
         tools: Sequence[Tool],
+        announce: bool = True,
     ) -> bool:
         """Say what the conversation's requests are made with, and write down what changed.
 
         `via` is asked again at every request: the way to a provider can change while a
-        call is open. The rest is fixed for the conversation. Returns whether anything
+        call is open. When `announce` is false, the next request writes any change.
+        Otherwise returns whether anything
         differs from what the gem's last request was made with, not counting a
         compaction's own: the conversation then starts cold. That is not always what was
         last written down: a compaction writes down a change too, and caches nothing.
@@ -696,6 +699,8 @@ class Recording:
         # The instructions and the tools are the first thing a model is sent, so a change
         # of them is written down first too: before the turn, and before anything of the
         # conversation is remembered. It belongs to no turn, and holds from here on.
+        if not announce:
+            return False
         self._changes(None)
         with contextlib.suppress(Exception):
             if self._log is not None and self._gem_id is not None:
@@ -761,26 +766,29 @@ class Recording:
         think: bool,
         *,
         compaction: int | None = None,
+        attempt: int = 1,
+        number: int | None = None,
     ) -> "RequestRecord":
         """A request is about to be sent: write down what changed, and that it is sent.
 
-        Most changes are written when the conversation is described. What is written
-        here, with the request's turn, is what changed since: the way to the provider,
-        or all of it again when the last change could not be written down.
+        Most changes are written when the conversation is described. The request's
+        turn owns any change at send time, including the provider route or a fallback.
+        Retries keep the request number and advance the attempt number.
 
         It is sent `items`, which are what the gem remembers by now: every one of them
         is in the log already, before this entry, except reasoning, which lives for one
         reply and is never remembered. A compaction's own request belongs to no turn,
         and names the compaction instead (`compaction`).
         """
-        number = seq = None
+        seq = None
         self._changes(turn)
         with contextlib.suppress(Exception):
             if self._log is not None and self._gem_id is not None:
-                number = self._log.request_number(self._gem_id)
+                if number is None:
+                    number = self._log.request_number(self._gem_id)
                 data: dict[str, Any] = {
                     "request": number,
-                    "attempt": 1,
+                    "attempt": attempt,
                     "think": think,
                     # Only what a request can be rebuilt from: reasoning is never
                     # remembered, and cannot be.
@@ -791,7 +799,7 @@ class Recording:
                 seq = self.note("request.sent", turn, data)
                 if compaction is None and self._settings is not None:
                     self._log.sent_with(self._gem_id, self._settings())
-        record = RequestRecord(self, turn, number, self._model, compaction)
+        record = RequestRecord(self, turn, number, self._model, compaction, attempt)
         record.seq = seq
         return record
 
@@ -810,8 +818,14 @@ class TurnRecord:
         self._error: str | None = None
         self._closed = False
 
-    def sent(self, items: Sequence[Item], think: bool) -> "RequestRecord":
-        request = self._recording.request(self.number, items, think)
+    def sent(self, items: Sequence[Item], think: bool, *, attempt: int = 1) -> "RequestRecord":
+        request = self._recording.request(
+            self.number,
+            items,
+            think,
+            attempt=attempt,
+            number=self._request if attempt > 1 else None,
+        )
         self._request = request.number
         return request
 
@@ -923,10 +937,15 @@ class CompactionRecord:
         self.seq = seq
         self._error: str | None = None
         self._ended = False
+        self._request: int | None = None
 
-    def sent(self, items: Sequence[Item]) -> "RequestRecord":
+    def sent(self, items: Sequence[Item], *, attempt: int = 1) -> "RequestRecord":
         """The summary request is about to be sent."""
-        return self._recording.request(None, items, False, compaction=self.seq)
+        request = self._recording.request(
+            None, items, False, compaction=self.seq, attempt=attempt, number=self._request
+        )
+        self._request = request.number
+        return request
 
     def failed(self, error: BaseException) -> None:
         """The compaction failed. Said when it ends; the first error is the one said."""
@@ -964,10 +983,12 @@ class RequestRecord:
         number: int | None,
         model: ModelName | None,
         compaction: int | None = None,
+        attempt: int = 1,
     ) -> None:
         self._recording = recording
         self._turn = turn
         self.number = number
+        self._attempt = attempt
         # The compaction it is the summary request of, if it is one.
         self._compaction = compaction
         # The number of its `request.sent` in the gem's log, once that is written down.
@@ -992,7 +1013,8 @@ class RequestRecord:
         if isinstance(error, asyncio.CancelledError | GeneratorExit):
             self._end("cut", text, [], None, None)
         else:
-            self._end("failed", text, [], None, str(error) or type(error).__name__)
+            usage = error.usage if isinstance(error, ProviderStreamError) else None
+            self._end("failed", text, [], usage, str(error) or type(error).__name__)
 
     def _end(
         self,
@@ -1013,7 +1035,7 @@ class RequestRecord:
         with contextlib.suppress(Exception):
             data: dict[str, Any] = {
                 "request": self.number,
-                "attempt": 1,
+                "attempt": self._attempt,
                 "outcome": outcome,
                 "text": text,
                 # What the model reasoned, readable: never remembered as the gem's.

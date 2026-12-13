@@ -39,7 +39,20 @@ The names of the routes (`/v1/link`, `/v1/darbar`) are working names.
   and `GET /v1/providers/openai/sign-in/{state}` (see
   [Models](models.md#openai-through-a-chatgpt-login)).
 
+- Ordered fallback model settings: `GET /v1/providers/fallbacks` and
+  `PUT /v1/providers/fallbacks` (see [Fallback model settings](#fallback-model-settings)).
+
 Plain HTTP is for saving and loading things. The standing socket is for what is live.
+
+## Fallback model settings
+
+`GET /v1/providers/fallbacks` returns `{"models": ["Savant 1.4", "6 Luna"]}` until
+the user saves a list. `PUT /v1/providers/fallbacks` takes and returns that same shape.
+It accepts zero to two unique model names from `GET /v1/voice/models` in priority order.
+An empty list disables fallback. Unknown names, duplicates or more than two models
+give 422. Saving the list does not change any gem's model or the route in use for
+primary OpenAI requests. See [Models](models.md#fallback-models) for when the list is
+used.
 
 ## The standing socket: `/v1/link`
 
@@ -451,6 +464,7 @@ What still answers for a deleted gem, or a deleted worker, as for any gem:
 | `GET /v1/gems/{gem_id}/context` | Where its context stood, read from its log: nothing is run |
 | `GET /v1/gems/{gem_id}/log`, `/log/{seq}`, `/log/{seq}/sent` | Its log, whole |
 | `GET /v1/gems/{gem_id}/workers` | Its workers deleted with it: those whose `deleted_at` is not before the gem's. Not one deleted on its own before |
+| `GET /v1/gems/{gem_id}/workers/retired` | Its workers deleted independently, as described in [Workers](#workers) |
 | `log.watch` on the link | Taken as for any gem |
 
 Everything that changes or runs it answers as for a gem that is not there: `PATCH`,
@@ -571,7 +585,7 @@ gem is between turns, its cache warm or cold. 200 when it is done:
 ```
 
 `summary` is what the model is sent from now on in place of everything before
-`through`: the `seq` of the compaction's own `request.sent`. Everything the gem
+`through`: the `seq` of the compaction's successful `request.sent`. Everything the gem
 remembered before it was sent in that request, and is summed up. Its shape is in
 [A compaction](#a-compaction).
 
@@ -637,7 +651,7 @@ and the line that marks where the conversation ends, sent last (see
 | --- | --- |
 | `item` | The thing remembered, exactly as a model is sent it: `{"role": "user" \| "assistant" \| "developer", "content": text}`, `{"type": "function_call", "call_id", "name", "arguments"}` or `{"type": "function_call_output", "call_id", "output"}` |
 | `mode` | `call` or `chat`: whether it was added in a call or in writing |
-| `source` | Who wrote it: `user`, `boss` (for a worker, a task its gem sent it, see [Workers](#workers)), `gem` (its text, or a tool call it made), `tool` (a tool's result), `placeholder` (the result we gave a call that went on in the background), `background-result` (the stub call we wrote to carry the result of a call that went on in the background, and that result), `lost-call` (the same, for a call lost to a restart), or which line of ours it is: `call-line` (a call started), `chat-line` (the conversation is written again), `greeting` (the gem is asked to speak first), `no-words` (the user made a sound with no words), `time-line` (the date and the time, see [The time](#the-time)), or `event` (an event the gem was told, see [An event](#an-event)) |
+| `source` | Who wrote it: `user`, `boss` (for a worker, a task its gem sent it, see [Workers](#workers)), `gem` (its text, or a tool call it made), `tool` (a tool's result), `placeholder` (the result we gave a call that went on in the background), `background-result` (the stub call we wrote to carry the result of a call that went on in the background, and that result), `lost-call` (the same, for a call lost to a restart), or which line of ours it is: `call-line` (a call started), `chat-line` (the conversation is written again), `greeting` (the gem is asked to speak first), `no-words` (the user made a sound with no words), `time-line` (the date and the time, see [The time](#the-time)), `worker-roster` (the boss’s worker roster, see [Workers](workers.md#the-model-of-a-worker)), or `event` (an event the gem was told, see [An event](#an-event)) |
 | `shown` | On a tool call of the gem's: what its `chat.tool` or `call.tool.call` frame said. On an `event.received`: what came in, as its `chat.event` says it. Left out when it said nothing |
 | `mark` | On a tool's result only: `placeholder`, or `cancelled` (the answer of a `cancel_tool_call` that stopped a call). Left out otherwise |
 | `delivers` | On a stub call of ours and its result: the `call_id` of the call whose result they carry. On an `event.received`: the `seq` of the `event.came` it tells, a number. Left out otherwise |
@@ -645,7 +659,7 @@ and the line that marks where the conversation ends, sent last (see
 | `kind` | Its `item` | Its `turn` |
 | --- | --- | --- |
 | `user.said` | What the user said or wrote, as one `user` message. Added the moment it is said or sent. For a worker, a task from its gem, the same way, with `source` `boss` | The turn it opened |
-| `note.written` | A line of ours, as a `developer` message. Added the moment it is written | `call-line`, `chat-line` and `time-line`: none. `greeting` and `no-words`: the turn they ask a reply of |
+| `note.written` | A line of ours, as a `developer` message. Added the moment it is written | `call-line`, `chat-line`, `time-line` and `worker-roster`: none. `greeting` and `no-words`: the turn they ask a reply of |
 | `gem.said` | The gem's own text, as an `assistant` message: what was delivered of it, as heard in a call or as sent in writing, ending in "…" if it was cut. Text said before a tool call is added, whole, when it is sent back to the model with the result; the rest when the reply is settled | The turn of the reply |
 | `tool.called` | A tool call: the gem's own, or a stub of ours | The gem's own: the turn of the reply. A stub: see [The life of a tool call](#the-life-of-a-tool-call) |
 | `tool.result` | A call's result, as the gem was given it: the result itself, the placeholder of a call that went on in the background, or what a stub carries | As its call |
@@ -667,13 +681,13 @@ Every other kind is something that happened. No model is ever sent them.
 | `gem.reset` | none | The user reset the gem (see [`POST /v1/gems/{gem_id}/reset`](#post-v1gemsgem_idreset)). No turn. The gem knows nothing from before it: its conversation is the remembered entries after the latest one |
 | `turn.opened` | `by`, `mode`, `cause` | A reply was asked for. `by` is `user`, `gem` (the gem speaks first in a call) `background_result` (results of calls that went on in the background are to be told, with nothing new from the user) or `event` (events that came in are to be told, with nothing new from the user; when results and events are told together, `event`), or `boss` (a worker's task from its gem). `mode` is `call` or `chat`. `cause` says which ones opened it: `events`, the `seq` of the `event.came` of each event told, and `calls`, the `call_id` of each call whose result is told (the call its stub `delivers`, not the stub's own). Each is there only when it has one: told together, both are. In a call, a reply made again because the first was cut off unheard names what the first told, and any that came in since; its `by` is picked from what came in since alone, so `cause` can hold `events` under `by` `background_result`: read every key it has, whatever `by` says. A worker's turn `by` `boss` has `cause` `{gem, call_id, sent}`: its gem's id, the `call_id` of the gem's `send_worker` call, and the `seq` of the gem's `worker.sent` (null if that could not be written). A turn `by` `user` or `gem` has no `cause`, whatever it tells. An older log may also hold `by` `compaction`: a compaction written as a turn of its own (see [A compaction](#a-compaction)) |
 | `cache.cold` | `reason`, `before` | The conversation starts cold: from here on, long tool results before `before` are sent expired (see [A cold start](#a-cold-start)). `reason` is `settings` (the model, the instructions or the tools changed), `compaction` (the conversation was compacted since the last request that is not a compaction's own) or `quiet` (the provider's cache is taken to have gone). `before` is the `seq` of the last `request.sent` before it. No turn. Written just after the `settings.changed` it follows, if any: in writing before the reply's `turn.opened`, in a call before the call's first line. A `settings` one may follow none, when the change was written inside a compaction |
-| `event.came` | `watch_id`, `source`, `name`, `about`, `data`, `happened_at`, `event_id`, and `worker`, `worker_turn` for a worker's | An event came in for one of the gem's watches, one of its workers answered, or one came for the gem from one of its connections (see [An event](#an-event)). No turn. `watch_id` is the watch that caught it, or null for an event that is no watch's: a worker's or a connection's. `source` is where it came from: `mcp`, `webhook`, `timer`, `worker` or `connection` (not who wrote it, as on what the gem remembers). A worker's `name` is `worker.done` or `worker.failed`, its `about` the worker's name, its `data` the answer (the worker's last message) or why it failed, `worker` the worker's id and `worker_turn` the turn of the worker's log that answered, null for a task that never began (see [Workers](#workers)). `name` is what happened, as its source names it, or `watch.failing`, `watch.paused`, `watch.recovered` or `watch.ended` when it is the watch's own: its state changed, or the user removed it (see [Watches](#watches)), or `connection.signed_in` when the user signed in to a connection that had refused a call of the gem's. `about` is what the watch is for, in the gem's words, or the connection's name. `data` is what happened, as text, cut to 20,000 characters (empty for a timer and for `watch.recovered`). `happened_at` is when it happened, by its source, or when it came in. `event_id` is the source's own id for it, or null: an event whose watch and `event_id` are already written down is not written again, so a source that delivers it again does not wake the gem twice. Like a `gem.reset`, it is never lost: it is stored before the event counts as come in |
+| `event.came` | `watch_id`, `source`, `name`, `about`, `data`, `happened_at`, `event_id`, and `worker`, `worker_turn` for a worker's, plus historical `worker_model` | An event came in for one of the gem's watches, one of its workers answered, or one came for the gem from one of its connections (see [An event](#an-event)). No turn. `watch_id` is the watch that caught it, or null for an event that is no watch's: a worker's or a connection's. `source` is where it came from: `mcp`, `webhook`, `timer`, `worker` or `connection` (not who wrote it, as on what the gem remembers). A worker's `name` is `worker.done` or `worker.failed`, its `about` the worker's name, its `data` the answer (the worker's last message) or why it failed, with any automatic fallback notice described in [Workers](workers.md#when-a-provider-fails), `worker` the worker's id and `worker_turn` the turn of the worker's log that answered, null for a task that never began (see [Workers](#workers)). An older event can include `worker_model`, the configured model saved by a credit recovery switch. `name` is what happened, as its source names it, or `watch.failing`, `watch.paused`, `watch.recovered` or `watch.ended` when it is the watch's own: its state changed, or the user removed it (see [Watches](#watches)), or `connection.signed_in` when the user signed in to a connection that had refused a call of the gem's. `about` is what the watch is for, in the gem's words, or the connection's name. `data` is what happened, as text, cut to 20,000 characters (empty for a timer and for `watch.recovered`). `happened_at` is when it happened, by its source, or when it came in. `event_id` is the source's own id for it, or null: an event whose watch and `event_id` are already written down is not written again, so a source that delivers it again does not wake the gem twice. Like a `gem.reset`, it is never lost: it is stored before the event counts as come in |
 | `compaction.started` | `by` | A compaction began (see [A compaction](#a-compaction)). `by` is who asked: `user` (`POST /compact`), `boss` (a worker's gem, which sent it a task with `context` `compact`) or `auto` (a worker past 150,000 estimated tokens, before a task). An older one has no `by`: the user asked. No turn. Its `seq` is the compaction's id, which its other entries name in `compaction` |
-| `context.compacted` | `summary`, `through`, `by`, `compaction` | The conversation was compacted (see [A compaction](#a-compaction)). From here on, the remembered entries before `through` are sent as `summary`. `through` is the `seq` of the compaction's own `request.sent`. `by` is who asked, as its `compaction.started` says (`user` in an older one). `compaction` is the `seq` of its `compaction.started`. No turn. Like a `gem.reset`, it is never lost: the compaction counts only once it is stored |
+| `context.compacted` | `summary`, `through`, `by`, `compaction` | The conversation was compacted (see [A compaction](#a-compaction)). From here on, the remembered entries before `through` are sent as `summary`. `through` is the `seq` of the compaction's successful `request.sent`. `by` is who asked, as its `compaction.started` says (`user` in an older one). `compaction` is the `seq` of its `compaction.started`. No turn. Like a `gem.reset`, it is never lost: the compaction counts only once it is stored |
 | `compaction.ended` | `compaction`, `outcome`, `error` | The compaction is over. Written last, whatever happened. `outcome` is `done`, `failed` or `cut` (the backend stopped it). `error` is why it failed, or null. No turn |
 | `settings.changed` | any of `model`, `instructions`, `tools` | What the gem's requests are made with differs from what was last written down. Only the parts that changed are there, each in full (see below). Written before what it applies to: in writing, before the reply's `turn.opened`; in a call, just after `call.opened`, before the call's first line. Then it has no turn, and holds from there on. A change found later, at a request, has that request's turn (see below) |
-| `request.sent` | `request`, `attempt`, `think`, `count`, and `compaction` for a compaction's own | A request went to the model. `request` is its number for this gem. `attempt` is always 1 for now: a request the provider's library tries again by itself is not seen. `think` is whether the model was asked to think first. `count` is how many items it was sent, reasoning left out (see below). A compaction's own request has no turn and names the compaction (`compaction`, the `seq` of its `compaction.started`); no other request has that field |
-| `request.done` | `request`, `attempt`, `outcome`, `text`, `reasoning`, `calls`, `first_token_at`, `usage`, `cost_usd`, `priced`, `error`, and `compaction` for a compaction's own | How that request ended (see below). Its `turn` and `compaction` are its `request.sent`'s |
+| `request.sent` | `request`, `attempt`, `think`, `count`, and `compaction` for a compaction's own | A request went to the model. `request` is its number for this gem. `attempt` starts at 1 and advances for every fallback Cortex tries for that request. A retry inside the provider SDK is part of the same attempt. `think` is whether the model was asked to think first. `count` is how many items it was sent, reasoning left out (see below). A compaction's own request has no turn and names the compaction (`compaction`, the `seq` of its `compaction.started`); no other request has that field |
+| `request.done` | `request`, `attempt`, `outcome`, `text`, `reasoning`, `calls`, `first_token_at`, `usage`, `cost_usd`, `priced`, `error`, and `compaction` for a compaction's own | How that request ended (see below). Its `request`, `attempt`, `turn` and `compaction` match its `request.sent`'s |
 | `tool.started` | `request`, `call_id`, `name`, `connection` | A tool call started running. `request` is the request that made it: its arguments are in that request's `request.done`, under `calls`. `connection` is the connection's name, or null for a built-in tool |
 | `tool.backgrounded` | `call_id` | The reply that made the call was over while the call still ran. It carries on in the background, and the gem was given the placeholder as its result |
 | `search.ran` | `call_id`, `attempt`, `service`, `model`, `outcome`, `error`, `seconds`, `sources`, `usage`, `calls`, `via`, `cost_usd`, `priced` | One try at a web search ended (see [The life of a tool call](#the-life-of-a-tool-call)). `call_id` is the `web_search` call it is a try of. `attempt` is 1, 2, … within that call: a try after the first ran because the one before it failed. `service` is `openai` (OpenAI's own built-in search) or `parallel`. `model` is the model that ran OpenAI's search, or null for Parallel's. `outcome` is `done`, `failed` or `cancelled` (the call was stopped while this try ran). `error` is why it failed, in words (a timeout says so), or null. `seconds` is how long the try took. `sources` is how many pages it gave the gem (OpenAI's: the sources it cited; Parallel's: the pages it returned), or null unless `done`. What it was charged for, and what that cost (see **What a web search cost**, below): `usage`, `calls`, `cost_usd` and `priced`. `via` is the way OpenAI's request went, `api` or `proxy`, whatever became of it, or null for Parallel's. An older log's `search.ran` has none of these five fields: they are absent, not null, and its cost is not known. Written when the try ends, before its call's `tool.done`. Its `turn` is its call's |
@@ -790,8 +804,8 @@ so its `turn.closed` can come before its `request.done`.
 `proxy` (only OpenAI has a proxy).
 The way in is read again for every request, so switching between the API key and the
 proxy writes a `settings.changed` with `model` just before the next request, with that
-request's turn, in a call too. So does a change whose entry could not be written: the
-next request says all three parts again.
+request's turn, in a call too. A fallback attempt records its own model and route, and
+the next request records the primary again if it differs.
 `instructions` is the three layers in order, each `{"name", "text"}`: `darbar`, `gem`,
 `model`. Joined, they are the instructions as sent. Nothing in them changes by itself:
 a new day is no change (the date is a line, see [The time](#the-time)). An entry written
@@ -809,14 +823,13 @@ A compaction (see [Compaction](#compaction)) sums up the whole conversation. It 
 turn, and takes no turn number. Its entries, in order:
 
 1. `compaction.started`, with who asked (`by`). Its `seq` is the compaction's id.
-2. The request that wrote the summary: `request.sent` and `request.done`, with its
-   tokens and its cost, and `compaction`.
+2. The summary request's attempts: a `request.sent` and `request.done` for each, with
+   its tokens, cost and `compaction`.
 3. On success, `context.compacted`, with `compaction`.
 4. `compaction.ended`, last, whatever happened: `done`, `failed` or `cut`.
 
-All of them have `turn` null. Between the first two there may be a `settings.changed`,
-as before a reply, but never a `cache.cold`: the summary request reads no cache, so it
-is not checked for a cold start. The first request after the compaction starts cold for
+All of them have `turn` null. The first attempt and each fallback can have a
+`settings.changed` before it. The summary request skips the cold-start check. The first request after the compaction starts cold for
 it (see [A cold start](#a-cold-start)).
 
 An older log may hold a compaction written as a turn of its own: `turn.opened` with `by`
@@ -874,7 +887,7 @@ The `summary` is written from it by the backend:
 It is sent as one line of ours whose text starts `The conversation before this point,
 summed up:`, then an empty line, then the summary.
 
-Its `through` is the `seq` of its own `request.sent`: every remembered entry before it
+Its `through` is the `seq` of its successful `request.sent`: every remembered entry before it
 was in the summary request. From the latest `context.compacted` since the latest reset,
 every request is sent its `summary`, as one line of ours, then only the remembered
 entries from its `through` on: what came after the compaction (the next line that gives
@@ -891,8 +904,8 @@ There is nothing to compact when no remembered entry has a `seq` at or after the
 `through` of the compaction in force (or, with none, when the gem remembers nothing
 since its latest reset).
 
-A failed request leaves its `request.done` `failed`, no `context.compacted`, and
-`compaction.ended` `failed`.
+A failed attempt leaves its `request.done` `failed`. If no attempt produced a valid
+summary, the compaction ends with `compaction.ended` `failed` and stores no summary.
 
 ### The time
 
@@ -957,6 +970,7 @@ The 9:10 and the 9:40.
 ```
 
 `worker.failed` says `Your worker "reader" could not finish its task, and this is why.`
+An older event after a credit recovery switch can include `worker_model` in its opening tag.
 in its place, then why.
 
 And what a gem is told when the user signs in to a connection that refused one of its
@@ -1343,17 +1357,19 @@ A gem can send tasks to workers of its own: gems with a `boss`, each working for
 one gem in the background, and keeping its context between tasks. How they run is in
 [Workers](workers.md). A worker never talks to the user: it has no calls ("a worker has
 no calls"), no watches and no workers, and a `chat.send` to it is refused. Its gem's
-tools for them are `send_worker`, `stop_worker`, `workers` (a list of them) and
+tools for them are `send_worker`, `stop_worker`, `retire_worker`, `workers` (a list of them) and
 `worker_activity` (a look at one, which changes nothing).
 
 | Route | Does |
 | --- | --- |
 | `GET /v1/gems/{gem_id}/workers` | The gem's workers, the newest first. A gem that is not there is a 404; a worker has none |
+| `GET /v1/gems/{gem_id}/workers/retired` | A bare array of the same configs as `GET /v1/gems/{worker_id}`, including `id`, `name`, `model`, `boss` and `deleted_at`. It lists workers deleted on their own by their boss or by the user, most recently deleted first, even after the boss is deleted. Workers deleted with the boss appear on the boss's `/workers` route. An unknown gem id returns 404 |
 | Every other route of a gem, with a worker's id | As for a gem: its config (`GET`, `PATCH`, `DELETE`), `/chat`, `/log` and its entries, `/context`, `/compact`, `/reset`. A worker's `boss` cannot be changed, and its name is its own among its gem's workers (another is a 409) |
 
 Deleting a gem deletes its workers, and each is kept as the gem is (see
 [A deleted gem](#a-deleted-gem)): its gem's `/workers` still lists them. A worker deleted
-on its own leaves its gem's list. A worker's config is a gem's, with `boss` its gem's
+on its own moves to its gem's `/workers/retired` list and sends `worker.changed` with
+its original id. A worker's config is a gem's, with `boss` its gem's
 id (null for a gem), its instructions the worker instructions it was made with, its
 built-in tools its gem's when it was made, and its model the one saved by its user or
 gem (see [Workers](workers.md#the-model-of-a-worker)). It uses the
@@ -1384,7 +1400,7 @@ A worker, as `GET /v1/gems/{gem_id}/workers` answers:
 - `last_active_at` is when its log last had anything written, or null.
 - `context_tokens` is the estimate `GET /v1/gems/{id}/context` gives for the worker
   (its `tokens`), null only when it cannot be worked out.
-- `turns` counts worker turns since reset, including a credit retry.
+- `turns` counts worker turns since reset.
 
 **A task streams like a reply an event wakes.** To every open socket, and made and
 stored even with none: first `chat.task` (`gem` the worker's id, `boss`, `text` the
@@ -1429,11 +1445,9 @@ that entry), the worker's requests and tools, its `turn.closed`, then the gem's
 (its `cause.events`) and the reply it woke. Every entry of a worker's log is its own,
 costs included.
 
-A [credit retry](workers.md#when-a-provider-runs-out-of-credits) opens a second
-worker turn with another `worker.sent` for the same `call_id`. Only the first stores
-the task as `user.said`. The client sees one `chat.task` and one terminal frame.
-The final event names the second turn and includes the switch before the result in
-`data`.
+Model fallback attempts stay within the task's turn. Older logs can have two worker
+turns tied to the same `call_id` after a credit switch. The first stores the task, and
+the event names the second turn.
 
 ## Watches
 

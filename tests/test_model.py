@@ -18,7 +18,7 @@ from openai import AsyncOpenAI
 from app.adapters.anthropic_adp import AnthropicAdapterClass
 from app.adapters.openai_adp import OpenAIAdapterClass
 from app.adapters.subq_adp import SubQAdapterClass
-from app.entities import voice_ent
+from app.entities import model_recovery, voice_ent
 from app.entities.model import (
     SEARCH_TOOL,
     CallStarted,
@@ -919,13 +919,13 @@ async def test_a_conversation_is_opened_on_the_gem_s_model_or_the_configured_one
     provider: str,
 ) -> None:
     built: list[tuple[object, str]] = []
-    real = voice_ent.model_for
+    real = model_recovery.model_for
 
     def spy(llm, name, tools, **rest):
         built.append((llm, name))
         return real(llm, name, tools, **rest)
 
-    monkeypatch.setattr(voice_ent, "model_for", spy)
+    monkeypatch.setattr(model_recovery, "model_for", spy)
     monkeypatch.setattr(voice_ent.settings, "voice_model", configured)
     adapters = _adapters(openai_key=True, anthropic_key=True, subq_key=True)
     entity = _entity(adapters)

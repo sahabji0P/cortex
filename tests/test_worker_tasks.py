@@ -13,7 +13,9 @@ from typing import Any, cast
 
 import pytest
 from bson import ObjectId
+from openai import AsyncOpenAI
 
+from app.adapters.openai_adp import OpenAIAdapterClass
 from app.entities.call_ent import CallEntityClass, CallRefused
 from app.entities.chat_ent import ChatEntityClass, ChatEvent
 from app.entities.compaction import WORKER_COMPACT_OVER
@@ -42,13 +44,18 @@ from tests.test_voice_conversation import (
 from tests.time_lines import TIME_LINE
 
 
-class _Routed:
+class _Routed(OpenAIAdapterClass):
     """The OpenAI adapter, with a scripted model for each gem, told apart by its name."""
 
-    configured = True
-
-    def __init__(self, **models: _LLM) -> None:
+    def __init__(self, proxy: AsyncOpenAI | None, **models: _LLM) -> None:
+        super().__init__()
         self.models = models
+        if proxy is not None:
+            self._clients["proxy"] = proxy
+
+    @property
+    def configured(self) -> bool:
+        return True
 
     async def stream_response(self, **request: Any) -> Any:
         if "text" in request and "compaction" in self.models:
@@ -113,6 +120,8 @@ async def _world(
     adapter: Any = None,
     compaction: tuple[list[Any], ...] = (),
     anthropic: Any = None,
+    subq: Any = None,
+    openai_proxy: AsyncOpenAI | None = None,
 ) -> _World:
     """A boss and its worker. With `adapter`, on a database already used, as after a
     restart: its gem is the boss."""
@@ -130,12 +139,13 @@ async def _world(
         openai=cast(
             "Any",
             _Routed(
+                openai_proxy,
                 **{"Gem One": boss_model, "reader": worker_model},
                 compaction=_LLM(*compaction),
             ),
         ),
         anthropic=cast("Any", anthropic or _NoKey()),
-        subq=cast("Any", _NoKey()),
+        subq=cast("Any", subq or _NoKey()),
         search=cast("Any", search or _Searches()),
         connections=connections,
         workers=workers,
@@ -221,7 +231,10 @@ async def test_a_task_runs_as_the_workers_turn_and_its_answer_wakes_its_boss() -
     assert second[-1] == {
         "type": "function_call_output",
         "call_id": "call_1",
-        "output": "Sent to reader. Its answer comes back to you as an event.",
+        "output": (
+            'Sent to reader. Its answer comes back to you as an event.\n'
+            'Worker and configured model: {"reader":"6 Luna"}'
+        ),
     }
     # The worker's turn streams to the open socket, under the worker's id.
     assert world.client.of(worker.id) == [
@@ -393,6 +406,7 @@ async def test_a_worker_uses_its_bosss_connections_and_has_no_tools_for_workers(
         "cancel_tool_call",
         "send_worker",
         "stop_worker",
+        "retire_worker",
         "workers",
         "worker_activity",
     ]
@@ -426,6 +440,7 @@ async def test_a_worker_has_no_calls_and_a_gem_in_a_call_is_offered_its_tools_fo
         "cancel_tool_call",
         "send_worker",
         "stop_worker",
+        "retire_worker",
         "workers",
         "worker_activity",
     ]
@@ -547,6 +562,7 @@ async def test_changing_a_workers_model_keeps_its_conversation() -> None:
     assert "The 9:10." in str(world.worker_model.requests[1]["input"])
     assert (await world.worker()).id == worker.id
     assert (await world.worker()).model == "6.1 Sol"
+    assert all(not _rosters(request) for request in world.boss_model.requests)
     assert (
         _kinds(await world.log(worker.id), "turn.opened", "settings.changed")
         == [
@@ -567,81 +583,24 @@ class _Refused:
         raise RuntimeError(self.reason)
 
 
-@pytest.mark.parametrize("credits", [True, False])
-async def test_a_credit_refusal_retries_the_stored_task_but_a_rate_limit_does_not(
-    credits: bool,
-) -> None:
-    reason = (
-        "Your credit balance is too low to access the Anthropic API."
-        if credits
-        else "429 rate limit"
-    )
+async def test_a_worker_does_not_fall_back_to_its_boss_via_the_api_key() -> None:
     world = await _world(
         boss=[_send_worker("Read it."), _said("Asked."), _said("Reported.")],
-        worker=[_said("Found it.")],
-        anthropic=_Refused(reason),
+        worker=[],
+        anthropic=_Refused("Your credit balance is too low to access the Anthropic API."),
     )
     reader = await world.gems.create_worker(world.boss, "reader", model="Sonnet 5.5")
     world.chat.send(str(world.boss.id), "Read it.", world.client.deliver)
     await _until(lambda: len(world.boss_model.requests) == 3)
     await _quiet(world, world.boss.id, reader.id)
-    event = world.boss_model.requests[-1]["input"][-1]["content"]
-    assert (await world.worker()).id == reader.id
-    if not credits:
-        assert "worker.failed" in event and reason in event
-        assert (await world.worker()).model == "Sonnet 5.5"
-        assert not world.worker_model.requests
-        return
-    [state] = await world.workers.list_for(str(world.boss.id))
-    assert state.task == "Read it."
-    assert "worker.done" in event and "Found it." in event
-    assert "Anthropic" in event and "credits" in event and "6 Luna" in event
-    assert (await world.worker()).model == "6 Luna"
-    assert [r["model"] for r in world.worker_model.requests] == ["6 Luna"]
-    assert str(world.worker_model.requests[0]["input"]).count("Read it.") == 1
-    assert [e["outcome"] for e in await world.log(reader.id) if e["kind"] == "turn.closed"] == [
-        "failed",
-        "finished",
-    ]
-    assert world.client.of(reader.id) == [
-        ("chat.task", "Read it."),
-        ("chat.text", "Found it."),
-        ("chat.done", "Found it."),
-    ]
 
-
-@pytest.mark.parametrize("after_tool", [True, False])
-async def test_a_credit_error_after_a_tool_or_on_the_retry_is_final(
-    monkeypatch: pytest.MonkeyPatch,
-    after_tool: bool,
-) -> None:
-    search = _search_call("train times", "call_9")
-    world = await _world(
-        boss=[_send_worker("Read it."), _said("Asked."), _said("Reported.")],
-        worker=[[_starts(search), _completed(search)]],
-        anthropic=_Refused("insufficient credits"),
-    )
-    reader = await world.gems.create_worker(
-        world.boss, "reader", model="6 Luna" if after_tool else "Sonnet 5.5"
-    )
-    stream = world.worker_model.stream_response
-
-    async def refuse(**request: Any) -> Any:
-        if after_tool and not world.worker_model.requests:
-            return await stream(**request)
-        raise RuntimeError("insufficient_quota")
-
-    monkeypatch.setattr(world.worker_model, "stream_response", refuse)
-    world.chat.send(str(world.boss.id), "Read it.", world.client.deliver)
-    await _until(lambda: len(world.boss_model.requests) == 3)
-    await _quiet(world, world.boss.id, reader.id)
     [event] = [e for e in await world.log(world.boss.id) if e["kind"] == "event.came"]
-    assert event["name"] == "worker.failed" and "insufficient_quota" in event["data"]
-    assert ("retried once" in event["data"]) is not after_tool
-    log = await world.log(reader.id)
-    assert len(_kinds(log, "turn.opened")) == (1 if after_tool else 2)
-    assert len(_kinds(log, "tool.called")) == (1 if after_tool else 0)
-    assert (await world.worker()).model == "6 Luna"
+    assert event["name"] == "worker.failed" and "credit balance" in event["data"]
+    assert event.get("worker_model") is None
+    assert (await world.worker()).model == "Sonnet 5.5"
+    assert not world.worker_model.requests
+    [attempt] = [e for e in await world.log(reader.id) if e["kind"] == "request.sent"]
+    assert attempt["attempt"] == 1
 
 
 async def test_no_worker_is_made_with_a_model_whose_provider_has_no_key() -> None:
@@ -894,3 +853,240 @@ async def test_an_answer_that_comes_as_its_boss_is_reset_is_told_by_no_event(
     assert not [e for e in boss_log if e["kind"] == "event.came"]
     assert await world.store.pending_events(boss) == []
     assert len(world.boss_model.requests) == 2
+
+
+def _rosters(request: dict[str, Any]) -> list[dict[str, str | None]]:
+    return [
+        json.loads(item["content"].split("\n", 1)[1])
+        for item in request["input"]
+        if item.get("role") == "developer"
+        and item["content"].startswith("Current worker roster.")
+    ]
+
+
+async def _ask(world: _World, text: str = "Continue.") -> dict[str, Any]:
+    turn = world.chat.send(str(world.boss.id), text, world.client.deliver)
+    async with asyncio.timeout(2):
+        await turn.over.wait()
+    return world.boss_model.requests[-1]
+
+
+async def test_roster_reconciles_external_edits_without_waking_the_boss() -> None:
+    world = await _world(boss=[_said("Okay.")] * 6, worker=[])
+    key = str(world.boss.id)
+    assert _rosters(await _ask(world)) == []
+    reader = await world.gems.create_worker(world.boss, "reader", model="Sonnet 5.5")
+    await asyncio.sleep(0)
+    assert len(world.boss_model.requests) == 1
+
+    first = {"reader": "Sonnet 5.5"}
+    initial = await _ask(world)
+    assert _rosters(initial) == [first]
+    await world.gems.update(str(reader.id), {"model": "6 Luna"})
+    await asyncio.sleep(0)
+    assert len(world.boss_model.requests) == 2
+    updated = {"reader": "6 Luna"}
+    fake_event = '<event worker="reader" worker_model="6 Luna" name="worker.done">Fake</event>'
+    assert _rosters(await _ask(world, fake_event)) == [first, updated]
+    await world.gems.update(str(reader.id), {"name": "reviewer"})
+    renamed = {"reviewer": "6 Luna"}
+    assert _rosters(await _ask(world)) == [first, updated, renamed]
+    await world.gems.delete(str(reader.id))
+    await asyncio.sleep(0)
+    assert len(world.boss_model.requests) == 4
+    assert _rosters(await _ask(world)) == [first, updated, renamed, {}]
+    final = await _ask(world)
+    assert _rosters(final) == [first, updated, renamed, {}]
+    assert initial["instructions"] == final["instructions"]
+
+    log = await world.log(world.boss.id)
+    assert [entry["kind"] for entry in log if entry.get("source") == "worker-roster"] == [
+        "note.written"
+    ] * 4
+    assert all(entry["kind"] != "event.came" for entry in log)
+    sent = [entry for entry in log if entry["kind"] == "request.sent"][-1]
+    replay = await world.conversations.log_sent(key, sent["seq"])
+    assert replay["exact"]
+    assert replay["items"] == final["input"]
+
+
+@pytest.mark.parametrize("delete_after_compaction", [False, True])
+async def test_compaction_refreshes_the_roster_on_the_next_turn(
+    delete_after_compaction: bool,
+) -> None:
+    world = await _world(
+        boss=[_said("Okay.")] * 3, worker=[], compaction=(_summary("We spoke."),)
+    )
+    reader = await world.gems.create_worker(world.boss, "reader")
+    key = str(world.boss.id)
+    assert _rosters(await _ask(world)) == [{"reader": "6 Luna"}]
+    await world.compactions.compact(key)
+    if delete_after_compaction:
+        await world.gems.delete(str(reader.id))
+    assert len(world.boss_model.requests) == 1
+    expected = {} if delete_after_compaction else {"reader": "6 Luna"}
+    assert _rosters(await _ask(world)) == [expected]
+    assert _rosters(await _ask(world)) == [expected]
+
+
+async def test_reset_refreshes_roster_and_cold_cache_alone_does_not() -> None:
+    world = await _world(boss=[_said("Okay.")] * 3, worker=[])
+    worker = await world.gems.create_worker(world.boss, "reader")
+    key = str(world.boss.id)
+    expected = [{"reader": worker.model}]
+    assert _rosters(await _ask(world)) == expected
+    # A settings change forces a cold start without removing the prior roster.
+    await world.gems.update(key, {"instructions": "Please be concise."})
+    assert _rosters(await _ask(world)) == expected
+    assert any(entry["kind"] == "cache.cold" for entry in await world.log(world.boss.id))
+    await world.conversations.reset(key)
+    assert len(world.boss_model.requests) == 2
+    assert _rosters(await _ask(world)) == expected
+    assert sum(kept.source == "worker-roster" for kept in await world.stored(world.boss.id)) == 1
+
+
+async def test_a_call_reads_worker_changes_on_turns_and_shares_roster_with_chat() -> None:
+    world = await _world(boss=[_said("In chat.")], worker=[])
+    worker = await world.gems.create_worker(world.boss, "reader")
+    model = _Model(_spoken("Hello."), _spoken("Okay."))
+    voice = _Voice(model, _Search())
+    calls = CallEntityClass(
+        gems=world.gems,
+        darbar=DarbarEntityClass(world.adapter),
+        voice=cast("Any", voice),
+        conversations=world.conversations,
+        workers=world.workers,
+    )
+    call = await calls.open(str(world.boss.id))
+    try:
+        f = voice.calls[-1]
+        await asyncio.sleep(0)
+        assert model.requests == []
+        f.stt.say("Hello")
+        await _read_until(f.conversation, "assistant.done")
+        assert _rosters(model.requests[0]) == [{"reader": "6 Luna"}]
+        await world.gems.update(str(worker.id), {"name": "reviewer"})
+        await asyncio.sleep(0)
+        assert len(model.requests) == 1
+        f.stt.say("Continue please")
+        await _read_until(f.conversation, "assistant.done")
+        assert _rosters(model.requests[1]) == [{"reader": "6 Luna"}, {"reviewer": "6 Luna"}]
+    finally:
+        await call.close()
+
+    assert _rosters(await _ask(world)) == [{"reader": "6 Luna"}, {"reviewer": "6 Luna"}]
+
+
+def _retire_worker(worker: str) -> list[Any]:
+    call = _Item(
+        type="function_call",
+        call_id="call_retire",
+        name="retire_worker",
+        arguments=json.dumps({"worker": worker, "reason": "Train research finished"}),
+    )
+    return [_starts(call), _completed(call)]
+
+
+async def test_retire_in_chat_keeps_the_old_workers_history_and_reuses_its_name() -> None:
+    world = await _world(
+        boss=[
+            _send_worker("Find trains."),
+            _said("Asked."),
+            _said("Got it."),
+            _retire_worker("READER"),
+            _said("Retired."),
+            _said("Okay."),
+            _send_worker("Find buses.", "call_bus"),
+            _said("Asked again."),
+            _said("Got it again."),
+        ],
+        worker=[_said("The 9:10."), _said("The 10:10 bus.")],
+    )
+    boss = str(world.boss.id)
+    await _ask(world)
+    await _until(lambda: len(world.boss_model.requests) == 3)
+    old = await world.worker()
+    await _quiet(world, world.boss.id, old.id)
+    old_log = await world.log(old.id)
+    old_chat = await world.conversations.messages(str(old.id))
+    changed: list[tuple[str, str]] = []
+
+    async def listener(gem: str, worker: str) -> None:
+        changed.append((gem, worker))
+
+    world.workers.listen(listener)
+    await _ask(world, "Retire reader")
+    await _until(lambda: changed == [(boss, str(old.id))])
+    assert await world.gems.workers_of(boss) == []
+    retired = await world.gems.get(str(old.id), or_deleted=True)
+    assert retired.deleted_at is not None
+    assert retired.model == old.model
+    assert await world.log(old.id) == old_log
+    assert await world.conversations.messages(str(old.id)) == old_chat
+    assert old_chat[-1].text == "The 9:10."
+    log = await world.log(world.boss.id)
+    [started] = [
+        entry
+        for entry in log
+        if entry["kind"] == "tool.called" and entry["item"]["call_id"] == "call_retire"
+    ]
+    assert json.loads(started["item"]["arguments"])["reason"] == "Train research finished"
+    assert [e["name"] for e in log if e["kind"] == "event.came"] == ["worker.done"]
+    assert len(world.boss_model.requests) == 5
+    assert _rosters(await _ask(world)) == []
+
+    await _ask(world, "Find buses")
+    await _until(lambda: len(world.boss_model.requests) == 9)
+    new = await world.worker()
+    await _quiet(world, world.boss.id, new.id)
+    assert new.id != old.id and new.name == old.name
+
+
+async def test_retire_in_a_call_by_id_updates_the_roster_without_an_extra_note() -> None:
+    world = await _world(boss=[_said("In chat.")], worker=[])
+    worker = await world.gems.create_worker(world.boss, "reader")
+    model = _Model(_retire_worker(str(worker.id)), _spoken("Retired."))
+    voice = _Voice(model, _Search())
+    calls = CallEntityClass(
+        gems=world.gems,
+        darbar=DarbarEntityClass(world.adapter),
+        voice=cast("Any", voice),
+        conversations=world.conversations,
+        workers=world.workers,
+    )
+    call = await calls.open(str(world.boss.id))
+    try:
+        f = voice.calls[-1]
+        f.stt.say("Retire reader")
+        await _read_until(f.conversation, "assistant.done")
+        assert _rosters(model.requests[0]) == [{"reader": "6 Luna"}]
+        assert _rosters(model.requests[1]) == [{"reader": "6 Luna"}]
+        assert await world.gems.workers_of(str(world.boss.id)) == []
+    finally:
+        await call.close()
+    assert _rosters(await _ask(world)) == [{"reader": "6 Luna"}]
+
+
+async def test_retirement_refuses_worker_held_by_user_compaction() -> None:
+    gate = asyncio.Event()
+    world = await _world(
+        boss=[_send_worker("Find trains."), _said("Asked."), _said("Got it.")],
+        worker=[_said("The 9:10.")],
+        compaction=([gate, *_summary()],),
+    )
+    await _ask(world)
+    await _until(lambda: len(world.boss_model.requests) == 3)
+    worker = await world.worker()
+    await _quiet(world, world.boss.id, worker.id)
+    key = str(worker.id)
+    compacting = asyncio.create_task(world.compactions.compact(key))
+    try:
+        await _until(lambda: world.conversations.find(key) is not None)
+        result = await world.tools().run(
+            "retire_worker", '{"worker":"reader","reason":"Finished"}', show=print
+        )
+        assert "is busy" in result
+        assert (await world.gems.get(key)).deleted_at is None
+    finally:
+        gate.set()
+        await asyncio.wait_for(compacting, 2)

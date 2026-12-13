@@ -78,6 +78,7 @@ type Mode = Literal["call", "chat"]
 # - `greeting`     our line that asks the gem to speak first in a call
 # - `no-words`     our line that says the user made a sound with no words in it
 # - `time-line`    our line that gives the date and the time
+# - `worker-roster`  our note with the names and models of the gem's workers
 # - `event`        an event a watch of the gem's caught, told as a user message in an
 #                  event tag: outside data, not the user's words
 type Source = Literal[
@@ -93,6 +94,7 @@ type Source = Literal[
     "greeting",
     "no-words",
     "time-line",
+    "worker-roster",
     "event",
 ]
 
@@ -285,6 +287,8 @@ def event_told(came: Mapping[str, Any], seq: int, at: datetime | None = None) ->
     if source == "worker":
         # One of the gem's workers answered, or could not: `about` is its name.
         opening = f'<event worker="{attribute("about")}" '
+        if came.get("worker_model"):
+            opening += f'worker_model="{attribute("worker_model")}" '
         if came.get("name") == "worker.done":
             said = f'Your worker "{about}" finished its task, and this is its answer.'
         else:

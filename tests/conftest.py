@@ -96,6 +96,8 @@ def every_request_is_sent_what_its_gem_remembers(monkeypatch: pytest.MonkeyPatch
         think: bool,
         *,
         compaction: int | None = None,
+        attempt: int = 1,
+        number: int | None = None,
     ) -> Any:
         remembered = remembered_now(self)
         old = list(items[-1:]) == [closing()]  # as an older log wrote one, in a turn
@@ -107,7 +109,9 @@ def every_request_is_sent_what_its_gem_remembers(monkeypatch: pytest.MonkeyPatch
         sent = [item for item in items if not is_reasoning(item)]
         if remembered is not None and sent != remembered:
             differed.append((sent, remembered))
-        return request(self, turn, items, think, compaction=compaction)
+        return request(
+            self, turn, items, think, compaction=compaction, attempt=attempt, number=number
+        )
 
     monkeypatch.setattr(LogEntityClass, "remember", remembering)
     monkeypatch.setattr(LogEntityClass, "give_up", giving_up)

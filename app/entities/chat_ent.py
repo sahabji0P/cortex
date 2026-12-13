@@ -54,20 +54,11 @@ from app.entities.darbar_ent import DarbarEntityClass
 from app.entities.gem_ent import GemConfig, GemEntityClass
 from app.entities.gem_log import Cause, Recording
 from app.entities.history import Mode, TimeTold, mode_line, shown, told
-from app.entities.instructions import Layer, instruction_layers, joined
 from app.entities.late_results import LateResult
-from app.entities.model import (
-    LLM,
-    MODELS,
-    Item,
-    Model,
-    ModelName,
-    adapter_for,
-    is_openai,
-    model_for,
-    provider_of,
-)
+from app.entities.model import LLM, Item, ModelName, adapter_for, is_openai, provider_of
+from app.entities.model_recovery import ModelPlan, ModelTarget, fallback_targets
 from app.entities.pending_events import PendingEvent, told_events
+from app.entities.providers_ent import DEFAULT_FALLBACKS, ProviderEntityClass
 from app.entities.tools import Toolbox, gem_toolbox
 from app.entities.watch_ent import WatchEntityClass
 from app.entities.worker_ent import Task, Worked, WorkerEntityClass
@@ -187,10 +178,7 @@ class Ready:
 class NextRequest:
     """What a gem's next request in writing is made with, and the items it is sent."""
 
-    model: Model
-    tools: Toolbox
-    layers: list[Layer]
-    record: Recording
+    plan: ModelPlan
     sent: list[Item]
 
 
@@ -208,6 +196,7 @@ class ChatEntityClass:
         connections: ConnectionEntityClass | None = None,
         watches: WatchEntityClass | None = None,
         workers: WorkerEntityClass | None = None,
+        providers: ProviderEntityClass | None = None,
     ) -> None:
         self._gems = gems
         self._darbar = darbar
@@ -223,6 +212,7 @@ class ChatEntityClass:
         # A gem's workers. Without it, no gem is offered the tools for them. Their tasks
         # run here.
         self._workers = workers
+        self._providers = providers
         if workers is not None:
             workers.run_tasks_with(self.work)
             workers.check_models_with(self.unusable)
@@ -403,42 +393,13 @@ class ChatEntityClass:
         return Ready(gem, self._adapter(name), name)
 
     def _adapter(self, name: ModelName) -> LLM:
-        return adapter_for(
-            name, openai=self._openai, anthropic=self._anthropic, subq=self._subq
-        )
+        return adapter_for(name, openai=self._openai, anthropic=self._anthropic, subq=self._subq)
 
     def unusable(self, name: ModelName) -> str | None:
         """Why no reply can be made with the model: its provider has no key. Or None."""
         if self._adapter(name).configured:
             return None
         return f"no {provider_of(name)} key is set, so {name} cannot be used"
-
-    async def _credit_retry(
-        self, turn: ChatTurn, ready: Ready, task: Task, error: Exception
-    ) -> Ready | None:
-        """Switch only before any output or tool use. Prefer the boss's provider."""
-        progress = turn.progress()
-        if (
-            turn.was_cut
-            or progress is None
-            or progress.rounds != 1
-            or progress.text
-            or progress.calls
-            or not _credits(error)
-        ):
-            return None
-        boss = task.boss.model or settings.voice_model
-        candidates: list[ModelName] = [boss, *(info.name for info in MODELS if info.listed)]
-        for name in candidates:
-            if provider_of(name) == provider_of(ready.name) or self.unusable(name):
-                continue
-            key = str(ready.gem.id)
-            current = await self._gems.get(key)
-            if turn.was_cut or current.model != ready.gem.model:
-                return None
-            changed = await self._gems.update(key, {"model": name})
-            return Ready(changed, self._adapter(name), name)
-        return None
 
     async def _write(
         self,
@@ -466,7 +427,6 @@ class ChatEntityClass:
         gem = ready.gem
         late = self._conversations.gem(key).late
         made = await self.next_request(ready, key, history)
-        record = made.record
         number = None
         if task is not None:
             # The task's turn is numbered first, so the boss's log can name it: then the
@@ -475,14 +435,18 @@ class ChatEntityClass:
             sent = task.sent(number)
             cause = Cause(gem=str(task.boss.id), call_id=task.call_id, sent=sent)
         conversation = WrittenConversation(
-            model=made.model,
-            tools=made.tools,
-            instructions=joined(made.layers),
+            model=made.plan,
+            tools=made.plan.tools,
             history=made.sent,
             last_mode=history.mode,
             late=late,
-            record=record,
+            record=made.plan.record,
             time_told=TimeTold(time_zone, history.last_time),
+            roster=(
+                self._workers.roster_for(gem.id, history)
+                if self._workers is not None and gem.boss is None
+                else None
+            ),
         )
         turn.begin(conversation)
         ended, failure = await _read(
@@ -506,46 +470,23 @@ class ChatEntityClass:
             late.forget(conversation.left_running)
             said = f"the reply could not be stored: {exc}"
             await tell("chat.error", said)
-            return Worked("failed", said, number)
+            return Worked("failed", said, number, tuple(made.plan.recovery))
         # From here on their placeholders are stored, so their results have to be taken
         # when they come, whatever fails next.
         if await self._conversations.gone(gem.id):
             # The gem was deleted while its reply was being written. What it added stays
             # in its log, but nothing will tell its calls' results: they are stopped.
             late.forget(conversation.left_running)
-        if failure is not None and task is not None and text is not None:
-            # The second turn answers the stored task. With no new text it cannot retry.
-            retry = await self._credit_retry(turn, ready, task, failure)
-            if retry is not None:
-                history, _ = await self._load(gem.id, [], events=False)
-                retried = await self._write(
-                    turn,
-                    key,
-                    retry,
-                    history,
-                    None,
-                    at,
-                    gem_id,
-                    deliver,
-                    task=task,
-                    time_zone=time_zone,
-                )
-                notice = (
-                    f"{provider_of(ready.name)} had insufficient credits for {ready.name}. "
-                    f"Switched {gem.name} to {retry.name} ({provider_of(retry.name)}) and "
-                    "retried once. Tell the user about the switch and the result.\n"
-                )
-                return Worked(retried.outcome, notice + retried.text, retried.turn)
         if failure is not None:
             said = f"reply failed: {failure}"
             await tell("chat.error", said)
-            return Worked("failed", said, number)
+            return Worked("failed", said, number, tuple(made.plan.recovery))
         if ended is None:
             return Worked("cut", "", number)  # its client went, which cuts it
         await tell("chat.done" if ended.type == "done" else "chat.cut", ended.text)
         if ended.type == "done":
-            return Worked("done", conversation.said_last, number)
-        return Worked("cut", ended.text, number)
+            return Worked("done", conversation.said_last, number, tuple(made.plan.recovery))
+        return Worked("cut", ended.text, number, tuple(made.plan.recovery))
 
     async def next_request(
         self,
@@ -567,21 +508,24 @@ class ChatEntityClass:
         """
         gem = ready.gem
         tools = await self.toolbox(gem, key, history.items)
-        model = model_for(ready.llm, ready.name, tools.specs, cache_key=str(gem.id))
         # Read for every reply, so a change to it applies from the next message.
         darbar = (await self._darbar.read()).text
-        layers = instruction_layers(darbar=darbar, gem=gem, model_needs=model.own_instructions)
-        # What happens in the reply is written down in the gem's log. Any change to what
-        # its requests are made with is written first: before a reply's turn opens, or
-        # before a compaction's request is made, which builds its request here too.
-        if record is None:
-            record = self._conversations.recording(gem.id, mode)
-        changed = record.describe(
-            model=ready.name,
-            via=lambda: getattr(ready.llm, "via", "api"),
-            layers=layers,
-            tools=tools.tools,
+        primary = ModelTarget.prepare(ready.name, ready.llm, tools, gem, darbar)
+
+        def fallbacks() -> list[ModelTarget]:
+            names = (
+                DEFAULT_FALLBACKS if self._providers is None else self._providers.fallback_models
+            )
+            return fallback_targets(names, self._adapter, tools, gem, darbar)
+
+        plan = ModelPlan(
+            primary,
+            fallbacks,
+            record if record is not None else self._conversations.recording(gem.id, mode),
+            tools,
         )
+        record = plan.record
+        changed = plan.describe(primary, announce=True)
         # The whole stored conversation is sent to the model, but for two things. Once
         # the cache is gone (a cold start), old long tool results are sent expired (see
         # `cold_start.py`). Once the conversation is compacted, what came before the
@@ -590,7 +534,7 @@ class ChatEntityClass:
         if record.started_cold:
             # Stored before the first request that is sent by it.
             await self._conversations.stored(gem.id)
-        return NextRequest(model, tools, layers, record, sent)
+        return NextRequest(plan, sent)
 
     async def toolbox(self, gem: GemConfig, key: str, history: Sequence[Item]) -> Toolbox:
         """The tools the gem's next request is offered, in the conversation `history`.
@@ -813,24 +757,6 @@ def _to_all(clients: Sequence[Deliver]) -> Deliver:
                 await deliver(event)
 
     return send
-
-
-def _credits(error: Exception) -> bool:
-    """A provider's billing refusal. Ordinary rate limits do not qualify."""
-    if getattr(error, "status_code", None) == 402:
-        return True
-    message = str(error).lower()
-    return any(
-        reason in message
-        for reason in (
-            "credit balance is too low",
-            "insufficient credits",
-            "insufficient_credits",
-            "insufficient_quota",
-            "billing_hard_limit_reached",
-            "out of credits",
-        )
-    )
 
 
 async def _read(

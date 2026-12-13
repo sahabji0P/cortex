@@ -6,13 +6,20 @@ makes them (see `test_worker_tasks.py` for the world they run in).
 
 import asyncio
 import json
+from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
+import pytest
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
+
+from app.entities import gem_ent
 from app.entities.call_ent import CallEntityClass
 from app.entities.darbar_ent import DarbarEntityClass
 from app.entities.worker_ent import LOST
+from app.routers.gems.controller import router
 from app.routers.gems.models import GemsModels
-from app.routers.gems.service import GemsServiceV1Class
+from app.routers.gems.service import GemsServiceV1Class, get_gems_service_v1
 from app.routers.link.service import LinkServiceV1Class
 from tests.test_chat import _close, _open, _said
 from tests.test_compactions import _summary
@@ -194,3 +201,53 @@ async def test_a_worker_compacted_before_its_task_is_told_on_the_link() -> None:
     compacted = [e for e in await world.log(worker.id) if e["kind"] == "compaction.started"]
     assert [e["by"] for e in compacted] == ["boss"]
     await _close(socket, linked)
+
+
+async def test_retired_workers_route_returns_configs_even_after_boss_deletion(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    world = await _world(boss=[], worker=[])
+    boss = str(world.boss.id)
+    older = await world.gems.create_worker(world.boss, "older")
+    newer = await world.gems.create_worker(world.boss, "newer")
+    cascade = await world.gems.create_worker(world.boss, "cascade")
+    other = await world.gems.create(name="Other")
+    foreign = await world.gems.create_worker(other, "foreign")
+    at = datetime(2026, 1, 1, tzinfo=UTC)
+
+    class FrozenClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return at
+
+    monkeypatch.setattr(gem_ent, "datetime", FrozenClock)
+    service = GemsServiceV1Class(world.gems, world.conversations, workers=world.workers)
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_gems_service_v1] = lambda: service
+    base = f"/v1/gems/{boss}/workers"
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        assert (await client.get(base + "/retired")).json() == []
+        assert (await client.delete(f"/v1/gems/{foreign.id}")).status_code == 204
+        assert (await client.delete(f"/v1/gems/{older.id}")).status_code == 204
+        at += timedelta(milliseconds=1)
+        result = await world.tools().run(
+            "retire_worker", '{"worker":"newer","reason":"Done"}', show=print
+        )
+        assert result.startswith("Retired newer.")
+        expected = [(await client.get(f"/v1/gems/{w.id}")).json() for w in (newer, older)]
+        assert [(w["name"], w["boss"], w["model"]) for w in expected] == [
+            ("newer", boss, newer.model),
+            ("older", boss, older.model),
+        ]
+        assert all(w["deleted_at"] for w in expected)
+        assert (await client.get(base + "/retired")).json() == expected
+        assert [w["id"] for w in (await client.get(base)).json()] == [str(cascade.id)]
+
+        # The cascade starts in the very same millisecond as the latest retirement.
+        assert (await client.delete(f"/v1/gems/{boss}")).status_code == 204
+        assert (await client.get(base + "/retired")).json() == expected
+        assert [w["id"] for w in (await client.get(base)).json()] == [str(cascade.id)]
+        missing = await client.get("/v1/gems/missing/workers/retired")
+        assert missing.status_code == 404

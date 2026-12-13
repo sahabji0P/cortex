@@ -51,6 +51,7 @@ config ← core ← adapters ← entities ← routers ← main
 | File | What it holds |
 | --- | --- |
 | `loop.py` | the loop that makes one reply, on any surface, and the hooks a record of it uses |
+| `model_recovery.py` | the ordered model attempts for a reply round or structured compaction |
 | `voice_ent.py` | a call's conversation: the cascade, interruption, and when a late result is told |
 | `voice_speech.py` | speaking a reply, working out how much of it was heard, and timing the words the app shows |
 | `written_ent.py` | a conversation in writing: one message in, its reply streamed out |
@@ -75,7 +76,7 @@ config ← core ← adapters ← entities ← routers ← main
 | `gem_event.py` | what wakes a gem: an event, and the shapes that cross between a watch's source and the gem |
 | `watch_ent.py` | a gem's watches: kept, run (MCP events, webhooks, timers), the fuse, and the gem's tools for them ([Watches](watches.md)) |
 | `mcp_events_ent.py` | the kinds of event a gem's connections serve, and running a watch on one |
-| `worker_ent.py` | a gem's workers: its tools for them, which tasks are sent and refused, stopping one, telling the gem each answer, and tasks lost to a restart ([Workers](workers.md)) |
+| `worker_ent.py` | a gem's workers: its tools for them, which tasks are sent and refused, stopping or retiring a worker, telling the gem each answer, and tasks lost to a restart ([Workers](workers.md)) |
 | `gem_ent.py` | a gem's config and its versions, a worker's among them |
 | `darbar_ent.py` | the Darbar text every gem is told first |
 
@@ -103,6 +104,11 @@ moment.
   at a time; or a reply with no new message, written from the history as it stands.
 
 The history holds what was delivered, by the rules below, on any surface.
+
+The loop takes the next round's history once, then passes it to the shared
+[model fallback](models.md#fallback-models) path. Compaction uses the same path with
+its JSON schema. Tools run only after an attempt completes.
+
 
 ## One conversation
 
@@ -243,6 +249,9 @@ writing.
 a message sent, before a reply to the one before has got through are one more user
 message after it, and the next reply answers both. The rule is one, for a call and for
 writing, in [`history.py`](../app/entities/history.py).
+
+**A boss gets its worker roster in a history note.** It joins just before the first
+request of a turn that needs it. See [Workers](workers.md#the-model-of-a-worker).
 
 **An event is told as outside data.** The gem is told it as a user message in an event
 tag, which says what the watch caught, which worker answered, or which connection the

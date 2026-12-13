@@ -7,6 +7,21 @@ from app.routers.providers.service import ProvidersServiceRegistry
 router = APIRouter(prefix="/v1/providers", tags=["providers"])
 
 
+@router.get("/fallbacks")
+async def get_fallbacks(service: ProvidersServiceRegistry.V1) -> ProvidersModels.V1.Fallbacks:
+    """The model fallbacks in the user's order."""
+    return service.get_fallbacks()
+
+
+@router.put("/fallbacks")
+async def set_fallbacks(
+    payload: ProvidersModels.V1.Fallbacks,
+    service: ProvidersServiceRegistry.V1,
+) -> ProvidersModels.V1.Fallbacks:
+    """Save up to two unique models. An empty list disables fallback."""
+    return await service.set_fallbacks(payload)
+
+
 @router.get("/openai")
 async def get_openai(service: ProvidersServiceRegistry.V1) -> ProvidersModels.V1.Output.OpenAIRoute:
     """How OpenAI is reached now, and which ways are set up."""

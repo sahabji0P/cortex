@@ -473,6 +473,7 @@ class _Chat(SimpleNamespace):
             anthropic=parts.get("anthropic", cast("Any", _NoKey())),
             subq=parts.get("subq", cast("Any", _NoKey())),
             search=parts.get("search", self.search),
+            providers=parts.get("providers"),
         )
         return _Chat(**{**vars(self), "conversations": conversations, "chat": chat})
 

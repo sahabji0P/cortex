@@ -190,7 +190,10 @@ async def test_a_task_makes_its_worker_runs_at_once_and_its_answer_is_told_to_it
 
     result = await world.send("reader", "Find the train times.")
 
-    assert result == "Sent to reader. Its answer comes back to you as an event."
+    assert result == (
+        'Sent to reader. Its answer comes back to you as an event.\n'
+        'Worker and configured model: {"reader":"Opus 5.5"}'
+    )
     [worker] = await world.gems.workers_of(str(world.boss.id))
     await _until(lambda: len(world.turns) == 1)
     task = world.turns[0].task
@@ -600,6 +603,7 @@ async def test_a_worker_is_offered_no_tools_for_workers() -> None:
     assert [tool.name for tool in world.workers.tools_for(world.boss)] == [
         "send_worker",
         "stop_worker",
+        "retire_worker",
         "workers",
         "worker_activity",
     ]
@@ -782,3 +786,88 @@ async def test_the_service_lists_a_gems_workers_and_hands_out_a_workers_boss() -
     assert [gem.id for gem in await service.list_gems()] == [str(boss.id)]
     with pytest.raises(NotFoundError):
         await service.list_workers(str(ObjectId()))
+
+
+async def test_retire_refuses_foreign_workers_and_invalid_arguments() -> None:
+    world = await _world()
+    other = await world.gems.create(name="Other")
+    foreign = await world.gems.create_worker(other, "reader")
+    for name in (foreign.name, str(foreign.id)):
+        result = await world.tools().run(
+            "retire_worker", json.dumps({"worker": name, "reason": "Finished"}), show=print
+        )
+        assert "You have no worker called" in result
+    own = await world.gems.create_worker(world.boss, "reader")
+    for reason in ({}, {"reason": " "}, {"reason": 3}, {"reason": "Done", "extra": True}):
+        result = await world.tools().run(
+            "retire_worker", json.dumps({"worker": "reader", **reason}), show=print
+        )
+        assert "nonblank reason" in result
+    assert (await world.gems.get(str(foreign.id))).deleted_at is None
+    assert (await world.gems.get(str(own.id))).deleted_at is None
+
+
+async def test_retire_refuses_a_name_that_is_another_workers_id() -> None:
+    world = await _world()
+    reader = await world.gems.create_worker(world.boss, "reader")
+    other = await world.gems.create_worker(world.boss, str(reader.id))
+    for text in (str(reader.id), str(reader.id).upper()):
+        result = await world.tools().run(
+            "retire_worker", json.dumps({"worker": text, "reason": "Finished"}), show=print
+        )
+        assert "matches two workers" in result
+        assert await world.gems.exists(str(reader.id))
+        assert await world.gems.exists(str(other.id))
+
+
+async def test_retire_refuses_a_running_task_and_its_compaction() -> None:
+    world = await _world()
+    world.compactions.gate = gate = asyncio.Event()
+    await world.send("reader", context="compact")
+    await _until(lambda: len(world.compactions.asked) == 1)
+    arguments = '{"worker":"reader","reason":"Finished"}'
+    assert "is busy" in await world.tools().run("retire_worker", arguments, show=print)
+    gate.set()
+    await _until(lambda: len(world.turns) == 1)
+    assert "is busy" in await world.tools().run("retire_worker", arguments, show=print)
+    assert await world.stop("reader") == "Stopped reader. What it did so far stays with it."
+    assert world.sink.events == []
+
+
+@pytest.mark.parametrize("delete_boss", [False, True])
+async def test_retirement_serializes_with_dispatch_and_boss_deletion(
+    monkeypatch: pytest.MonkeyPatch, delete_boss: bool
+) -> None:
+    world = await _world()
+    old = await world.gems.create_worker(world.boss, "reader")
+    held, release = asyncio.Event(), asyncio.Event()
+    mark = world.gems.delete_worker_locked
+
+    async def retire_while_locked(worker: GemConfig) -> None:
+        held.set()
+        await release.wait()
+        await mark(worker)
+
+    monkeypatch.setattr(world.gems, "delete_worker_locked", retire_while_locked)
+    async with asyncio.timeout(2), asyncio.TaskGroup() as tasks:
+        retirement = tasks.create_task(
+            world.tools().run(
+                "retire_worker", '{"worker":"reader","reason":"Finished"}', show=print
+            )
+        )
+        await held.wait()
+        if delete_boss:
+            competing = tasks.create_task(world.gems.delete(str(world.boss.id)))
+        else:
+            competing = tasks.create_task(world.send("reader"))
+        await asyncio.sleep(0)
+        assert not competing.done()
+        release.set()
+    assert retirement.result().startswith("Retired reader.")
+    assert (await world.gems.get(str(old.id), or_deleted=True)).deleted_at is not None
+    if delete_boss:
+        assert await world.gems.deleted_with(str(world.boss.id)) == []
+    else:
+        [new] = await world.gems.workers_of(str(world.boss.id))
+        assert new.id != old.id
+        await world.stop("reader")

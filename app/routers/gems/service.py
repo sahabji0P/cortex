@@ -129,6 +129,9 @@ class GemsServiceV1Class:
             for state in await self.workers.list_for(gem_id, deleted=deleted)
         ]
 
+    async def list_retired_workers(self, gem_id: str) -> list[GemsModels.V1.Output.Gem]:
+        return [self._gem_out(gem) for gem in await self.gems.retired_workers(gem_id)]
+
     async def get_chat(self, gem_id: str) -> GemsModels.V1.Output.Chat:
         return GemsModels.V1.Output.Chat(
             messages=[

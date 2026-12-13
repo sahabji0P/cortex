@@ -150,11 +150,13 @@ Never commit credentials.
 | --- | --- |
 | `WS /v1/link` | The standing socket: written chat, calls and their audio, and the log as it is written |
 | `/v1/gems` | The gems and their configs, a gem's conversation (`/chat`), its log (`/log`), a reset (`/reset`), a compaction (`/compact`), where its context stands (`/context`), and its workers (`/workers`), whose ids work with every route of a gem. A deleted gem is kept, with its log, and listed by `/deleted` |
+| `GET /v1/gems/{id}/workers/retired` | The gem's workers deleted independently, including by its retirement tool |
 | `/v1/gems/{id}/watches` | A gem's watches, which the gem makes, removing one, and a webhook's address and secret when the user asks (`/{watch_id}/hook`) |
 | `POST /v1/hooks/{token}` | Where a watch's webhook is posted to, from outside. The only route a tunnel should expose |
 | `/v1/darbar` | The Darbar text, which every gem is told first |
 | `/v1/connections` | The MCP tool servers, who may use them, and their sign-ins |
 | `/v1/providers/openai` | How OpenAI is reached: the API key or the proxy, and the proxy's accounts |
+| `GET /v1/providers/fallbacks`, `PUT /v1/providers/fallbacks` | The global list of [fallback models](docs/models.md#fallback-models) |
 | `GET /v1/voice/models` | The models a gem can use, and whether each one's key is set |
 | `GET /health` | Whether the backend is up |
 

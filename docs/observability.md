@@ -223,11 +223,17 @@ curl -s localhost:8000/v1/gems/$GEM/log | jq '.entries[] | {seq, kind, turn}'
 curl -s localhost:8000/v1/gems/$GEM/log/24/sent | jq '.items | length'
 ```
 
+Each [fallback attempt](models.md#fallback-models) has its own `request.sent` and
+`request.done`, with the same request number and a higher attempt number. The model
+and route in force at each attempt are read from `settings.changed`. The send entry's
+`seq` selects that attempt in `/sent`, which rebuilds Cortex's conversation items and
+settings before provider-specific formatting. A failed attempt with no usage report
+has unknown cost.
+
 ## What it does not show yet
 
-- **Retries a provider's library makes by itself.** A request that fails before its
-  reply starts is tried up to twice more, unseen; the log shows one request, and its
-  wait for the first token includes the tries before.
+- **Retries inside a provider SDK.** Each Cortex attempt includes the SDK's own
+  retries and wait time. The log records the attempt's final outcome.
 - **Speech.** Speech-to-text and text-to-speech have their own times and their own cost,
   and are not written down yet.
 - **The tokens of a reply cut while the model was still producing.**

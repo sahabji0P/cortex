@@ -335,6 +335,17 @@ class Structured:
     max_tokens: int
 
 
+class StreamFailure(RuntimeError):
+    """The provider's stream ended before it sent a complete response."""
+
+
+class ProviderStreamError(RuntimeError):
+    def __init__(self, message: str, code: str | None, usage: Usage | None = None) -> None:
+        super().__init__(message)
+        self.code = code
+        self.usage = usage
+
+
 class Model(Protocol):
     # Lines this model needs in its instructions, for the caller to put there. The caller
     # decides where, so that what changes from day to day can still come last.
@@ -501,13 +512,19 @@ class _OpenAIModel:
                     raise RuntimeError("the model declined to answer")
                 elif event.type == "response.failed":
                     error = event.response.error
-                    raise RuntimeError(error.message if error else "the model call failed")
+                    raise ProviderStreamError(
+                        error.message if error else "the model call failed",
+                        getattr(error, "code", None),
+                        openai_usage(event.response),
+                    )
                 elif event.type == "response.incomplete":
-                    raise RuntimeError("the model stopped before finishing")
+                    raise ProviderStreamError(
+                        "the model stopped before finishing", None, openai_usage(event.response)
+                    )
                 elif event.type == "error":
-                    raise RuntimeError(event.message)
+                    raise ProviderStreamError(event.message, getattr(event, "code", None))
         if output is None:
-            raise RuntimeError("the model stream ended early")
+            raise StreamFailure("the model stream ended early")
         calls: list[ModelCall] = []
         reasoning: list[Reasoning] = []
         for item in output:
@@ -752,8 +769,10 @@ class _AnthropicModel:
             message = await stream.get_final_message()
         if message.stop_reason == "refusal":
             raise RuntimeError("the model declined to answer")
+        if message.stop_reason is None:
+            raise StreamFailure("the model stopped before finishing")
         if message.stop_reason not in ("end_turn", "tool_use"):
-            # Out of tokens, out of room, or a stream that ended with no reason given.
+            # Out of tokens or out of room.
             # A tool call cut off this way would still parse, as part of its arguments,
             # and a reply cut off this way must not pass for one the model finished.
             raise RuntimeError("the model stopped before finishing")
@@ -1043,7 +1062,7 @@ class _SubQModel:
                 if choice.finish_reason is not None:
                     finish = choice.finish_reason
         if finish is None:
-            raise RuntimeError("the model stream ended early")
+            raise StreamFailure("the model stream ended early")
         if finish == "length":
             raise RuntimeError("the model stopped before finishing")
         if finish == "content_filter":
