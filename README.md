@@ -27,10 +27,10 @@ It is a personal project and an experiment. It runs on your own Mac, for one use
   each request with exactly what it was sent, its tokens, cost and timing, each tool
   call from start to end, and each change of model, instructions or tools. Read it over
   HTTP or watch it live. The app draws it as the gem's trajectory.
-- **Ten models from four providers.** OpenAI (6 Luna, 6.1 Terra, 6.1 Sol), Anthropic
+- **Eleven models from four providers.** OpenAI (6 Luna, 6.1 Terra, 6.1 Sol), Anthropic
   (Haiku 5.5, Sonnet 5.5, Opus 5.5), SubQ (Savant 1.4) and Vercel (Gemini 3.6 Flash,
-  Kimi K2.5, DeepSeek V4 Pro). OpenAI can also be reached through a ChatGPT login by a
-  proxy.
+  Kimi K2.5, DeepSeek V4 Pro, and Savant 1.4 again by that way). OpenAI can also be
+  reached through a ChatGPT login by a proxy.
 - **Tools.** Web search, and the tools of any [MCP](https://modelcontextprotocol.io)
   server you connect, with browser sign-in (OAuth) and per-gem permissions. A tool call
   carries on in the background when a reply is cut, and its result is told later.

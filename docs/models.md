@@ -20,6 +20,7 @@ A conversation is always held with its gem's model. A gem that names none gets
 | `Gemini 3.6 Flash` | Vercel | the least it allows | `VERCEL_GATEWAY_API_KEY` |
 | `Kimi K2.5` | Vercel | the least it allows | `VERCEL_GATEWAY_API_KEY` |
 | `DeepSeek V4 Pro` | Vercel | the least it allows | `VERCEL_GATEWAY_API_KEY` |
+| `Savant 1.4 (Vercel)` | Vercel | always: it cannot be turned off | `VERCEL_GATEWAY_API_KEY` |
 
 `GET /v1/voice/models` lists them, one object each: `name` (what to send), `provider`,
 `label` (what to show), `available` (its key is set), `default` (used when none is
@@ -39,8 +40,10 @@ key from docs.subq.ai.
 Vercel's models are reached through Vercel's AI Gateway at `ai-gateway.vercel.sh`, with
 one key from vercel.com. The gateway serves many makers' models, each named
 `maker/model`: Cortex offers Gemini 3.6 Flash, Kimi K2.5 and DeepSeek V4 Pro, and the
-adapter maps each to its gateway id. A model the gateway serves but Cortex does not list
-is not offered.
+adapter maps each to its gateway id. It serves SubQ's model too, listed as
+`Savant 1.4 (Vercel)`: the same model as SubQ's `Savant 1.4` by another way, so a
+fallback list can hold both, since a route is a model and its way. A model the gateway
+serves but Cortex does not list is not offered.
 
 The models are in [`app/entities/model.py`](../app/entities/model.py), and each
 provider's SDK is called only from its adapter
