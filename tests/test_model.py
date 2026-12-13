@@ -1018,10 +1018,14 @@ def test_the_models_are_listed_in_order_with_whether_each_can_be_used(
         ("Anthropic", "Sonnet 5.5", False, False),
         ("Anthropic", "Haiku 5.5", False, False),
         ("SubQ", "Savant 1.4", False, False),
-        ("Vercel", "Gemini 3.6 Flash", False, False),
-        ("Vercel", "Kimi K2.5", False, False),
-        ("Vercel", "DeepSeek V4 Pro", False, False),
-        ("Vercel", "Savant 1.4 (Vercel)", False, False),
+    ]
+    # Vercel's are kept, and answer when asked for by name, but no picker offers them
+    # until its gateway account is set up.
+    assert [info.name for info, _, _ in entity.models() if info.provider == "Vercel"] == [
+        "Gemini 3.6 Flash",
+        "Kimi K2.5",
+        "DeepSeek V4 Pro",
+        "Savant 1.4 (Vercel)",
     ]
 
 

@@ -132,12 +132,16 @@ MODELS: tuple[ModelInfo, ...] = (
     ModelInfo("Sonnet 5.5", "Anthropic", "Claude Sonnet 5.5", listed=True),
     ModelInfo("Haiku 5.5", "Anthropic", "Claude Haiku 5.5", listed=True),
     ModelInfo("Savant 1.4", "SubQ", "SubQ Savant 1.4", listed=True),
-    ModelInfo("Gemini 3.6 Flash", "Vercel", "Gemini 3.6 Flash", listed=True),
-    ModelInfo("Kimi K2.5", "Vercel", "Kimi K2.5", listed=True),
-    ModelInfo("DeepSeek V4 Pro", "Vercel", "DeepSeek V4 Pro", listed=True),
+    # Vercel is kept but not offered for now: its gateway needs an account set up
+    # first. Asked for by name, its models still answer.
+    ModelInfo("Gemini 3.6 Flash", "Vercel", "Gemini 3.6 Flash", listed=False),
+    ModelInfo("Kimi K2.5", "Vercel", "Kimi K2.5", listed=False),
+    ModelInfo("DeepSeek V4 Pro", "Vercel", "DeepSeek V4 Pro", listed=False),
     # The same model as SubQ's "Savant 1.4", by another way: the gateway serves it too,
     # and a fallback route is a model and its way, so both can be in the list.
-    ModelInfo("Savant 1.4 (Vercel)", "Vercel", "SubQ Savant 1.4 via Vercel Gateway", listed=True),
+    ModelInfo(
+        "Savant 1.4 (Vercel)", "Vercel", "SubQ Savant 1.4 via Vercel Gateway", listed=False
+    ),
 )
 _OPENAI_MODELS: tuple[_OpenAIModelName, ...] = ("6 Luna", "6.1 Terra", "6.1 Sol")
 _SUBQ_MODELS: tuple[_SubQModelName, ...] = ("Savant 1.4",)
