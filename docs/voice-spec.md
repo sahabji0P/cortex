@@ -286,14 +286,19 @@ Every request to the conversation model is built the same way, in this order (En
 
 Set per request:
 
-- **A little thinking while a search has no result yet.** OpenAI models only. Otherwise
-  the model does not think before it speaks, except 6.1 Sol, which cannot run without.
+- **A little thinking while a search has no result yet.** On OpenAI, SubQ and Vercel
+  models the effort is raised for that request; every request asks for the least each of
+  them allows otherwise (6.1 Sol cannot run without thinking). Anthropic models keep
+  their one fixed setting, below.
 - **OpenAI:** nothing is stored at the provider.
 - **Anthropic:** caching is asked for up to the end of the request, and on a request of
   more than 18 blocks also at a second mark 18 blocks back (see
   [Caching](models.md#caching)). Haiku 5.5 runs with
   thinking off, Sonnet 5.5 is set as near to off as it allows, and Opus 5.5 is asked for
   as little thinking as it will do.
+- **Vercel:** no cache key or cache mark is sent: the effort goes as `reasoning_effort`,
+  which the gateway maps to the named model's maker (see
+  [Models](models.md#one-history-four-providers)).
 
 The model's own reasoning goes back to it within the reply that made it, and only to
 that model: another model, or the next turn, gets none of it (see
@@ -302,8 +307,8 @@ every model call in a call is built this way.
 
 ### The same history for every provider
 
-OpenAI and Anthropic map the stored items as below. SubQ uses
-[Chat Completions messages](models.md#one-history-three-providers).
+OpenAI and Anthropic map the stored items as below. SubQ and Vercel use
+[Chat Completions messages](models.md#one-history-four-providers).
 
 | History item | OpenAI Responses | Anthropic Messages |
 | --- | --- | --- |
@@ -320,7 +325,7 @@ the user has called is such a note, so it shares a user message with the user's 
 words in the call (and with a tool result before it, if the written part ended in one).
 
 Reasoning is kept for the reply that made it and replayed only to the model that made
-it; it is never remembered. SubQ records it in the log but cannot replay it (see
+it; it is never remembered. SubQ and Vercel record it in the log but cannot replay it (see
 [Reasoning](models.md#reasoning)).
 
 ## Caching and persistence

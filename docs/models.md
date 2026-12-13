@@ -17,12 +17,19 @@ A conversation is always held with its gem's model. A gem that names none gets
 | `Sonnet 5.5` | Anthropic | as little as it allows | `ANTHROPIC_API_KEY` |
 | `Opus 5.5` | Anthropic | a little: it cannot be turned off | `ANTHROPIC_API_KEY` |
 | `Savant 1.4` | SubQ | always: it cannot be turned off | `SUBQ_API_KEY` |
+| `Gemini 3.6 Flash` | Vercel | the least it allows | `VERCEL_GATEWAY_API_KEY` |
+| `Kimi K2.5` | Vercel | the least it allows | `VERCEL_GATEWAY_API_KEY` |
+| `DeepSeek V4 Pro` | Vercel | the least it allows | `VERCEL_GATEWAY_API_KEY` |
+| `Savant 1.4 (Vercel)` | Vercel | always: it cannot be turned off | `VERCEL_GATEWAY_API_KEY` |
 
 `GET /v1/voice/models` lists them, one object each: `name` (what to send), `provider`,
 `label` (what to show), `available` (its key is set), `default` (used when none is
 named) and `listed` (whether a picker should offer it). A call with a gem
 whose model has no key gets `call.refused`, and a message gets `chat.error`, with the
 reason in words.
+
+Vercel's models are kept but not offered for now (`listed` false): its gateway needs an
+account set up first. Asked for by name, they still answer.
 
 Fable 5.2 is not offered: its thinking cannot be turned off, which is a wait before
 every reply. Opus 5.5 has the same limit and is offered anyway, for comparing.
@@ -33,21 +40,30 @@ platform.claude.com, never through a cloud provider.
 The SubQ model is reached through SubQ's OpenAI-compatible API at `api.subq.ai`, with a
 key from docs.subq.ai.
 
+Vercel's models are reached through Vercel's AI Gateway at `ai-gateway.vercel.sh`, with
+one key from vercel.com. The gateway serves many makers' models, each named
+`maker/model`: Cortex offers Gemini 3.6 Flash, Kimi K2.5 and DeepSeek V4 Pro, and the
+adapter maps each to its gateway id. It serves SubQ's model too, listed as
+`Savant 1.4 (Vercel)`: the same model as SubQ's `Savant 1.4` by another way, so a
+fallback list can hold both, since a route is a model and its way. A model the gateway
+serves but Cortex does not list is not offered.
+
 The models are in [`app/entities/model.py`](../app/entities/model.py), and each
 provider's SDK is called only from its adapter
 ([`openai_adp.py`](../app/adapters/openai_adp.py),
 [`anthropic_adp.py`](../app/adapters/anthropic_adp.py),
-[`subq_adp.py`](../app/adapters/subq_adp.py)).
+[`subq_adp.py`](../app/adapters/subq_adp.py),
+[`vercel_adp.py`](../app/adapters/vercel_adp.py)).
 
-## One history, three providers
+## One history, four providers
 
 A conversation keeps one history, and only the last step differs. OpenAI's Responses API
 is sent it as it stands. For Anthropic's Messages API it is translated on every request
 into alternating user and assistant messages
 ([the spec](voice-spec.md#the-same-history-for-either-provider) has the table). SubQ's
 Chat Completions API takes messages too: calls that came together go in one assistant
-message, each result follows as a tool message, and our notes are system messages.
-Nothing is stored at the provider.
+message, each result follows as a tool message, and our notes are system messages. The
+Vercel AI Gateway takes them the same way. Nothing is stored at the provider.
 
 These things differ on an Anthropic model:
 
@@ -77,6 +93,18 @@ These things differ on a SubQ model:
 - **A search is always Parallel's**: this API has no built-in web search.
 - **It is cached by session** (see [Caching](#caching)).
 
+These things differ on a Vercel model:
+
+- **It is a gateway.** The same request is served by whichever maker's model is named,
+  so nothing may rely on one maker's own fields beyond what Chat Completions promises.
+  Reasoning comes back apart from the answer, as on SubQ, and is recorded but never
+  replayed: this surface has no reasoning input field either.
+- **How much it thinks is the gateway's to map.** Cortex asks for the least each model
+  allows, and a little more while a search has no result yet, with OpenAI's
+  `reasoning_effort`; the gateway translates that to each maker's own setting.
+- **No tool is deferred**, as on SubQ: every tool is declared at the start.
+- **A search is always Parallel's**: the gateway's own search tools are not used.
+
 ## Reasoning
 
 A model may reason before it answers, apart from the answer. Cortex keeps that reasoning
@@ -100,7 +128,7 @@ assistant message it belongs to, on OpenAI as separate input items.
   back with their encrypted content, which a reply request asks for
   (`reasoning.encrypted_content`), since nothing is stored at the provider. SubQ's
   reasoning is recorded in the log, but it cannot be sent back: Chat Completions has no
-  reasoning input field.
+  reasoning input field. Vercel's is the same: recorded, never sent back.
 
 ## Caching
 
@@ -131,9 +159,14 @@ less, and writing one a quarter more than input (see [Cost](#cost)).
   prefix of about 57,000 tokens was read on its repeat; and a prompt of about 100 tokens
   read none. So the cache needs a long enough prefix and a moment before it is read.
   The least size and the lifetime are not published.
+- **Vercel is a gateway, and each maker behind it caches its own way.** It sends no
+  cache key and asks for no cache marks: whatever the named model's provider does by
+  itself is what happens, and `cached_tokens` says how much was read. No cache write is
+  reported.
 - **How long a cache lasts** is taken to be 5 minutes from its last use on Anthropic
   (ours ask for no longer), 30 minutes on OpenAI (its default from GPT-5.6 on; through
-  the proxy it is not known), and 30 minutes on SubQ, which does not publish it. When a
+  the proxy it is not known), and 30 minutes on SubQ, which does not publish it. On
+  Vercel it is taken to be 5 minutes, the shortest any maker behind it keeps one. When a
   conversation starts cold is the contract's (see
   [A cold start](chat-contract.md#a-cold-start)).
 - **A compaction reads no cache.** Its summary request is told our instructions, not
@@ -144,16 +177,16 @@ less, and writing one a quarter more than input (see [Cost](#cost)).
   the cache again: it is a cold start (see [the contract](chat-contract.md#a-cold-start)).
 - **A summary request is one structured call.** Tool use is off (`tool_choice` none),
   and it writes JSON held to a schema: on Anthropic by `output_config.format`
-  (`json_schema`), on OpenAI by `text.format` (`json_schema`, strict), on SubQ by
-  `response_format` (`json_schema`, strict). A refusal raises on all. Anthropic takes a
-  history of tool calls and results with no tools declared, but refuses a search's
+  (`json_schema`), on OpenAI by `text.format` (`json_schema`, strict), on SubQ and Vercel
+  by `response_format` (`json_schema`, strict). A refusal raises on all. Anthropic takes
+  a history of tool calls and results with no tools declared, but refuses a search's
   result that loads a tool not declared (measured on Haiku 5.5 and Sonnet 5.5), so it is
-  told of the tools only when the history holds such a result. OpenAI and SubQ are
-  always told of them: what they take without them is not measured.
+  told of the tools only when the history holds such a result. OpenAI, SubQ and Vercel
+  are always told of them: what they take without them is not measured.
 - **A summary has more room than a reply.** On Anthropic a reply may write at most 8,192
   tokens, thinking included, and one that reaches it fails. The summary request may write
-  32,000, which every model a gem can use allows. OpenAI is sent no ceiling, and SubQ
-  none for a reply, its own for a summary.
+  32,000, which every model a gem can use allows. OpenAI is sent no ceiling, and SubQ and
+  Vercel none for a reply, their own for a summary.
 
 ## OpenAI through a ChatGPT login
 
@@ -233,10 +266,10 @@ same tool either way, and what a search returns never names the service behind i
   the gem's log as it ends (`search.ran`, see [Observability](observability.md)): which
   service ran it, how it went, why it failed, and what it cost ([Cost](#cost)), so a
   fallback shows as two.
-- **On an Anthropic or SubQ model** a search is always Parallel's.
-- **When it is offered:** on an OpenAI model whenever OpenAI is set up, on an Anthropic
-  or SubQ model only with `PARALLEL_API_KEY`. A search runs as a tool call of ours either way, so
-  it carries on in the background when a reply is cut, like any other.
+- **On an Anthropic, SubQ or Vercel model** a search is always Parallel's.
+- **When it is offered:** on an OpenAI model whenever OpenAI is set up, on an Anthropic,
+  SubQ or Vercel model only with `PARALLEL_API_KEY`. A search runs as a tool call of ours
+  either way, so it carries on in the background when a reply is cut, like any other.
 
 ## Cost
 
@@ -251,6 +284,11 @@ writes). The backend works the cost out from its own price table,
 - **SubQ** is $0.10 for input, $0.01 for cached input (a tenth) and $0.50 for output,
   for a million tokens. It reports no cache writes, and charges the same at any prompt
   length.
+- **Vercel** is each model's maker's price, which the gateway publishes and adds nothing
+  to: Gemini 3.6 Flash $0.75 for input, $0.075 cached and $3.75 for output; Kimi K2.5
+  $0.60, $0.06 and $3.00; DeepSeek V4 Pro $1.32, $0.132 and $3.96, for a million tokens.
+  It reports no cache writes, so what was written is priced as plain input, and none of
+  these charges more at a long prompt.
 - **Long requests.** Where a provider charges a long request more (OpenAI above 272K
   tokens sent, Haiku 5.5 above 100,000), the whole request is costed at the higher
   prices.

@@ -9,6 +9,7 @@ from app.adapters.mcp_adp import McpAdapterClass
 from app.adapters.openai_adp import OpenAIAdapterClass
 from app.adapters.parallel_adp import ParallelAdapterClass
 from app.adapters.subq_adp import SubQAdapterClass
+from app.adapters.vercel_adp import VercelAdapterClass
 
 
 class AdapterRegistry:
@@ -17,6 +18,7 @@ class AdapterRegistry:
         self.OpenAI = OpenAIAdapterClass()
         self.Anthropic = AnthropicAdapterClass()
         self.SubQ = SubQAdapterClass()
+        self.Vercel = VercelAdapterClass()
         self.CartesiaSTT = CartesiaSTTAdapterClass()
         self.CartesiaTTS = CartesiaTTSAdapterClass()
         self.Parallel = ParallelAdapterClass()
@@ -27,6 +29,7 @@ class AdapterRegistry:
             self.OpenAI.initialize(),
             self.Anthropic.initialize(),
             self.SubQ.initialize(),
+            self.Vercel.initialize(),
             self.CartesiaSTT.initialize(),
             self.CartesiaTTS.initialize(),
             self.Parallel.initialize(),
@@ -40,6 +43,7 @@ class AdapterRegistry:
             self.OpenAI.close(),
             self.Anthropic.close(),
             self.SubQ.close(),
+            self.Vercel.close(),
             self.CartesiaSTT.close(),
             self.CartesiaTTS.close(),
             self.Parallel.close(),

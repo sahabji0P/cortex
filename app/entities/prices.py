@@ -11,11 +11,15 @@ Every price is in US dollars for a million tokens. They were read, on the date i
 https://developers.openai.com/api/docs/pricing, Anthropic's at
 https://platform.claude.com/docs/en/about-claude/pricing, and SubQ's at
 https://docs.subq.ai/using-the-api/models/ (its cached input is a tenth of its input).
+Vercel's are read from the AI Gateway's own catalog at
+https://ai-gateway.vercel.sh/v1/models, which publishes each model it serves at its
+maker's price: the gateway adds nothing to a model's tokens.
 A model with no price here, or a request no price here covers, has no cost: it is shown
 as unknown, never as nothing.
 
 Writing to a cache is charged, by OpenAI and Anthropic; SubQ reports no cache writes, and
-has no price for one. Anthropic's price is the one for a 5-minute cache, which is all the
+has no price for one, and so does Vercel (each maker behind it may charge one, but the
+gateway reports none). Anthropic's price is the one for a 5-minute cache, which is all the
 backend asks for. OpenAI's is the one for its default 30-minute cache: its guide to
 prompt caching, at
 https://developers.openai.com/api/docs/guides/prompt-caching, says that from GPT-5.6 on
@@ -54,6 +58,7 @@ PRICED = "2026-12-13"
 _OPENAI = "https://developers.openai.com/api/docs/pricing"
 _ANTHROPIC = "https://platform.claude.com/docs/en/about-claude/pricing"
 _SUBQ = "https://docs.subq.ai/using-the-api/models/"
+_VERCEL = "https://ai-gateway.vercel.sh/v1/models"
 _PARALLEL = "https://docs.parallel.ai/getting-started/pricing"
 
 
@@ -111,6 +116,12 @@ _PRICES: dict[ModelName, _Price] = {
     "Opus 5.5": _price(_ANTHROPIC, ("4", "0.20", "5", "20")),
     # No cache-write price: SubQ reports no cache writes, and publishes no price for them.
     "Savant 1.4": _price(_SUBQ, ("0.10", "0.01", None, "0.50")),
+    # The gateway reports no cache writes, whatever the maker behind it charges.
+    "Gemini 3.6 Flash": _price(_VERCEL, ("0.75", "0.075", None, "3.75")),
+    "Kimi K2.5": _price(_VERCEL, ("0.60", "0.06", None, "3.00")),
+    "DeepSeek V4 Pro": _price(_VERCEL, ("1.32", "0.132", None, "3.96")),
+    # "Savant 1.4 (Vercel)" has no price: the gateway's catalog lists SubQ's model at
+    # $0, which is not a price but the absence of one, and no cost is shown as nothing.
 }
 
 _MILLION = Decimal(1_000_000)

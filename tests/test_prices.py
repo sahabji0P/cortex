@@ -41,6 +41,30 @@ def test_subqs_cached_input_is_a_tenth_of_its_input() -> None:
     assert cost("Savant 1.4", usage) == Decimal("0.00045")
 
 
+@pytest.mark.parametrize(
+    ("model", "price"),
+    [
+        # Input, cache read and output, each for a million, from the gateway's catalog:
+        ("Gemini 3.6 Flash", "0.003375"),  # $0.75, $0.075, $3.75
+        ("Kimi K2.5", "0.0027"),  # $0.60, $0.06, $3.00
+        ("DeepSeek V4 Pro", "0.00462"),  # $1.32, $0.132, $3.96
+    ],
+)
+def test_vercels_models_are_priced_as_the_gateway_publishes_them(
+    model: ModelName, price: str
+) -> None:
+    usage = Usage(input=1000, cache_read=10_000, cache_write=0, output=500)
+
+    assert cost(model, usage) == Decimal(price)
+
+
+def test_a_vercel_request_that_wrote_to_a_cache_has_no_cost() -> None:
+    # The gateway reports no cache writes, and no price is kept for one.
+    wrote = Usage(input=10, cache_read=0, cache_write=40, output=10)
+
+    assert cost("Kimi K2.5", wrote) is None
+
+
 def test_thinking_is_part_of_the_output_and_not_charged_twice() -> None:
     quiet = Usage(input=0, cache_read=0, cache_write=0, output=100)
     thought = Usage(input=0, cache_read=0, cache_write=0, output=100, thinking=60)

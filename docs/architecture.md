@@ -39,6 +39,7 @@ config ← core ← adapters ← entities ← routers ← main
 | `openai_adp.py` | OpenAI, with the API key or through the proxy |
 | `anthropic_adp.py` | Anthropic's Claude API |
 | `subq_adp.py` | SubQ, through its OpenAI-compatible Chat Completions API |
+| `vercel_adp.py` | Vercel's AI Gateway, through its OpenAI-compatible Chat Completions API |
 | `cartesia_stt_adp.py` | Cartesia speech-to-text, which also detects turns, and the base both Cartesia adapters build their client from |
 | `cartesia_tts_adp.py` | Cartesia text-to-speech, with each word's timing |
 | `parallel_adp.py` | Parallel web search |

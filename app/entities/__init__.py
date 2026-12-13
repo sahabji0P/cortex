@@ -103,6 +103,7 @@ class EntitiesRegistry:
             openai=adapter.OpenAI,
             anthropic=adapter.Anthropic,
             subq=adapter.SubQ,
+            vercel=adapter.Vercel,
             search=adapter.Parallel,
             connections=cls.Connections,
             watches=cls.Watches,
@@ -125,6 +126,7 @@ class EntitiesRegistry:
             openai=adapter.OpenAI,
             anthropic=adapter.Anthropic,
             subq=adapter.SubQ,
+            vercel=adapter.Vercel,
             search=adapter.Parallel,
             providers=cls.Providers,
         )

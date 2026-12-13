@@ -18,6 +18,7 @@ from openai import AsyncOpenAI
 from app.adapters.anthropic_adp import AnthropicAdapterClass
 from app.adapters.openai_adp import OpenAIAdapterClass
 from app.adapters.subq_adp import SubQAdapterClass
+from app.adapters.vercel_adp import VercelAdapterClass
 from app.entities import model_recovery, voice_ent
 from app.entities.model import (
     SEARCH_TOOL,
@@ -33,6 +34,7 @@ from app.entities.model import (
     Usage,
     model_for,
     own_instructions,
+    provider_of,
     to_input,
     to_messages,
     tools_declared,
@@ -880,10 +882,12 @@ def test_what_a_model_needs_in_its_instructions_is_known_by_its_name() -> None:
     openai = model_for(cast("OpenAIAdapterClass", _OpenAI()), "6 Luna", [])
     claude = model_for(cast("AnthropicAdapterClass", _Claude()), "Haiku 5.5", [])
     savant = model_for(SubQAdapterClass(), "Savant 1.4", [])
+    gemini = model_for(VercelAdapterClass(), "Gemini 3.6 Flash", [])
 
     assert own_instructions("6 Luna") == openai.own_instructions == ""
     assert own_instructions("Opus 5.5") == claude.own_instructions != ""
     assert own_instructions("Savant 1.4") == savant.own_instructions == ""
+    assert own_instructions("Gemini 3.6 Flash") == gemini.own_instructions == ""
 
 
 # ---- choosing the provider
@@ -896,6 +900,15 @@ def test_a_model_needs_the_adapter_of_its_own_provider() -> None:
         model_for(AnthropicAdapterClass(), "6 Luna", [])
     with pytest.raises(TypeError, match="needs the SubQ adapter"):
         model_for(OpenAIAdapterClass(), "Savant 1.4", [])
+    with pytest.raises(TypeError, match="needs the Vercel adapter"):
+        model_for(SubQAdapterClass(), "Kimi K2.5", [])
+
+
+def test_the_same_model_by_two_ways_is_two_names() -> None:
+    # A model reached directly and through the gateway: two names, two providers, so a
+    # fallback list may hold both, and each is sent to its own adapter.
+    assert provider_of("Savant 1.4") == "SubQ"
+    assert provider_of("Savant 1.4 (Vercel)") == "Vercel"
 
 
 @pytest.mark.parametrize(
@@ -909,6 +922,7 @@ def test_a_model_needs_the_adapter_of_its_own_provider() -> None:
         ("6.1 Sol", "6 Luna", "6.1 Sol", "openai"),
         ("Opus 5.5", "6 Luna", "Opus 5.5", "anthropic"),
         ("Savant 1.4", "6 Luna", "Savant 1.4", "subq"),
+        ("Gemini 3.6 Flash", "6 Luna", "Gemini 3.6 Flash", "vercel"),
     ],
 )
 async def test_a_conversation_is_opened_on_the_gem_s_model_or_the_configured_one(
@@ -927,7 +941,7 @@ async def test_a_conversation_is_opened_on_the_gem_s_model_or_the_configured_one
 
     monkeypatch.setattr(model_recovery, "model_for", spy)
     monkeypatch.setattr(voice_ent.settings, "voice_model", configured)
-    adapters = _adapters(openai_key=True, anthropic_key=True, subq_key=True)
+    adapters = _adapters(openai_key=True, anthropic_key=True, subq_key=True, vercel_key=True)
     entity = _entity(adapters)
 
     conversation = (await entity.connect(_GEM.model_copy(update={"model": named}))).open()
@@ -937,17 +951,20 @@ async def test_a_conversation_is_opened_on_the_gem_s_model_or_the_configured_one
 
 
 def _adapters(
-    *, openai_key: bool, anthropic_key: bool, subq_key: bool = False
+    *, openai_key: bool, anthropic_key: bool, subq_key: bool = False, vercel_key: bool = False
 ) -> dict[str, object]:
     """Every adapter, each with a client (as if its key were set) or without one."""
     openai, anthropic, subq = OpenAIAdapterClass(), AnthropicAdapterClass(), SubQAdapterClass()
+    vercel = VercelAdapterClass()
     if openai_key:
         openai._client = AsyncOpenAI(api_key="test")
     if anthropic_key:
         anthropic._client = AsyncAnthropic(api_key="test")
     if subq_key:
         subq._client = AsyncOpenAI(api_key="test", base_url="https://api.subq.ai/v1")
-    return {"openai": openai, "anthropic": anthropic, "subq": subq}
+    if vercel_key:
+        vercel._client = AsyncOpenAI(api_key="test", base_url="https://ai-gateway.vercel.sh/v1")
+    return {"openai": openai, "anthropic": anthropic, "subq": subq, "vercel": vercel}
 
 
 def _entity(adapters: dict[str, object]) -> VoiceEntityClass:
@@ -958,6 +975,7 @@ def _entity(adapters: dict[str, object]) -> VoiceEntityClass:
         openai=adapters["openai"],
         anthropic=adapters["anthropic"],
         subq=adapters["subq"],
+        vercel=adapters["vercel"],
         search=_Search(),
     )
 
@@ -973,6 +991,8 @@ async def test_a_model_whose_provider_has_no_key_is_refused_when_the_conversatio
         await entity.connect(_GEM.model_copy(update={"model": "Opus 5.5"}))
     with pytest.raises(LookupError, match="no SubQ key is set"):
         await entity.connect(_GEM.model_copy(update={"model": "Savant 1.4"}))
+    with pytest.raises(LookupError, match="no Vercel key is set"):
+        await entity.connect(_GEM.model_copy(update={"model": "Kimi K2.5"}))
 
     conversation = (await entity.connect(_GEM.model_copy(update={"model": "6.1 Terra"}))).open()
     await conversation.close()
@@ -998,6 +1018,14 @@ def test_the_models_are_listed_in_order_with_whether_each_can_be_used(
         ("Anthropic", "Sonnet 5.5", False, False),
         ("Anthropic", "Haiku 5.5", False, False),
         ("SubQ", "Savant 1.4", False, False),
+    ]
+    # Vercel's are kept, and answer when asked for by name, but no picker offers them
+    # until its gateway account is set up.
+    assert [info.name for info, _, _ in entity.models() if info.provider == "Vercel"] == [
+        "Gemini 3.6 Flash",
+        "Kimi K2.5",
+        "DeepSeek V4 Pro",
+        "Savant 1.4 (Vercel)",
     ]
 
 

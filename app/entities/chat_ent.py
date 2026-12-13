@@ -46,6 +46,7 @@ from app.adapters.anthropic_adp import AnthropicAdapterClass
 from app.adapters.openai_adp import OpenAIAdapterClass
 from app.adapters.parallel_adp import ParallelAdapterClass
 from app.adapters.subq_adp import SubQAdapterClass
+from app.adapters.vercel_adp import VercelAdapterClass
 from app.config import settings
 from app.core.errors import NotFoundError
 from app.entities.connection_ent import ConnectionEntityClass
@@ -192,6 +193,7 @@ class ChatEntityClass:
         openai: OpenAIAdapterClass,
         anthropic: AnthropicAdapterClass,
         subq: SubQAdapterClass,
+        vercel: VercelAdapterClass,
         search: ParallelAdapterClass,
         connections: ConnectionEntityClass | None = None,
         watches: WatchEntityClass | None = None,
@@ -204,6 +206,7 @@ class ChatEntityClass:
         self._openai = openai
         self._anthropic = anthropic
         self._subq = subq
+        self._vercel = vercel
         self._search = search
         # The tool servers gems can use. Without it, no gem is offered a connection's tools.
         self._connections = connections
@@ -393,7 +396,13 @@ class ChatEntityClass:
         return Ready(gem, self._adapter(name), name)
 
     def _adapter(self, name: ModelName) -> LLM:
-        return adapter_for(name, openai=self._openai, anthropic=self._anthropic, subq=self._subq)
+        return adapter_for(
+            name,
+            openai=self._openai,
+            anthropic=self._anthropic,
+            subq=self._subq,
+            vercel=self._vercel,
+        )
 
     def unusable(self, name: ModelName) -> str | None:
         """Why no reply can be made with the model: its provider has no key. Or None."""

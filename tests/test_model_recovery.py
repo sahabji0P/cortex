@@ -242,6 +242,7 @@ async def test_call_recovers_a_turn_woken_by_an_event() -> None:
         openai=cast("Any", world.llm),
         anthropic=cast("Any", _NoKey()),
         subq=subq,
+        vercel=cast("Any", _NoKey()),
         search=cast("Any", _Search()),
     )
     calls = CallEntityClass(
@@ -357,6 +358,7 @@ async def test_compaction_uses_the_fallback_schema_and_successful_attempt_bounda
     subq = _subq(seen, text=json.dumps(_fields("To save.")))
     setup = (await _chat(_said("Hello."), [_delta('{"unfinished":'), _overload()])).again(
         subq=subq,
+        vercel=cast("Any", _NoKey()),
     )
     socket, linked = await _open(setup.service())
     try:
