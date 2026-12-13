@@ -494,6 +494,18 @@ class GemEntityClass:
             unreadable=_left_out,
         )
 
+    async def retired_workers(self, gem_id: str) -> list[GemConfig]:
+        """Workers deleted independently of their boss, most recently deleted first."""
+        key = str(_gem_id(gem_id))
+        async with self.lock(key):
+            boss = await self.get(key, or_deleted=True)
+            return [
+                worker
+                for worker in await self._deleted_workers(key)
+                if boss.deleted_at is None
+                or (worker.deleted_at is not None and worker.deleted_at < boss.deleted_at)
+            ]
+
     async def deleted_with(self, gem_id: str) -> list[GemConfig]:
         """A deleted gem's workers that were deleted with it, the newest first.
 
