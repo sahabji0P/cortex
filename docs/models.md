@@ -28,6 +28,9 @@ named) and `listed` (whether a picker should offer it). A call with a gem
 whose model has no key gets `call.refused`, and a message gets `chat.error`, with the
 reason in words.
 
+Vercel's models are kept but not offered for now (`listed` false): its gateway needs an
+account set up first. Asked for by name, they still answer.
+
 Fable 5.2 is not offered: its thinking cannot be turned off, which is a wait before
 every reply. Opus 5.5 has the same limit and is offered anyway, for comparing.
 
