@@ -53,7 +53,7 @@ from tests.test_link_call import _close as _close_link
 from tests.test_link_call import _open as _open_link
 from tests.test_link_call import _Setup as _CallSetup
 from tests.test_link_call import _Voice
-from tests.test_voice_conversation import _completed, _delta
+from tests.test_voice_conversation import _completed, _delta, _reasoning
 from tests.time_lines import TIME_LINE, set_clock
 
 _START = datetime(2026, 11, 27, 9, 0, tzinfo=UTC)
@@ -83,9 +83,15 @@ def _summed(point: str = _POINT, said: list[str] = _SAID) -> str:
 _SUMMARY = _summed()
 
 
-def _summary(point: str = _POINT, *, used: bool = False, text: str | None = None) -> list[Any]:
+def _summary(
+    point: str = _POINT,
+    *,
+    used: bool = False,
+    text: str | None = None,
+    reasoned: str | None = None,
+) -> list[Any]:
     """The summary request's stream: the JSON of `point`, or `text` as it is."""
-    done = _completed()
+    done = _completed() if reasoned is None else _completed(_reasoning(reasoned))
     if used:
         done.response.usage = SimpleNamespace(
             input_tokens=3000,
@@ -309,6 +315,19 @@ async def test_a_compaction_is_no_turn_and_is_written_down_with_its_cost(
     log = await _log(setup)
     assert _of(log, "turn.opened")[-1]["turn"] == _of(log, "turn.opened")[-2]["turn"] + 1
     assert not [e for e in log if e["kind"] == "turn.opened" and e["by"] == "compaction"]
+    await _close(setup.socket, setup.linked)
+
+
+async def test_a_compaction_s_request_done_keeps_what_the_model_reasoned(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    setup = await _a_new_sitting(monkeypatch)
+    setup.llm.then(_summary(reasoned="Group the points first."))
+
+    await setup.compactions.compact(str(setup.gem.id))
+
+    done = next(e for e in _compaction(await _log(setup)) if e["kind"] == "request.done")
+    assert done["reasoning"] == "Group the points first."
     await _close(setup.socket, setup.linked)
 
 

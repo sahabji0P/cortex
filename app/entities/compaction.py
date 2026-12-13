@@ -220,7 +220,11 @@ def _text(item: Item) -> str:
         return item["content"]
     if item["type"] == "function_call":
         return item["name"] + item["arguments"]
-    return item["output"]
+    if item["type"] == "function_call_output":
+        return item["output"]
+    # Reasoning is never remembered, so it never reaches a summary's items: only what
+    # the model read is counted.
+    return ""
 
 
 def size(instructions: str, items: Sequence[Item], tools: Sequence[ToolSpec] = ()) -> int:

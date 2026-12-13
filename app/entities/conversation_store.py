@@ -26,7 +26,7 @@ from app.entities.cold_start import Cache
 from app.entities.compaction import Compacted
 from app.entities.history import Added, Mode, Source
 from app.entities.loop import ResultMark
-from app.entities.model import Item
+from app.entities.model import Item, is_reasoning
 
 __all__ = [
     "COLD",
@@ -84,6 +84,10 @@ def kind_of(item: Item, source: Source | None = None) -> str:
     """
     if source == "event":
         return EVENT_RECEIVED
+    if is_reasoning(item):
+        # Reasoning lives only as long as its reply, and is never remembered. This is
+        # for anything that asks anyway: it is not one of `REMEMBERED`.
+        return "reasoning"
     if "role" in item:
         return _KIND_BY_ROLE[item["role"]]
     return "tool.called" if item["type"] == "function_call" else "tool.result"

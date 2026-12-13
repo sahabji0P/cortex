@@ -229,12 +229,30 @@ async def test_a_request_is_written_down_with_its_tokens_and_what_they_cost() ->
         "attempt": 1,
         "outcome": "done",
         "text": "Hi.",
+        "reasoning": None,
         "calls": [{"call_id": "c1", "name": "web_search", "arguments": '{"query": "x"}'}],
         "usage": {"input": 300, "cache_read": 3100, "cache_write": 0, "output": 85, "thinking": 20},
         "cost_usd": 0.0001035,
         "priced": "2026-12-13",
         "error": None,
     }
+
+
+async def test_a_request_writes_down_its_reasoning_but_does_not_count_it_as_sent() -> None:
+    docdb, conversations, _, recording = await _recording()
+    turn = _described(recording).turn("user")
+    # Reasoning is replayed within a reply, but never remembered, so a request cannot be
+    # rebuilt from the log with it.
+    thinking = {"type": "reasoning", "model": "6 Luna", "text": "Checked.", "block": {}}
+    items = [{"role": "user", "content": "hello"}, thinking]
+
+    recording.remember(_user("hello"))
+    turn.sent(items, False).done("Hi.", [], None, "Checked.")
+    turn.sent(items, False).done("Hi.", [], None)
+    await conversations.log.written()
+
+    assert [entry["count"] for entry in _of(docdb, "request.sent")] == [1, 1]
+    assert [entry["reasoning"] for entry in _of(docdb, "request.done")] == ["Checked.", None]
 
 
 async def test_a_request_cut_while_the_model_produced_has_no_usage_and_no_cost() -> None:

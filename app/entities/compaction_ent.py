@@ -336,7 +336,7 @@ class CompactionEntityClass:
         line = request.seq
         if line is None:
             raise RuntimeError("the summary request could not be written down")
-        text, usage = "", cast("Usage | None", None)
+        text, usage, reasoned = "", cast("Usage | None", None), ""
         try:
             async for event in made.model.round(
                 items,
@@ -349,13 +349,16 @@ class CompactionEntityClass:
                     text += event.text
                 elif isinstance(event, RoundDone):
                     usage = event.usage
+                    reasoned = "\n\n".join(
+                        item["text"] for item in event.reasoning if item["text"]
+                    )
         except BaseException as exc:
             request.stopped(text, exc)
             if isinstance(exc, Exception):
                 compaction.failed(exc)
                 raise UpstreamError(f"the summary could not be written: {exc}") from exc
             raise
-        request.done(text, [], usage)
+        request.done(text, [], usage, reasoned)
         try:
             fields = read(text)
         except ValueError as exc:

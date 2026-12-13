@@ -62,7 +62,8 @@ unless it says otherwise:
                      items that is. A request belongs to a turn, or names its compaction.
 - `request.done`     how the request ended: `done`, `failed`, or `cut` while the model
                      was still producing. Everything the model produced, in full: its
-                     text and its tool calls. When the first of it came, the tokens
+                     text, its tool calls, and its reasoning as readable text (None
+                     when it gave none). When the first of it came, the tokens
                      charged for and their cost.
 - `tool.started`     a tool call began to run. Its arguments are in the `request.done`
                      of the request that made it.
@@ -157,7 +158,15 @@ from app.entities.conversation_store import (
 from app.entities.history import Added, Mode
 from app.entities.instructions import Layer
 from app.entities.loop import ToolCall
-from app.entities.model import MODELS, Item, ModelCall, ModelName, Provider, Usage
+from app.entities.model import (
+    MODELS,
+    Item,
+    ModelCall,
+    ModelName,
+    Provider,
+    Usage,
+    is_reasoning,
+)
 from app.entities.prices import PRICED, cost, search_cost
 from app.entities.tools import SearchTry, Tool
 
@@ -760,8 +769,9 @@ class Recording:
         or all of it again when the last change could not be written down.
 
         It is sent `items`, which are what the gem remembers by now: every one of them
-        is in the log already, before this entry. A compaction's own request belongs to
-        no turn, and names the compaction instead (`compaction`).
+        is in the log already, before this entry, except reasoning, which lives for one
+        reply and is never remembered. A compaction's own request belongs to no turn,
+        and names the compaction instead (`compaction`).
         """
         number = seq = None
         self._changes(turn)
@@ -772,7 +782,9 @@ class Recording:
                     "request": number,
                     "attempt": 1,
                     "think": think,
-                    "count": len(items),
+                    # Only what a request can be rebuilt from: reasoning is never
+                    # remembered, and cannot be.
+                    "count": sum(1 for item in items if not is_reasoning(item)),
                 }
                 if compaction is not None:
                     data["compaction"] = compaction
@@ -969,9 +981,11 @@ class RequestRecord:
         if self._first is None:
             self._first = _now()
 
-    def done(self, text: str, calls: Sequence[ModelCall], usage: Usage | None) -> None:
+    def done(
+        self, text: str, calls: Sequence[ModelCall], usage: Usage | None, reasoning: str = ""
+    ) -> None:
         """The model finished."""
-        self._end("done", text, calls, usage, None)
+        self._end("done", text, calls, usage, None, reasoning)
 
     def stopped(self, text: str, error: BaseException) -> None:
         """The request did not finish: it failed, or it was cut while the model produced."""
@@ -987,6 +1001,7 @@ class RequestRecord:
         calls: Sequence[ModelCall],
         usage: Usage | None,
         error: str | None,
+        reasoning: str = "",
     ) -> None:
         if self._ended:
             return
@@ -1001,6 +1016,8 @@ class RequestRecord:
                 "attempt": 1,
                 "outcome": outcome,
                 "text": text,
+                # What the model reasoned, readable: never remembered as the gem's.
+                "reasoning": reasoning or None,
                 "calls": [
                     {"call_id": call.call_id, "name": call.name, "arguments": call.arguments}
                     for call in calls
