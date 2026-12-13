@@ -50,7 +50,6 @@ from app.entities.history import (
     time_line,
     told,
 )
-from app.entities.instructions import instruction_layers, joined
 from app.entities.late_results import LateResult, LateResults
 from app.entities.loop import CUT_MARK, Delivered, Reply, RoundInput, ToolCall, run_reply
 from app.entities.model import (
@@ -60,11 +59,12 @@ from app.entities.model import (
     ModelInfo,
     ModelName,
     adapter_for,
-    model_for,
     provider_of,
 )
+from app.entities.model_recovery import ModelPlan, ModelTarget, fallback_targets
 from app.entities.pending_events import PendingEvent, PendingEvents, told_events
-from app.entities.tools import Tool, gem_toolbox
+from app.entities.providers_ent import DEFAULT_FALLBACKS, ProviderEntityClass
+from app.entities.tools import Tool, Toolbox, gem_toolbox
 from app.entities.voice_speech import Clock, Playback, Speech, Standby
 
 __all__ = ["VoiceConversation", "VoiceEntityClass", "VoiceEvent", "VoiceLine"]
@@ -151,6 +151,7 @@ class VoiceConversation:
         gem: GemConfig,
         darbar: str | None = None,
         model: ModelName = "6 Luna",
+        fallbacks: Callable[[Toolbox, GemConfig, str | None], list[ModelTarget]] | None = None,
         speaks_first: bool = False,
         history: Sequence[Item] = (),
         sent: Callable[[bool], Sequence[Item]] | None = None,
@@ -223,27 +224,15 @@ class VoiceConversation:
         self._tools = gem_toolbox(
             gem.tools, search, self._late.tool, self._history, connected, native
         )
-        self._model = model_for(llm, model, self._tools.specs, cache_key=str(gem.id))
-        # The instructions and the tool list are the start of every request, so they are
-        # fixed for the whole conversation: a prompt cache only helps while that start
-        # stays the same. How they are put together is in `instructions.py`.
-        # The Darbar text is the one read when the call opened: a change to the setting
-        # reaches the next call, never this one.
-        layers = instruction_layers(
-            darbar=darbar,
-            gem=gem,
-            model_needs=self._model.own_instructions,
+        primary = ModelTarget.prepare(model, llm, self._tools, gem, darbar)
+        # Both providers get the same tools and the Darbar text read when the call opens.
+        self._model = ModelPlan(
+            primary,
+            lambda: [] if fallbacks is None else fallbacks(self._tools, gem, darbar),
+            self._record,
+            self._tools,
         )
-        self._instructions = joined(layers)
-        # Said once, before the call's opening line is added: what differs from what was
-        # last written down is written now, ahead of anything the call remembers. Only
-        # the way to the provider can change while the call is open.
-        changed = self._record.describe(
-            model=model,
-            via=lambda: getattr(llm, "via", "api"),
-            layers=layers,
-            tools=self._tools.tools,
-        )
+        changed = self._model.describe(primary, announce=True)
         if sent is not None:
             # Checked here, once: the call is sent its history so from start to end.
             self._history = list(sent(changed))
@@ -553,7 +542,6 @@ class VoiceConversation:
                 reply,
                 self._model,
                 self._tools,
-                instructions=self._instructions,
                 next_round=lambda: self._next_round(reply),
                 # The client is not shown the model's text, which runs well ahead of
                 # the audio. It is sent each word as it is spoken (see `_show_word`).
@@ -620,18 +608,24 @@ class VoiceEntityClass:
         anthropic: AnthropicAdapterClass,
         subq: SubQAdapterClass,
         search: ParallelAdapterClass,
+        providers: ProviderEntityClass | None = None,
     ) -> None:
         self._stt = stt
         self._tts = tts
         self._openai = openai
         self._anthropic = anthropic
         self._subq = subq
+        self._providers = providers
         self._search = search
 
     def _adapter(self, name: ModelName) -> LLM:
-        return adapter_for(
-            name, openai=self._openai, anthropic=self._anthropic, subq=self._subq
-        )
+        return adapter_for(name, openai=self._openai, anthropic=self._anthropic, subq=self._subq)
+
+    def _fallbacks(
+        self, tools: Toolbox, gem: GemConfig, darbar: str | None
+    ) -> list[ModelTarget]:
+        names = DEFAULT_FALLBACKS if self._providers is None else self._providers.fallback_models
+        return fallback_targets(names, self._adapter, tools, gem, darbar)
 
     def models(self) -> list[tuple[ModelInfo, bool, bool]]:
         """Every model, with whether its provider has a key and whether it is the default."""
@@ -655,9 +649,7 @@ class VoiceEntityClass:
         model = gem.model or settings.voice_model
         llm = self._adapter(model)
         if not llm.configured:
-            raise LookupError(
-                f"no {provider_of(model)} key is set, so {model} cannot be used"
-            )
+            raise LookupError(f"no {provider_of(model)} key is set, so {model} cannot be used")
         stt = await self._stt.connect_auto_turns()
         return VoiceLine(
             stt=stt,
@@ -666,6 +658,7 @@ class VoiceEntityClass:
             search=self._search,
             gem=gem,
             model=model,
+            fallbacks=self._fallbacks,
             speaks_first=gem.speaks_first if speaks_first is None else speaks_first,
         )
 
@@ -683,6 +676,7 @@ class VoiceLine:
         gem: GemConfig,
         model: ModelName,
         speaks_first: bool,
+        fallbacks: Callable[[Toolbox, GemConfig, str | None], list[ModelTarget]] | None = None,
     ) -> None:
         self._stt = stt
         self._tts = tts
@@ -690,6 +684,7 @@ class VoiceLine:
         self._search = search
         self._gem = gem
         self._model: ModelName = model
+        self._fallbacks = fallbacks
         self._speaks_first = speaks_first
         self._opened = False
 
@@ -722,6 +717,7 @@ class VoiceLine:
             gem=self._gem,
             darbar=darbar,
             model=self._model,
+            fallbacks=self._fallbacks,
             speaks_first=self._speaks_first,
             history=history,
             sent=sent,

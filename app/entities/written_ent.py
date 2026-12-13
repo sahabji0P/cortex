@@ -55,6 +55,7 @@ from app.entities.history import (
 from app.entities.late_results import LateResults
 from app.entities.loop import CUT_MARK, Reply, RoundInput, ToolCall, run_reply
 from app.entities.model import Item, Model
+from app.entities.model_recovery import ModelPlan
 from app.entities.tools import Toolbox
 
 __all__ = ["STOPPED", "CallSeen", "Progress", "WrittenConversation", "WrittenEvent"]
@@ -172,9 +173,9 @@ class WrittenConversation:
     def __init__(
         self,
         *,
-        model: Model,
+        model: Model | ModelPlan,
         tools: Toolbox,
-        instructions: str,
+        instructions: str = "",
         late: LateResults,
         history: Sequence[Item] = (),
         last_mode: Mode = "chat",
@@ -261,7 +262,6 @@ class WrittenConversation:
                 self._time = TimeTold(self._time.zone, at)
         # A reply with no message is written to tell a late result, or an event.
         if by == "boss":
-            # A credit retry answers the task already stored by the first attempt.
             turn = self._record.turn("boss", cause, number=number)
         elif text is None:
             turn = self._record.turn(woken_by, cause)

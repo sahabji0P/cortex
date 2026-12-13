@@ -39,11 +39,11 @@ request is estimated (`size`).
 """
 
 import asyncio
+import contextlib
 import functools
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import cast
 
 from bson import ObjectId
 
@@ -75,18 +75,17 @@ from app.entities.conversation_ent import (
 from app.entities.conversation_store import COLD, COMPACTED, RESET, ConversationStoreClass
 from app.entities.darbar_ent import DarbarEntityClass
 from app.entities.gem_ent import GemEntityClass
-from app.entities.gem_log import CompactedBy, CompactionRecord, Recording
+from app.entities.gem_log import CompactedBy, CompactionRecord, Recording, RequestRecord
 from app.entities.instructions import instruction_layers, joined
 from app.entities.model import (
     ModelName,
     Provider,
-    RoundDone,
     Structured,
     TextDelta,
-    Usage,
     own_instructions,
     provider_of,
 )
+from app.entities.model_recovery import stream_round
 from app.entities.worker_ent import WorkerEntityClass
 
 __all__ = ["CompactionEntityClass", "Context", "ContextListener"]
@@ -331,31 +330,35 @@ class CompactionEntityClass:
             ready, key, stored, mode=stored.mode, record=record, check_cold=False
         )
         items = [*made.sent, closing()]
-        request = compaction.sent(items)
-        # Everything remembered before the request is in it, and summed up.
-        line = request.seq
-        if line is None:
-            raise RuntimeError("the summary request could not be written down")
-        text, usage = "", cast("Usage | None", None)
+        line = None
+
+        def sent(attempt: int) -> RequestRecord:
+            nonlocal line
+            request = compaction.sent(items, attempt=attempt)
+            # Everything remembered before the successful attempt is summed up.
+            line = request.seq
+            if line is None:
+                raise RuntimeError("the summary request could not be written down")
+            return request
+
+        text = ""
+        events = stream_round(
+            made.plan,
+            items,
+            instructions=INSTRUCTIONS,
+            think=False,
+            sent=sent,
+            structured=Structured("summary", SCHEMA, SUMMARY_TOKENS),
+        )
         try:
-            async for event in made.model.round(
-                items,
-                instructions=INSTRUCTIONS,
-                think=False,
-                structured=Structured("summary", SCHEMA, SUMMARY_TOKENS),
-            ):
-                if isinstance(event, TextDelta):
-                    request.first()
-                    text += event.text
-                elif isinstance(event, RoundDone):
-                    usage = event.usage
-        except BaseException as exc:
-            request.stopped(text, exc)
-            if isinstance(exc, Exception):
-                compaction.failed(exc)
-                raise UpstreamError(f"the summary could not be written: {exc}") from exc
-            raise
-        request.done(text, [], usage)
+            async with contextlib.aclosing(events):
+                async for event in events:
+                    if isinstance(event, TextDelta):
+                        text = event.text
+        except Exception as exc:
+            compaction.failed(exc)
+            raise UpstreamError(f"the summary could not be written: {exc}") from exc
+        assert line is not None
         try:
             fields = read(text)
         except ValueError as exc:

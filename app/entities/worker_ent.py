@@ -43,7 +43,7 @@ the worker's turn says the boss's call opened it (see `gem_log.py`).
 
 When a task ends with an answer, its boss is told it as an event, through the sink every
 watch hands its events to (see `events_ent.py`): `worker.done`, with the worker's last
-message. A credit retry includes the model switch before the result. A task that fails
+message. A task that fails
 is `worker.failed`, with why. A task its boss stopped, or that
 its boss's reset stopped, is told by no event. One cut by anything else (the worker was
 reset or deleted by the user) is `worker.failed`, with what cut it.
@@ -76,6 +76,7 @@ from app.entities.gem_ent import GemConfig, GemEntityClass, GemModelName
 from app.entities.gem_event import EVENT_TEXT_LIMIT, EventSink, GemEvent
 from app.entities.gem_log import CompactedBy
 from app.entities.model import MODELS, ToolSpec
+from app.entities.model_recovery import ModelFallback
 from app.entities.tools import Tool
 from app.entities.written_ent import Progress
 
@@ -175,6 +176,7 @@ class Worked:
     outcome: Literal["done", "cut", "failed"]
     text: str
     turn: int | None
+    recovery: tuple[ModelFallback, ...] = ()
 
 
 class Working(Protocol):
@@ -295,8 +297,7 @@ _SEND_WORKER = ToolSpec(
                     "same keeps an existing worker's model or copies yours for a new worker. "
                     "Name a model to switch that worker now and for future tasks. Use continue "
                     "to keep its history, which the new provider will receive. Tell the user "
-                    "when you switch models and why. Report any automatic credit retry and "
-                    "its outcome to the user." + _providers()
+                    "when you change a worker's configured model and why." + _providers()
                 ),
             },
         },
@@ -624,7 +625,21 @@ class WorkerEntityClass:
             name, data = "worker.failed", worked.text
         else:
             name, data = "worker.failed", running.why or _RESET
-        await self._tell_boss(task.boss.id, task.worker, name, data, worked.turn, running.since)
+        if worked.recovery:
+            attempts = "\n".join(fallback.describe() for fallback in worked.recovery)
+            data = (
+                "Automatic model fallback for this task. The worker's configured model "
+                "is unchanged by fallback. Tell the user about the fallback and task outcome.\n"
+                f"{attempts}\n\nTask outcome: {data}"
+            )
+        await self._tell_boss(
+            task.boss.id,
+            task.worker,
+            name,
+            data,
+            worked.turn,
+            running.since,
+        )
 
     async def _tell_boss(
         self,
@@ -709,7 +724,7 @@ class WorkerEntityClass:
         return "\n".join(lines)
 
     async def _brief(self, worker_id: ObjectId, tasks: list[LogEntry]) -> LogEntry | None:
-        """A credit retry shares its first attempt's task and call id."""
+        """Find the worker turn linked to the latest task dispatch."""
         latest = tasks[-1]
         if latest.turn is None:
             return None
