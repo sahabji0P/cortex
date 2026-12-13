@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
+from openai import omit
 
 from app.adapters.subq_adp import SubQAdapterClass
 from app.entities.model import (
@@ -60,6 +61,20 @@ class _Completions:
     async def create(self, **request: Any) -> Any:
         self.calls.append(request)
         return _Stream([])
+
+
+async def test_a_worker_without_tools_omits_the_empty_list_and_choice() -> None:
+    completions = _Completions()
+    adapter = SubQAdapterClass()
+    adapter._client = cast(
+        "Any", SimpleNamespace(chat=SimpleNamespace(completions=completions))
+    )
+    await adapter.stream_completion(
+        model="Savant 1.4", messages=[{"role": "user", "content": "x"}],
+        tools=[], tool_choice="auto",
+    )
+    [request] = completions.calls
+    assert request["tools"] is omit and request["tool_choice"] is omit
 
 
 async def test_the_app_s_model_name_is_sent_as_subq_s_and_usage_is_asked_for() -> None:

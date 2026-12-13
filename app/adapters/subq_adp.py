@@ -128,8 +128,9 @@ class SubQAdapterClass:
             messages=messages,
             stream=True,
             stream_options={"include_usage": True},
-            tools=tools,
-            tool_choice=tool_choice,
+            # SubQ rejects an empty tools array, including on a worker with no tools.
+            tools=tools or omit,
+            tool_choice=tool_choice if tools else omit,
             # `max` is SubQ's own top effort, which the SDK's type does not know.
             reasoning_effort=cast("ReasoningEffort", reasoning_effort),
             max_tokens=max_tokens,
