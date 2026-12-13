@@ -22,6 +22,7 @@ from app.entities.model import (
     StreamFailure,
     Structured,
     TextDelta,
+    Thinking,
     is_openai,
     model_for,
     provider_of,
@@ -171,6 +172,7 @@ async def stream_round(
     *,
     instructions: str,
     think: bool,
+    level: Thinking | None = None,
     sent: Callable[[int], RequestRecord],
     structured: Structured | None = None,
 ) -> AsyncGenerator[ModelEvent]:
@@ -194,9 +196,11 @@ async def stream_round(
         produced: list[str] = []
         done: RoundDone | None = None
         events = (
-            active.round(items, instructions=instructions, think=think)
+            active.round(items, instructions=instructions, think=think, level=level)
             if structured is None
-            else active.round(items, instructions=instructions, think=think, structured=structured)
+            else active.round(
+                items, instructions=instructions, think=think, level=level, structured=structured
+            )
         )
         try:
             async with contextlib.aclosing(events):

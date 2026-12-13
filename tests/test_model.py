@@ -30,6 +30,7 @@ from app.entities.model import (
     RoundDone,
     Structured,
     TextDelta,
+    Thinking,
     ToolSpec,
     Usage,
     model_for,
@@ -574,6 +575,37 @@ async def test_each_anthropic_model_is_asked_to_think_as_little_as_it_can(
     assert request["output_config"] == output_config
 
 
+@pytest.mark.parametrize(
+    ("name", "level", "thinking", "output_config"),
+    [
+        # At the lowest level, each model is what it is without a setting.
+        ("Haiku 5.5", "low", {"type": "disabled"}, omit),
+        # Above it, a model that can be told is given a budget of tokens to think with,
+        # and one that always thinks is asked for more effort.
+        ("Haiku 5.5", "high", {"type": "enabled", "budget_tokens": 2048}, omit),
+        ("Sonnet 5.5", "max", {"type": "enabled", "budget_tokens": 4096}, omit),
+        ("Opus 5.5", "high", omit, {"effort": "high"}),
+    ],
+)
+async def test_a_gems_level_is_asked_of_an_anthropic_model(
+    name: str, level: str, thinking: object, output_config: object
+) -> None:
+    llm = _Claude([_text("Paris."), _final()])
+    model = model_for(cast("AnthropicAdapterClass", llm), name, [_SEARCH])
+
+    async for _ in model.round(
+        [{"role": "user", "content": "hi"}],
+        instructions="",
+        think=False,
+        level=cast("Thinking", level),
+    ):
+        pass
+
+    (request,) = llm.requests
+    assert request["thinking"] == thinking
+    assert request["output_config"] == output_config
+
+
 class _OpenAI:
     """The OpenAI adapter: every call says one word, then gives the next scripted output
     (none once they run out) with `usage`, and is written down."""
@@ -625,6 +657,39 @@ async def test_each_openai_model_is_called_by_name_and_thinks_only_as_much_as_it
         normally,
         asked_to_think,
     ]
+
+
+@pytest.mark.parametrize(
+    ("level", "effort"),
+    [("low", "none"), ("medium", "low"), ("high", "medium"), ("max", "xhigh")],
+)
+async def test_a_gems_level_is_asked_of_an_openai_model(level: str, effort: str) -> None:
+    llm = _OpenAI()
+    model = model_for(cast("OpenAIAdapterClass", llm), "6 Luna", [_SEARCH])
+
+    async for _ in model.round(
+        [{"role": "user", "content": "hi"}],
+        instructions="",
+        think=False,
+        level=cast("Thinking", level),
+    ):
+        pass
+
+    assert llm.requests[0]["reasoning"]["effort"] == effort
+
+
+async def test_a_pending_search_thinks_one_rung_more_than_the_level() -> None:
+    llm = _OpenAI()
+    model = model_for(cast("OpenAIAdapterClass", llm), "6 Luna", [_SEARCH])
+
+    async for _ in model.round(
+        [{"role": "user", "content": "hi"}], instructions="", think=True, level="low"
+    ):
+        pass
+
+    # The gem's lowest level is no thinking for this model; a search with no result yet
+    # asks for a little.
+    assert llm.requests[0]["reasoning"]["effort"] == "low"
 
 
 async def test_openai_reasoning_is_captured_with_its_encrypted_block() -> None:
