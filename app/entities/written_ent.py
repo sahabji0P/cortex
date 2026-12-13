@@ -54,7 +54,7 @@ from app.entities.history import (
 )
 from app.entities.late_results import LateResults
 from app.entities.loop import CUT_MARK, Reply, RoundInput, ToolCall, run_reply
-from app.entities.model import Item, Model, is_reasoning, without_reasoning
+from app.entities.model import Item, Model, Thinking, is_reasoning, without_reasoning
 from app.entities.model_recovery import ModelPlan
 from app.entities.tools import Toolbox
 from app.entities.worker_roster import RosterNote
@@ -183,12 +183,14 @@ class WrittenConversation:
         record: Recording | None = None,
         time_told: TimeTold | None = None,
         roster: RosterNote | None = None,
+        thinking: Thinking | None = None,
     ) -> None:
         # `model` has to be told of exactly the tools in `tools`, and `instructions` are
         # the whole instructions, with what the model needs already in them. `late` holds
         # the calls of this conversation that outlive their replies, those of earlier
         # replies included. `last_mode` is the mode of the last item of `history`, "chat"
-        # if it is empty.
+        # if it is empty. `thinking` is how much the gem asks to think, kept for the
+        # conversation as its model is.
         self._model = model
         self._tools = tools
         self._instructions = instructions
@@ -205,6 +207,8 @@ class WrittenConversation:
         # it before a message (see `history.py`). Left out, no such line is written.
         self._time = time_told
         self._roster = roster
+        # How much the gem asks to think, read when the conversation is made.
+        self._thinking: Thinking | None = thinking
         # After a call, a line says the conversation is written from here on. It is
         # stored with the first item that follows it (see `history.py`).
         for added in mode_line("chat", last_mode):
@@ -388,9 +392,9 @@ class WrittenConversation:
         self._keep(reply, reply.send_back(), turn)
         self._rounds += 1
         self._wrote = False
-        # As in a call: the least thinking the model allows, except while a tool call has
-        # no result in the history yet. Whether writing wants more is not settled.
-        return RoundInput(list(self._history), think=self._late.pending)
+        # As in a call: the gem's own thinking level, and a little more while a tool call
+        # has no result in the history yet. Whether writing wants more is not settled.
+        return RoundInput(list(self._history), think=self._late.pending, level=self._thinking)
 
     async def _settle(
         self, reply: Reply, producing: asyncio.Task[None] | None, turn: TurnRecord

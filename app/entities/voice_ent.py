@@ -59,6 +59,7 @@ from app.entities.model import (
     Item,
     ModelInfo,
     ModelName,
+    Thinking,
     adapter_for,
     is_reasoning,
     provider_of,
@@ -189,6 +190,8 @@ class VoiceConversation:
         self._roster = roster
         self._clock = clock
         self._playback = Playback(clock)
+        # How much the gem asks to think, fixed for the call as its model is.
+        self._thinking: Thinking | None = gem.thinking
         # Everything the model sees, oldest first. It grows at the end, each entry final
         # when added; at the start of each reply, earlier reasoning is pruned from it.
         self._history: list[Item] = list(history)
@@ -581,7 +584,7 @@ class VoiceConversation:
         # little thinking it was about one in twenty. That costs about half a second at
         # the median and 1.5 s for the slowest tenth, on every request made while this
         # holds. An Anthropic model is not asked to: see `model.py`.
-        return RoundInput(list(self._history), think=self._late.pending)
+        return RoundInput(list(self._history), think=self._late.pending, level=self._thinking)
 
     def _is_noise(self, transcript: str) -> bool:
         """Whether a turn's words are a stray fragment trailing the user's last sentence."""

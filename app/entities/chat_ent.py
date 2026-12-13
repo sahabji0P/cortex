@@ -451,6 +451,7 @@ class ChatEntityClass:
             late=late,
             record=made.plan.record,
             time_told=TimeTold(time_zone, history.last_time),
+            thinking=gem.thinking,
             roster=(
                 self._workers.roster_for(gem.id, history)
                 if self._workers is not None and gem.boss is None
