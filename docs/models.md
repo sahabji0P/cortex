@@ -164,6 +164,29 @@ No login ever reaches this backend's database or the app. The way in is in
 [`app/entities/providers_ent.py`](../app/entities/providers_ent.py), and the proxy's
 management API in [`app/adapters/cliproxy_adp.py`](../app/adapters/cliproxy_adp.py).
 
+## Fallback models
+
+Cortex starts each model request on the gem's configured model, or its default. If the
+provider still reports a temporary failure or a definite billing refusal after any SDK
+retries, Cortex tries the saved fallback models in order. The default order is Savant
+1.4 on SubQ, then 6 Luna through CLIProxy. Each OpenAI fallback goes through CLIProxy.
+Cortex skips a tier whose route is unconfigured or whose model and route already ran
+for that request. An OpenAI model on the API key and the same model on CLIProxy are
+different routes.
+
+Fallback applies to chat, calls, worker tasks, event turns and structured compaction.
+Each attempt gets the same conversation items and permitted tools, formatted for its
+provider. Earlier tool results stay in the request. The tools themselves run through
+the services chosen when the reply or call was set up.
+
+A validation error, ordinary bad request, cancellation or text handed off for delivery
+ends recovery. Compaction keeps its JSON private until the attempt finishes, so it can
+discard a partial summary and try the next tier. A fallback applies to that request
+only. The gem's configured model and the global OpenAI route are preserved.
+
+Use [the providers API](chat-contract.md#fallback-model-settings) to read or change the
+ordered list. An empty list disables fallback.
+
 ## Web search
 
 A gem searches with one tool, `web_search`, whatever its model. The model is told the

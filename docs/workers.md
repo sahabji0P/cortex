@@ -66,10 +66,20 @@ writing, after its tools to watch with:
 
 ### The model of a worker
 
-The boss sees the model names and their providers in the tool description. It can
-ask for the current roster with `workers()`. No roster or worker history is added to
-every request. Earlier tool results and worker events stay in the boss's conversation
-under the usual history rules.
+The boss sees the available models and their providers in the tool description.
+It can call `workers()` to see the live list and each worker's status.
+
+At the next turn in chat or a call, Cortex appends a roster note if the boss needs
+its first snapshot, a refresh after reset or compaction, or an update for changed
+names or models. A deletion can leave an empty roster. The note contains only worker
+names and configured models. A blank model uses the server default. The note stays
+in the boss's history, outside the instructions. Cache expiry alone adds no note.
+
+Successful `send_worker` results include the name and configured model. The existing
+historical credit recovery event can include the saved model. Cortex uses
+results and events already in the request's history when deciding if a roster note
+is needed. Worker config edits wait for the next turn. They create no event and
+wake no gem.
 
 | `send_worker` model | New worker | Existing idle worker |
 | --- | --- | --- |
@@ -81,15 +91,15 @@ the new provider gets the retained conversation on a cold start. The tool result
 the boss what changed. An unknown model, a missing key for a named model, a busy worker
 or a full set of running workers leaves the config alone.
 
-### When a provider runs out of credits
+### When a provider fails
 
-If the first request fails for lack of credits before any text or tool call, chat
-retries once on a different provider. It prefers the boss's model, then the first
-configured model in the model list on a different provider. The switch is saved.
-The retry answers the task already stored. It does not reset or compact it again.
-The boss gets one event with the reason, both models and the outcome, and is asked
-to tell the user. A rate limit, a later failure or a lack of alternatives leaves the
-failure for the boss to handle. No tool is automatically run again.
+A worker uses the same [fallback models](models.md#fallback-models) as a gem. Its
+task, attempts and tool results stay under one turn. The boss gets one event with
+the task's outcome. When Cortex uses a fallback during the task, that event also
+says which provider and model failed and why, which fallbacks were tried, and whether
+an OpenAI attempt went through CLIProxy. It asks the boss to tell the user about
+the fallback and the outcome. Fallback leaves the worker's configured model as it
+was. The boss can choose a configured model with `send_worker`.
 
 ## How a task runs
 

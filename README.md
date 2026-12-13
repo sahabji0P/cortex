@@ -155,6 +155,7 @@ Never commit credentials.
 | `/v1/darbar` | The Darbar text, which every gem is told first |
 | `/v1/connections` | The MCP tool servers, who may use them, and their sign-ins |
 | `/v1/providers/openai` | How OpenAI is reached: the API key or the proxy, and the proxy's accounts |
+| `GET /v1/providers/fallbacks`, `PUT /v1/providers/fallbacks` | The global list of [fallback models](docs/models.md#fallback-models) |
 | `GET /v1/voice/models` | The models a gem can use, and whether each one's key is set |
 | `GET /health` | Whether the backend is up |
 

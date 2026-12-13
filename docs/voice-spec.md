@@ -37,8 +37,8 @@ out through text-to-speech, which runs ahead of what the user has heard.
 
 ```
 mic ─▶ speech to text ─▶ conversation ─▶ model ─▶ text to speech ─▶ speaker
-       (Cartesia)        (the history)   (OpenAI or   (Cartesia)
-                              ▲           Anthropic)       │
+       (Cartesia)        (the history)   (configured  (Cartesia)
+                              ▲           provider)        │
                               │               ▲            ▼
                               │               ▼       playback clock
                               │          web search        │
@@ -52,10 +52,10 @@ mic ─▶ speech to text ─▶ conversation ─▶ model ─▶ text to speech
   to. A call starts from it as it is stored, and stores what it adds as it goes
   (see [Caching and persistence](#caching-and-persistence)). A written reply after the
   call is made from all of it.
-- **Six models.** (Enforced) 6 Luna (the default), 6.1 Terra and 6.1 Sol from OpenAI;
-  Haiku 5.5, Sonnet 5.5 and Opus 5.5 from Anthropic. The model is the gem's, or the
-  configured one (`VOICE_MODEL`) when the gem names none. It does not change during the
-  call.
+- **Model choice.** (Enforced) Every request starts on the model the call opened
+  with. A provider failure can use the same [fallbacks](models.md#fallback-models) as
+  chat before any text from that attempt goes to speech. The next round starts on the
+  configured model again. Interrupting a call cancels the active attempt.
 - **The tools are the gem's.** (Enforced) `web_search`, when the gem's tools name it and
   it can run (on OpenAI it is OpenAI's own search first, which is slower:
   [measured](#measured-in-live-runs); see [Models](models.md#web-search)), and the tools of the connections open to the gem, as they were
@@ -280,7 +280,7 @@ Every request to the conversation model is built the same way, in this order (En
 
 | Part | What it is | Changes during a call? |
 | --- | --- | --- |
-| 1. Instructions | The text under [The instructions](#the-instructions) | No |
+| 1. Instructions | The text under [The instructions](#the-instructions) | Provider notes can differ on a fallback |
 | 2. Tools | `web_search`, `cancel_tool_call`, `tool_search` when a connection is deferred, then the tools of the gem's connections (a deferred one marked so, or on OpenAI left out), then any tool the history holds a call of that is no longer offered (declared as not available). Or none | No |
 | 3. History | The gem's stored conversation (as it is sent after the call's check for a cold start, and with the compaction in force: its summary first, as a note, then only what was remembered after the compaction; see [A compaction](chat-contract.md#a-compaction)), then everything the call has added, oldest first: the user's words as each turn ends, each reply as heard, and on the second and later calls of one reply what was said before the search, the call and its result | Only grows at its end |
 
@@ -300,7 +300,8 @@ every model call in a call is built this way.
 
 ### The same history for every provider
 
-OpenAI takes the items as they are. For Anthropic they are translated on every request.
+OpenAI and Anthropic map the stored items as below. SubQ uses
+[Chat Completions messages](models.md#one-history-three-providers).
 
 | History item | OpenAI Responses | Anthropic Messages |
 | --- | --- | --- |
@@ -487,6 +488,7 @@ Everything in the history that neither the user nor the model wrote (all Enforce
 | Call-start line | Note, after the stored conversation | Every call, as it opens (also straight after another call) | "The user has called you. From here on the conversation is spoken." |
 | Call-ended line | Note, written by chat | The first written turn after a call | "The call has ended. From here on the conversation is written." |
 | Time line | Note, right after the call-start line, before a greeting | Every call as it opens. In writing, before a message when none has been written, the last is over ten minutes old, or the date has changed in the user's zone | "It is {weekday}, {day} {month} {year}, {h:mm} {am/pm} in {time zone}." in the zone the app sent on `call.start` or `chat.send`; with none, "It is ... {h:mm} {am/pm} UTC. The user's time zone is not known." |
+| Worker roster | Note, at the end of the boss's history before its first request of a turn | When the boss needs a roster update, as in writing | Worker names and configured models. See [Workers](workers.md#the-model-of-a-worker) |
 | Greeting note | Note, after the stored conversation and the call-start line | The call opens with the assistant speaking first | "The call has just connected and the user has not said anything yet. Greet them in one short sentence and ask what you can do for them." |
 | Lost stub | A call written by the server, then its result | A placeholder whose search was lost to a restart, when the call opens | "This call was lost before it finished, and its result will not arrive. Make it again if it is still needed." |
 | Cut mark | The end of a reply's text | A reply was cut part-way | "…" |
