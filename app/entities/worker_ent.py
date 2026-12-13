@@ -11,11 +11,8 @@ in writing:
 
 - `send_worker` sends one a task. A name the gem has not used yet makes a new worker,
   with the worker instructions and the gem's model and built-in tools as they are then.
-  `model` names another model for a new worker, which is made with it. `same`, or none,
-  gives a new worker the gem's model. A worker there already keeps the model it has: the
-  gem cannot change it, and a task that names another for it is refused, as the tool's
-  result. So is one that names a model that cannot be used (`check_models_with`: its
-  provider has no key), and no worker is made. A name that is no model is refused too.
+  A named model is saved before dispatch. `same` keeps an existing worker's model
+  or copies the boss's for a new worker. Unknown or unavailable choices are refused.
   The task runs in the background, and the tool's result says so at once. `context`
   says whether the worker carries on from what it did before (`continue`), starts
   again, reset first (`fresh`), or carries on from a summary of it, compacted first
@@ -138,6 +135,7 @@ def _providers() -> str:
         joined = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
         said.append(f"{joined} {'is' if len(names) == 1 else 'are'} {provider}'s")
     return " The provider of each model: " + "; ".join(said) + "."
+
 
 # Told the boss's id and the worker's of each worker made, started, ended, compacted,
 # reset, saved or deleted. It may raise: that is not passed on.
@@ -293,9 +291,10 @@ _SEND_WORKER = ToolSpec(
                 "type": "string",
                 "enum": list(_MODELS),
                 "description": (
-                    "The model a new worker is made with. same: your model. A worker you "
-                    "have already keeps the model it was made with, so send it same: for "
-                    "another model, make a new worker under a new name." + _providers()
+                    "same keeps an existing worker's model or copies yours for a new worker. "
+                    "Name a model to switch that worker now and for future tasks. Use continue "
+                    "to keep its history, which the new provider will receive. Tell the user "
+                    "when you switch models and why." + _providers()
                 ),
             },
         },
@@ -385,7 +384,7 @@ class WorkerEntityClass:
         self._run = run
 
     def check_models_with(self, unusable: CheckModel) -> None:
-        """What says why a new worker cannot be made with a model: chat, which has the keys."""
+        """What says why a worker cannot use a model: chat, which has the keys."""
         self._unusable = unusable
 
     def compact_with(self, compactions: Compactions) -> None:
@@ -503,21 +502,21 @@ class WorkerEntityClass:
                     "or stop one"
                 )
             made = worker is None
+            switched = ""
+            why = None if model is None or self._unusable is None else self._unusable(model)
+            if why is not None:
+                if worker is not None:
+                    return f"{why}: choose another model. {worker.name} is unchanged."
+                return f"{why}: name another model, or `{_SAME_MODEL}` for yours"
             if worker is None:
-                why = None if model is None or self._unusable is None else self._unusable(model)
-                if why is not None:
-                    # Said now, not as the first task of a worker that can never begin one.
-                    return f"{why}: name another model, or `{_SAME_MODEL}` for yours"
                 try:
                     worker = await self._gems.create_worker(boss, name, model=model)
                 except (ValidationError, ConflictError) as err:
                     raise ValueError(f"No worker can be called {name.strip()!r}") from err
             elif model is not None and model != worker.model:
-                has = "the default model" if worker.model is None else worker.model
-                return (
-                    f"{worker.name} works with {has}, and that cannot be changed here: send "
-                    f"it with `{_SAME_MODEL}`, or use a new name for a worker with {model}"
-                )
+                previous = worker.model or "the default model"
+                worker = await self._gems.update(str(worker.id), {"model": model})
+                switched = f" Switched from {previous} to {model}."
             since = self._conversations.log.latest(boss.id)
             running = self._working[str(worker.id)] = _Running(key, text, datetime.now(UTC), since)
         if made:
@@ -532,7 +531,7 @@ class WorkerEntityClass:
             sent=lambda turn: self._sent(boss, worker, text, call_id, context, turn),
         )
         self._chore(self._work(running, task))
-        return f"Sent to {worker.name}. Its answer comes back to you as an event."
+        return f"Sent to {worker.name}.{switched} Its answer comes back to you as an event."
 
     def _sent(
         self,

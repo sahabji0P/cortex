@@ -521,16 +521,17 @@ async def test_a_task_sent_with_compact_compacts_the_worker_first_then_runs() ->
     assert _kinds(await world.log(world.boss.id), "compaction.started") == []
 
 
-async def test_a_worker_made_with_a_model_is_answered_by_it_and_keeps_it() -> None:
+async def test_changing_a_workers_model_keeps_its_conversation() -> None:
     world = await _world(
         boss=[
             _send_worker("Find the train times.", model="6.1 Terra"),
             _said("Asked."),
             _said("The 9:10."),
             _send_worker("Now the buses.", "call_2", model="6.1 Sol"),
-            _said("It keeps its model."),
+            _said("Switched."),
+            _said("The 9:20."),
         ],
-        worker=[_said("The 9:10.")],
+        worker=[_said("The 9:10."), _said("The 9:20.")],
     )
 
     world.chat.send(str(world.boss.id), "Trains?", world.client.deliver)
@@ -538,26 +539,21 @@ async def test_a_worker_made_with_a_model_is_answered_by_it_and_keeps_it() -> No
     worker = await world.worker()
     await _quiet(world, world.boss.id, worker.id)
     world.chat.send(str(world.boss.id), "And buses?", world.client.deliver)
-    await _until(lambda: len(world.boss_model.requests) == 5)
+    await _until(lambda: len(world.boss_model.requests) == 6)
     await _quiet(world, world.boss.id, worker.id)
 
-    # The worker answers with the model it was made with, and its boss with its own.
-    assert [request["model"] for request in world.worker_model.requests] == ["6.1 Terra"]
-    assert {request["model"] for request in world.boss_model.requests} == {"6 Luna"}
-    # A task that names another model for it is refused, and nothing is sent or changed.
-    assert world.boss_model.requests[4]["input"][-1] == {
-        "type": "function_call_output",
-        "call_id": "call_2",
-        "output": (
-            "reader works with 6.1 Terra, and that cannot be changed here: send it with "
-            "`same`, or use a new name for a worker with 6.1 Sol"
-        ),
-    }
-    assert (await world.worker()).model == "6.1 Terra"
-    assert _kinds(await world.log(worker.id), "turn.opened", "settings.changed") == [
-        ("settings.changed", None),
-        ("turn.opened", "boss"),
-    ]
+    assert [r["model"] for r in world.worker_model.requests] == ["6.1 Terra", "6.1 Sol"]
+    assert "The 9:10." in str(world.worker_model.requests[1]["input"])
+    assert (await world.worker()).id == worker.id
+    assert (await world.worker()).model == "6.1 Sol"
+    assert (
+        _kinds(await world.log(worker.id), "turn.opened", "settings.changed")
+        == [
+            ("settings.changed", None),
+            ("turn.opened", "boss"),
+        ]
+        * 2
+    )
 
 
 async def test_no_worker_is_made_with_a_model_whose_provider_has_no_key() -> None:
