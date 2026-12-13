@@ -303,6 +303,10 @@ async def test_a_task_can_name_every_model_and_all_its_arguments_are_required() 
 
     properties = cast("dict[str, dict[str, Any]]", send.spec.parameters["properties"])
     assert properties["model"]["enum"] == ["same", *(m.name for m in MODELS)]
+    # A model's name does not say its provider, so the description does: a model asked
+    # to switch a worker to SubQ has said no SubQ model was offered, listing Savant 1.4.
+    description = properties["model"]["description"]
+    assert all(f"{info.provider}'s" in description for info in MODELS)
     # A strict tool's every argument is required.
     assert send.spec.strict
     assert send.spec.parameters["required"] == list(properties)

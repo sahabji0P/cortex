@@ -123,6 +123,22 @@ _CONTEXTS: tuple[Context, ...] = ("continue", "fresh", "compact")
 _SAME_MODEL = "same"
 _MODELS: tuple[str, ...] = (_SAME_MODEL, *(info.name for info in MODELS))
 
+
+def _providers() -> str:
+    """Which provider each model is from, in the list's order.
+
+    A model's name does not say it: asked to switch a worker to SubQ, a model has said
+    that no SubQ model was offered while listing Savant 1.4 among them.
+    """
+    grouped: dict[str, list[str]] = {}
+    for info in MODELS:
+        grouped.setdefault(info.provider, []).append(info.name)
+    said: list[str] = []
+    for provider, names in grouped.items():
+        joined = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+        said.append(f"{joined} {'is' if len(names) == 1 else 'are'} {provider}'s")
+    return " The provider of each model: " + "; ".join(said) + "."
+
 # Told the boss's id and the worker's of each worker made, started, ended, compacted,
 # reset, saved or deleted. It may raise: that is not passed on.
 type Listener = Callable[[str, str], Coroutine[Any, Any, None]]
@@ -279,7 +295,7 @@ _SEND_WORKER = ToolSpec(
                 "description": (
                     "The model a new worker is made with. same: your model. A worker you "
                     "have already keeps the model it was made with, so send it same: for "
-                    "another model, make a new worker under a new name."
+                    "another model, make a new worker under a new name." + _providers()
                 ),
             },
         },
