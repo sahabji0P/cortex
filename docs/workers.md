@@ -66,27 +66,30 @@ writing, after its tools to watch with:
 
 ### The model of a worker
 
-A worker's model is picked when it is made, and its boss cannot change it after.
-`send_worker`'s `model` is `same`, or a model's name: any that
-[`GET /v1/voice/models`](chat-contract.md) lists.
+The boss sees the model names and their providers in the tool description. It can
+ask for the current roster with `workers()`. No roster or worker history is added to
+every request. Earlier tool results and worker events stay in the boss's conversation
+under the usual history rules.
 
-| `model` | A new worker | One the boss has already |
+| `send_worker` model | New worker | Existing idle worker |
 | --- | --- | --- |
-| `same` | Is made with its boss's model, as it is then | Is sent the task, with the model it has |
-| Its own model's name | | Is sent the task |
-| Another model's name | Is made with that model | Refused: "reader works with Haiku 5.5, and that cannot be changed here: send it with `same`, or use a new name for a worker with Sonnet 5.5" |
+| `same` | Copies its boss's model | Keeps its saved model |
+| A model name | Starts on that model | Saves that model before the task starts |
 
-- **For another model, the boss makes another worker**, under a new name. A worker is
-  a name and a model: a slip in `model` is a refusal, never a worker quietly moved to
-  another model, with its whole context sent again uncached.
-- **A name that is no model is refused**, as the tool's result, with the names that are.
-  The boss's model is never used in its place: the boss can send again in the same reply.
-- **No worker is made with a model whose provider has no key.** The tool's result says
-  so ("no Anthropic key is set, so Haiku 5.5 cannot be used: name another model, or
-  `same` for yours"). Chat, which holds the keys, says which
-  ([`chat_ent.py`](../app/entities/chat_ent.py), `unusable`).
-- **The user can change it**, as a gem's: through the gem routes, with the worker's id.
-  It then starts cold, as a gem does.
+A switch keeps the worker's id and follows the requested `context`. With `continue`,
+the new provider gets the retained conversation on a cold start. The tool result tells
+the boss what changed. An unknown model, a missing key for a named model, a busy worker
+or a full set of running workers leaves the config alone.
+
+### When a provider runs out of credits
+
+If the first request fails for lack of credits before any text or tool call, chat
+retries once on a different provider. It prefers the boss's model, then the first
+configured model in the model list on a different provider. The switch is saved.
+The retry answers the task already stored. It does not reset or compact it again.
+The boss gets one event with the reason, both models and the outcome, and is asked
+to tell the user. A rate limit, a later failure or a lack of alternatives leaves the
+failure for the boss to handle. No tool is automatically run again.
 
 ## How a task runs
 
