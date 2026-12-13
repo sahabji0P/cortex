@@ -27,9 +27,10 @@ It is a personal project and an experiment. It runs on your own Mac, for one use
   each request with exactly what it was sent, its tokens, cost and timing, each tool
   call from start to end, and each change of model, instructions or tools. Read it over
   HTTP or watch it live. The app draws it as the gem's trajectory.
-- **Seven models from three providers.** OpenAI (6 Luna, 6.1 Terra, 6.1 Sol), Anthropic
-  (Haiku 5.5, Sonnet 5.5, Opus 5.5) and SubQ (Savant 1.4). OpenAI can also be reached
-  through a ChatGPT login by a proxy.
+- **Ten models from four providers.** OpenAI (6 Luna, 6.1 Terra, 6.1 Sol), Anthropic
+  (Haiku 5.5, Sonnet 5.5, Opus 5.5), SubQ (Savant 1.4) and Vercel (Gemini 3.6 Flash,
+  Kimi K2.5, DeepSeek V4 Pro). OpenAI can also be reached through a ChatGPT login by a
+  proxy.
 - **Tools.** Web search, and the tools of any [MCP](https://modelcontextprotocol.io)
   server you connect, with browser sign-in (OAuth) and per-gem permissions. A tool call
   carries on in the background when a reply is cut, and its result is told later.
@@ -48,8 +49,9 @@ It is a personal project and an experiment. It runs on your own Mac, for one use
 ```text
 mic audio ──▶ speech-to-text ──▶ model ──▶ text-to-speech ──▶ speech audio
               Cartesia ink-2     OpenAI,    Cartesia Sonic
-                   │             Anthropic
-                   │             or SubQ
+                   │             Anthropic,
+                   │             SubQ or
+                   │             Vercel
                    │                │
                    │                └─ may call tools (web search, MCP) before answering
                    └─ also detects turns:
@@ -116,8 +118,9 @@ cp .env.example .env          # then set CARTESIA_API_KEY and OPENAI_API_KEY
 uv run uvicorn app.main:app --reload
 ```
 
-To use an Anthropic or SubQ model by default instead, set its key and `VOICE_MODEL`
-(say, `Haiku 5.5` or `Savant 1.4`). The backend listens on `http://127.0.0.1:8000`.
+To use an Anthropic, SubQ or Vercel model by default instead, set its key and
+`VOICE_MODEL` (say, `Haiku 5.5`, `Savant 1.4` or `Kimi K2.5`). The backend listens on
+`http://127.0.0.1:8000`.
 `GET /health` answers when it is up.
 Then run the [desktop app](https://github.com/sahabji0P/cortex-desktop) against it.
 
@@ -132,7 +135,8 @@ Settings are read from the environment, or from `.env`, by
 | `OPENAI_API_KEY` | the OpenAI models | none |
 | `ANTHROPIC_API_KEY` | the Anthropic models (a Claude API key, from platform.claude.com) | none |
 | `SUBQ_API_KEY` | the SubQ model (a key for api.subq.ai, from docs.subq.ai) | none |
-| `PARALLEL_API_KEY` | the `web_search` tool: always on an Anthropic model, and when OpenAI's own search fails on an OpenAI model ([Models](docs/models.md#web-search)). Without it an Anthropic model is not offered the tool | none |
+| `VERCEL_GATEWAY_API_KEY` | the Vercel models (an AI Gateway key, from vercel.com) | none |
+| `PARALLEL_API_KEY` | the `web_search` tool: always on a model that is not OpenAI's, and when OpenAI's own search fails on an OpenAI model ([Models](docs/models.md#web-search)). Without it such a model is not offered the tool | none |
 | `VOICE_MODEL` | the model of a gem that names none | `6 Luna` |
 | `OPENAI_PROXY_URL`, `OPENAI_PROXY_KEY` | OpenAI through a proxy on a ChatGPT login ([Models](docs/models.md#openai-through-a-chatgpt-login)) | none |
 | `OPENAI_PROXY_MANAGEMENT_KEY` | changing the proxy's ChatGPT account from the app | none |

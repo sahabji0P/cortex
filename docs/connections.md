@@ -175,9 +175,9 @@ for OpenAI turns it into that provider's search items. So the history works on e
 provider, and a loaded tool stays loaded for the rest of the conversation.
 
 - **The cache holds.** The request's tools and instructions are identical from first to
-  last (SubQ has no deferred loading: it is declared every tool from the start). On
-  OpenAI and Anthropic each request after a search read the whole of the request before
-  it from the cache.
+  last (SubQ and Vercel have no deferred loading: every tool is declared from the start).
+  On OpenAI and Anthropic each request after a search read the whole of the request
+  before it from the cache.
 - **The cost** is one extra model round before a tool's first use. In a call that is a
   wait before the first word.
 - **Turning `deferred` on or off** applies from the next reply or call, like any change
