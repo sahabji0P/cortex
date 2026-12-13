@@ -43,6 +43,8 @@ class ModelTarget:
     llm: LLM
     model: Model
     layers: list[Layer]
+    # How much the gem asks to think, written down with the rest of its settings.
+    thinking: Thinking | None = None
 
     @classmethod
     def prepare(
@@ -50,7 +52,7 @@ class ModelTarget:
     ) -> ModelTarget:
         model = model_for(llm, name, tools.specs, cache_key=str(gem.id))
         layers = instruction_layers(darbar=darbar, gem=gem, model_needs=model.own_instructions)
-        return cls(name, llm, model, layers)
+        return cls(name, llm, model, layers, gem.thinking)
 
     @property
     def route(self) -> tuple[ModelName, str]:
@@ -90,6 +92,7 @@ class ModelPlan:
             via=lambda: target.route[1],
             layers=target.layers,
             tools=self.tools.tools,
+            thinking=target.thinking,
             announce=announce,
         )
 
