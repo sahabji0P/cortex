@@ -157,6 +157,7 @@ Things that came up while planning. One line each, as a reminder. Started 2026-1
 - At most 4 of a gem's workers work at once.
 - Built: send_worker, stop_worker, the answer as an event, the workers route, worker.changed.
 - Built: a boss gets changes to its worker roster in a history note as its next turn starts.
+- Built: a boss can retire an idle worker. The app can list independently retired workers even after their boss is deleted.
 - Built: compact for a task, a worker compacted by itself past 150,000 tokens (`by` auto), workers(), worker_activity(), context_tokens.
 - Built: a gem can switch an idle worker’s model with send_worker. See workers.md.
 
