@@ -175,7 +175,6 @@ async def stream_round(
     *,
     instructions: str,
     think: bool,
-    level: Thinking | None = None,
     sent: Callable[[int], RequestRecord],
     structured: Structured | None = None,
 ) -> AsyncGenerator[ModelEvent]:
@@ -198,6 +197,7 @@ async def stream_round(
         request = sent(attempt)
         produced: list[str] = []
         done: RoundDone | None = None
+        level = None if target is None else target.thinking
         events = (
             active.round(items, instructions=instructions, think=think, level=level)
             if structured is None

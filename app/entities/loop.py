@@ -37,7 +37,6 @@ from app.entities.model import (
     Reasoning,
     RoundDone,
     TextDelta,
-    Thinking,
     Usage,
 )
 from app.entities.model_recovery import ModelPlan, stream_round
@@ -310,8 +309,6 @@ class RoundInput(NamedTuple):
     # conversation adds that first (see `Reply.send_back`).
     items: list[Item]
     think: bool  # whether the model is asked to think a little first
-    # How much the gem asks to think, or None for what the model does without a setting.
-    level: Thinking | None = None
 
 
 async def run_reply(
@@ -351,7 +348,6 @@ async def run_reply(
                 before.items,
                 instructions=instructions,
                 think=before.think,
-                level=before.level,
                 sent=functools.partial(sent, before),
             )
             if not await _model_round(reply, events, tools, said, show, record):
