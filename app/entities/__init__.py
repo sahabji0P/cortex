@@ -1,4 +1,5 @@
 from app.adapters import AdapterRegistry
+from app.entities.agent_ent import Agent, AgentEntityClass
 from app.entities.call_ent import CallEntityClass
 from app.entities.chat_ent import ChatEntityClass
 from app.entities.compaction_ent import CompactionEntityClass
@@ -7,6 +8,7 @@ from app.entities.conversation_ent import ConversationEntityClass
 from app.entities.conversation_store import ConversationStoreClass, LogEntry
 from app.entities.darbar_ent import DarbarEntityClass
 from app.entities.events_ent import EventsEntityClass
+from app.entities.gateway_ent import GatewayEntityClass
 from app.entities.gem_ent import GemConfig, GemEntityClass
 from app.entities.gem_log import LogEntityClass
 from app.entities.mcp_events_ent import McpEventsEntityClass
@@ -46,6 +48,10 @@ class EntitiesRegistry:
         await adapter.DocDB.create_index(
             Connection, [("key", 1)], unique=True, name="connections_key"
         )
+        # A request to the gateway finds its agent by the hash of the token it brings.
+        await adapter.DocDB.create_index(
+            Agent, [("token_hash", 1)], unique=True, name="agents_token_hash"
+        )
         # A post to a webhook finds its watch by the token in its address. Timers have none.
         await adapter.DocDB.create_index(
             Watch,
@@ -74,9 +80,21 @@ class EntitiesRegistry:
         cls.Events = EventsEntityClass(
             gems=cls.Gems, conversations=cls.Conversations, store=cls.ConversationStore
         )
+        # The programs outside Cortex that may use the gateway.
+        cls.Agents = AgentEntityClass(docdb=adapter.DocDB)
         # A sign-in is told to the gems whose calls it refused, as an event.
         cls.Connections = ConnectionEntityClass(
-            docdb=adapter.DocDB, mcp=adapter.Mcp, gems=cls.Gems, events=cls.Events
+            docdb=adapter.DocDB,
+            mcp=adapter.Mcp,
+            gems=cls.Gems,
+            agents=cls.Agents,
+            events=cls.Events,
+        )
+        # A deleted agent is named by no connection.
+        cls.Agents.when_deleted(cls.Connections.forget_agent)
+        # What the MCP gateway answers the agents with.
+        cls.Gateway = GatewayEntityClass(
+            agents=cls.Agents, connections=cls.Connections, server=adapter.McpGateway
         )
         # A gem's workers. Their answers come in through the same sink as events, and
         # chat runs their tasks, so it comes after.

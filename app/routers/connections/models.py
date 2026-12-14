@@ -3,7 +3,14 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
-from app.entities.connection_ent import ConnectionHeaders, ConnectionName, ConnectionUrl, GemScope
+from app.entities.connection_ent import (
+    AgentScope,
+    ConnectionDirectories,
+    ConnectionHeaders,
+    ConnectionName,
+    ConnectionUrl,
+    GemScope,
+)
 
 
 class ConnectionsModels:
@@ -21,6 +28,12 @@ class ConnectionsModels:
                 headers: ConnectionHeaders = Field(default_factory=dict)
                 # The gems it is open to: "all", or a list of ids. Left out, none.
                 gems: GemScope = Field(default_factory=list[str])
+                # The agents it is open to, through the gateway: "all", or a list of
+                # ids. Left out, none.
+                agents: AgentScope = Field(default_factory=list[str])
+                # The directories an agent has to be working in, or inside one of, to
+                # use it: absolute paths. Left out or empty, any directory.
+                directories: ConnectionDirectories = Field(default_factory=list[str])
                 enabled: bool = True
                 # On, the gems find and load its tools by searching, instead of being
                 # told of them all with every request.
@@ -39,6 +52,9 @@ class ConnectionsModels:
                 url: ConnectionUrl | None = None
                 headers: ConnectionHeaders | None = None
                 gems: GemScope | None = None
+                agents: AgentScope | None = None
+                # Replaces them all.
+                directories: ConnectionDirectories | None = None
                 enabled: bool | None = None
                 deferred: bool | None = None
                 tool_gems: dict[str, list[str] | None] | None = None
@@ -116,6 +132,9 @@ class ConnectionsModels:
                 # Whether its tools are found and loaded by searching (`tool_search`).
                 deferred: bool
                 gems: Literal["all"] | list[str]
+                agents: Literal["all"] | list[str]
+                # Empty: any directory.
+                directories: list[str]
                 # The server's tools as they were when it was last asked, at `checked_at`.
                 tools: list["ConnectionsModels.V1.Output.Tool"]
                 # How many tools the server listed that cannot be used here.

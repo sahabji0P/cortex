@@ -26,7 +26,8 @@ a change here needs a matching change there:
 | `GET /v1/gems/{id}/workers` (`app/routers/gems`, `WorkerEntityClass` in `app/entities/worker_ent.py`), `GemConfig.boss`, and the frames `chat.task` and `worker.changed` on the link | The app's pull request for workers follows this one | A gem's workers: each one's state, latest task and when, its turns, and the estimated size of its context; a worker's task as it streams, under the worker's id, with its gem as `boss`; and a frame when one of a gem's workers is made, starts or ends a task, is compacted, reset, saved or deleted. A worker's id works with every route of a gem. `/v1/gems` lists gems only |
 | `GET /v1/gems/{id}/workers/retired` | Desktop follow-up | Workers retired independently, as gem configs, including after their boss is deleted |
 | `/v1/darbar` | `src/darbar.rs` | The Darbar text every gem is told first |
-| `/v1/connections` (`app/routers/connections`, `Connection` in `app/entities/connection_ent.py`), and the frame `connection.changed` on the link | `src/connections.rs`, `src/ui/connections_view.rs` | The tool servers gems can use, their tools, which gem may use which, whether a gem finds its tools by searching (`deferred`), the kinds of event each server serves (`events`), each server's own icons and website, and each one's sign-in: its state and when its pass runs out, a route that gives the address to open in the browser, and a frame when a sign-in changes |
+| `/v1/connections` (`app/routers/connections`, `Connection` in `app/entities/connection_ent.py`), and the frame `connection.changed` on the link | `src/connections.rs`, `src/ui/connections_view.rs` | The tool servers gems can use, their tools, which gem may use which, which agents may use which and in which directories (`agents`, `directories`), whether a gem finds its tools by searching (`deferred`), the kinds of event each server serves (`events`), each server's own icons and website, and each one's sign-in: its state and when its pass runs out, a route that gives the address to open in the browser, and a frame when a sign-in changes |
+| `/v1/gateway/agents` (`app/routers/gateway`, `Agent` in `app/entities/agent_ent.py`), and the address `/v1/gateway/mcp` the user gives a coding agent (`docs/chat-contract.md`, "The gateway") | The app's pull request follows this one | The coding agents outside Cortex that may use the connections: each one's name and its latest request, adding, renaming and removing one, and its token, which comes only when it is made |
 | `/v1/providers/openai` | `src/providers.rs` | How OpenAI is reached, with the API key or through a proxy on a ChatGPT login: the way in use, which ways are set up, and the user's switch. Also the proxy's ChatGPT accounts (email, plan, whether usable), and a sign-in that replaces them: a route that gives the address to open in the browser, and one the app asks until it says `ok` or `error` |
 | `GET /v1/providers/fallbacks`, `PUT /v1/providers/fallbacks` | Desktop provider settings | The ordered fallback model list. OpenAI fallbacks use CLIProxy, and each model attempt uses the same conversation items |
 | `GET /v1/voice/models` | `src/models.rs` | The models a call can be held with |
@@ -69,6 +70,12 @@ What that means in practice:
   close to it, the app shows a badge only: when `sign_in.state` is `"sign_in_needed"`, or
   when `sign_in.expires_at` (null when unknown) is near and `sign_in.renews` is false. A
   pass that renews by itself gets no badge for its time. The pass never reaches the app.
+- **A coding agent outside Cortex can use the connections, through the gateway.** An
+  agent is a program the user adds in the app: a name and a token, shown once and never
+  again. It is never a gem. Who may use a connection through the gateway is said on the
+  connection, apart from its gems: `agents`, and `directories` to narrow it to where the
+  program is working. A new connection is open to no agent. A call through the gateway is
+  in no gem's log. `docs/gateway.md` says how it works.
 - **What a gem is told is two parts, the same in a call and in writing.** The Darbar
   text, which by default says how things are here (calls, writing, a cut reply, a late
   tool result), and the gem's own instructions. Both are the user's to change.
@@ -152,6 +159,7 @@ Each fact has one home. Write it there, and link to it from anywhere else: never
 | `docs/gems.md` | A gem's config and its versions, the instructions and how they are put together, the Darbar text, the gem routes, and backing up and moving gems |
 | `docs/models.md` | The models, how the providers differ, the ChatGPT proxy, and cost |
 | `docs/connections.md` | How the backend keeps, checks and runs connections, and signs in to them |
+| `docs/gateway.md` | The MCP gateway for coding agents outside Cortex: an agent and its token, how a request is checked and answered, how each program is set up and what was proven, and its security |
 | `docs/workers.md` | What a worker is, its gem's tools for it, how a task runs, is compacted, is stopped and is told back, and what a reset, a delete and a restart do |
 | `docs/watches.md` | What a watch is, its three sources and how each runs, the webhook's address and secret, the fuse, and exposing only `/v1/hooks/` through a tunnel |
 | `docs/chat-contract.md` | Every route, frame and field the app relies on. The app's code cites it by name, and its sections "Connections" and "A gem's log" by heading: keep those names |
@@ -175,7 +183,7 @@ Split it into small commits, one for each step a reader would follow:
   commit of its own, after the last layer.
 - The docs are split by what they are: the contract and this file, the README and the
   topic documents (architecture, observability, gems, models, connections, watches,
-  workers) and the spec, the notes.
+  workers, gateway) and the spec, the notes.
 - Each commit passes `uv run pytest` and `uv run ruff check app tests` by itself. Check
   that at each commit, not only at the last one.
 - A commit that changes the contract says "Contract change:" in its message, and what.
