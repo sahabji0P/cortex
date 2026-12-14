@@ -11,6 +11,7 @@ from app.entities.gem_ent import (
     GemModelName,
     GemName,
     GemSpeechSpeed,
+    GemThinking,
     GemToolsToSave,
     GemVoice,
 )
@@ -26,6 +27,8 @@ class GemsModels:
                 instructions: GemInstructionsToSave = ""
                 # A name from `GET /v1/voice/models`, or none for the configured default.
                 model: GemModelName | None = None
+                # How much it is asked to think, or none for what the model does by itself.
+                thinking: GemThinking | None = None
                 speaks_first: bool = False
                 tools: GemToolsToSave = Field(default_factory=lambda: list(DEFAULT_GEM_TOOLS))
                 voice: GemVoice | None = None
@@ -34,8 +37,9 @@ class GemsModels:
             class UpdateGem(BaseModel):
                 """A partial change. A field left out keeps its value.
 
-                `model`, `image` and `voice` may be sent as null: the configured default
-                model, no picture, and no voice chosen. Nothing else may.
+                `model`, `thinking`, `image` and `voice` may be sent as null: the
+                configured default model, no level (what the model does by itself), no
+                picture, and no voice chosen. Nothing else may.
                 """
 
                 name: GemName | None = None
@@ -43,6 +47,7 @@ class GemsModels:
                 image: GemImage | None = None
                 instructions: GemInstructionsToSave | None = None
                 model: GemModelName | None = None
+                thinking: GemThinking | None = None
                 speaks_first: bool | None = None
                 tools: GemToolsToSave | None = None
                 voice: GemVoice | None = None
@@ -50,7 +55,7 @@ class GemsModels:
 
                 @model_validator(mode="after")
                 def _refuse_null(self) -> "GemsModels.V1.Input.UpdateGem":
-                    for field in self.model_fields_set - {"model", "image", "voice"}:
+                    for field in self.model_fields_set - {"model", "thinking", "image", "voice"}:
                         if getattr(self, field) is None:
                             raise ValueError(f"A gem's {field} cannot be null")
                     return self
@@ -68,6 +73,7 @@ class GemsModels:
                 image: str | None
                 instructions: str
                 model: GemModelName | None
+                thinking: GemThinking | None
                 speaks_first: bool
                 tools: list[str]
                 voice: str | None
