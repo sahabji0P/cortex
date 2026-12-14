@@ -164,7 +164,6 @@ class _Client:
 
 
 class _World(SimpleNamespace):
-    gems: GemEntityClass
     store: ConversationStoreClass
     llm: _Model
     search: _Search
@@ -226,7 +225,6 @@ async def _world(*rounds: list[Any], search: _Search | None = None, **gem: Any) 
     )
     made = await gems.create(**{"name": "Gem One", "model": "6 Luna", **gem})
     return _World(
-        gems=gems,
         store=store,
         llm=llm,
         search=search,
@@ -320,30 +318,6 @@ async def test_a_call_then_chat_then_a_call_are_one_conversation() -> None:
         ("gem", "Bye."),
     ]
     assert world.conversations._kept == {}
-
-
-async def test_an_open_call_keeps_its_level_and_the_next_chat_uses_the_saved_level() -> None:
-    world = await _world(_spoken("Hello."), _said("Welcome back."), thinking="high")
-    gem_id = str(world.gem.id)
-
-    call, f, keeping = await world.call()
-    try:
-        await world.gems.update(gem_id, {"thinking": "max"})
-        await _said_and_heard(f, "Hello.")
-    finally:
-        await _hang_up(call, keeping)
-
-    client = await world.write("I'm back.")
-    assert client.frames[-1] == ("chat.done", "Welcome back.")
-    assert [request["reasoning"]["effort"] for request in world.llm.requests] == ["high", "max"]
-    log, _ = await world.conversations.log_page(gem_id)
-    assert [entry["reason"] for entry in log if entry["kind"] == "cache.cold"] == ["settings"]
-    sent = [
-        await world.conversations.log_sent(gem_id, entry["seq"])
-        for entry in log
-        if entry["kind"] == "request.sent"
-    ]
-    assert [entry["thinking"] for entry in sent] == ["high", "max"]
 
 
 async def test_a_reply_cut_in_a_call_is_stored_as_heard_and_sent_so_to_chat() -> None:

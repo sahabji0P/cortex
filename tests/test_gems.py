@@ -1,4 +1,3 @@
-import asyncio
 from collections.abc import Callable, Iterable, MutableMapping
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal, cast
@@ -287,16 +286,6 @@ async def test_a_stored_gem_whose_model_has_gone_is_answered_by_the_default() ->
     assert [gem.model for gem in listed] == [None]
 
 
-async def test_a_stored_gem_whose_thinking_level_has_gone_asks_for_none() -> None:
-    # The same for a level a newer backend wrote and this code does not know.
-    gems, docdb = _gems()
-    document = _put(docdb, thinking="ultra")
-
-    read = await gems.get(str(document["_id"]))
-
-    assert read.thinking is None
-
-
 async def test_an_update_changes_only_the_fields_given() -> None:
     gems, docdb = _gems()
     made = await gems.create(name="Gem Two", instructions="A patient tutor.", model="Opus 5.5")
@@ -545,22 +534,10 @@ def test_a_version_4_config_is_of_a_gem_not_deleted() -> None:
     upgraded = upgrade_gem_document(document)
     gem = GemConfig.model_validate(document)
 
-    assert upgraded == {**document, "version": 6, "deleted_at": None, "thinking": None}
+    assert upgraded == {**document, "version": 5, "deleted_at": None}
     assert gem.version == GEM_CONFIG_VERSION
     assert gem.deleted_at is None
     assert gem.instructions == "A patient tutor."
-
-
-def test_a_version_5_config_asks_for_no_thinking_level() -> None:
-    # Before version 6, every request was made with the least thinking its model allows.
-    document = _stored(version=5)
-
-    upgraded = upgrade_gem_document(document)
-    gem = GemConfig.model_validate(document)
-
-    assert upgraded == {**document, "version": 6, "thinking": None}
-    assert gem.version == GEM_CONFIG_VERSION
-    assert gem.thinking is None
 
 
 async def test_a_version_4_config_deleted_keeps_its_time_when_read() -> None:
@@ -739,7 +716,7 @@ async def test_a_gem_has_no_say_in_when_it_is_compacted() -> None:
     patch = GemsModels.V1.Input.UpdateGem.model_validate({"compaction": "never", "name": "Two"})
     changed = await service.update_gem(made.id, patch)
 
-    assert GEM_CONFIG_VERSION == 6
+    assert GEM_CONFIG_VERSION == 5
     assert "compaction" not in changed.model_dump()
     assert changed.name == "Two"
     assert "compaction" not in GemConfig.model_validate(_stored(compaction="never")).model_dump()
@@ -849,80 +826,6 @@ def test_a_patch_may_set_the_picture_and_the_voice_to_null_but_not_the_rest() ->
     for field in ("description", "speech_speed"):
         with pytest.raises(ValidationError, match="cannot be null"):
             GemsModels.V1.Input.UpdateGem.model_validate({field: None})
-
-
-async def test_a_gem_keeps_the_thinking_level_it_is_given_and_can_be_cleared() -> None:
-    gems, _ = _gems()
-
-    made = await gems.create(name="Gem One", thinking="high")
-    assert (await gems.get(str(made.id))).thinking == "high"
-
-    changed = await gems.update(str(made.id), {"thinking": "max"})
-    assert changed.thinking == "max"
-
-    # Null is what it did before there was a level, and it may be set back to it.
-    cleared = await gems.update(str(made.id), {"thinking": None})
-    assert cleared.thinking is None
-
-
-async def test_a_gem_cannot_be_given_a_thinking_level_there_is_not() -> None:
-    gems, docdb = _gems()
-
-    with pytest.raises(ValidationError):
-        await gems.create(name="Gem Two", thinking=cast("Any", "ultra"))
-    assert docdb.documents == {}
-
-    made = await gems.create(name="Gem Two")
-    with pytest.raises(ValidationError):
-        await gems.update(str(made.id), {"thinking": "ultra"})
-    assert (await gems.get(str(made.id))).thinking is None
-
-
-async def test_the_routes_carry_a_gems_thinking_level_and_take_null_to_clear_it() -> None:
-    service = GemsServiceV1Class(_gems()[0])
-
-    made = await service.create_gem(GemsModels.V1.Input.CreateGem(name="Gem Two", thinking="high"))
-    assert made.thinking == "high"
-
-    patch = GemsModels.V1.Input.UpdateGem.model_validate({"thinking": None})
-    assert (await service.update_gem(made.id, patch)).thinking is None
-
-
-async def test_overlapping_model_and_thinking_patches_keep_both_changes(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    gems, docdb = _gems()
-    service = GemsServiceV1Class(gems)
-    made = await service.create_gem(GemsModels.V1.Input.CreateGem(name="Gem Two", model="6 Luna"))
-    saving_level, finish_level, changing_model = asyncio.Event(), asyncio.Event(), asyncio.Event()
-    update = docdb.update
-
-    async def pause_first_save(
-        collection: type[BaseModel],
-        filters: MutableMapping[str, Any],
-        values: MutableMapping[str, Any],
-    ) -> int:
-        if not saving_level.is_set():
-            saving_level.set()
-            await finish_level.wait()
-        return await update(collection, filters, values)
-
-    async def change_model() -> None:
-        changing_model.set()
-        await service.update_gem(made.id, GemsModels.V1.Input.UpdateGem(model="6.1 Sol"))
-
-    monkeypatch.setattr(docdb, "update", pause_first_save)
-    async with asyncio.timeout(2), asyncio.TaskGroup() as tasks:
-        tasks.create_task(
-            service.update_gem(made.id, GemsModels.V1.Input.UpdateGem(thinking="high"))
-        )
-        await saving_level.wait()
-        tasks.create_task(change_model())
-        await changing_model.wait()
-        finish_level.set()
-
-    saved = await gems.get(made.id)
-    assert (saved.model, saved.thinking) == ("6.1 Sol", "high")
 
 
 def _service() -> GemsServiceV1Class:

@@ -95,8 +95,7 @@ def cold(cache: Cache, provider: Provider, *, changed: bool, now: datetime) -> R
     """Why a conversation starts cold now, or None if it does not.
 
     `provider` is the one the conversation's model belongs to, and `changed` whether the
-    model, the instructions, the tools or the thinking level differ from those the last
-    request that is not a
+    model, the instructions or the tools differ from those the last request that is not a
     compaction's own was made with (see `gem_log.Recording.describe`). When more than
     one reason holds, `settings` comes first, then `compaction`, then `quiet`.
     """

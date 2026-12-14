@@ -320,15 +320,6 @@ async def test_thinking_is_asked_for_at_a_higher_effort() -> None:
     assert llm.requests[0]["reasoning_effort"] == "high"
 
 
-@pytest.mark.parametrize(("level", "effort"), [("low", "low"), ("medium", "high"), ("max", "max")])
-async def test_a_gems_level_is_asked_of_the_subq_model(level: str, effort: str) -> None:
-    llm = _SubQ([_chunk(content="ok", finish="stop")])
-
-    await _round(_model(llm), [{"role": "user", "content": "x"}], level=level)
-
-    assert llm.requests[0]["reasoning_effort"] == effort
-
-
 async def test_a_tool_call_is_built_from_its_pieces_and_started_once() -> None:
     llm = _SubQ(
         [

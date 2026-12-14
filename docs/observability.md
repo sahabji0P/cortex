@@ -3,7 +3,7 @@
 Every gem has a log: everything that happens with it, written down in one list, in the
 order it happens. Every message and every turn, every request to the model with what it
 was sent, its tokens, its cost and how long it took, every tool call from start to end,
-and every change of model, instructions, tools or thinking level. Nothing is sampled, and nothing is
+and every change of model, instructions or tools. Nothing is sampled, and nothing is
 summed up and lost.
 
 The app draws it as the gem's **trajectory**, a channel beside its chat, and adds it up
@@ -186,8 +186,7 @@ that none tells is waiting (see [the contract](chat-contract.md#an-event)).
   as readable text, and it stays there: it is not a remembered entry, `/sent` does not
   rebuild it, and it is not carried into the next turn.
 - **A change comes before what it applies to.** What a reply or a call is made with (the
-  model and the way to its provider, each layer of the instructions, every tool, the
-  thinking level) is
+  model and the way to its provider, each layer of the instructions, every tool) is
   compared with what was last written down, and only the part that differs is written,
   in full. The way to the provider is compared again at each request, since it can
   change in the middle of a call. Comparing what is used, not when a setting is edited,

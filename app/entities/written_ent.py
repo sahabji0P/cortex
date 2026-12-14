@@ -388,7 +388,8 @@ class WrittenConversation:
         self._keep(reply, reply.send_back(), turn)
         self._rounds += 1
         self._wrote = False
-        # As in a call, a pending tool call can raise the model's thinking effort.
+        # As in a call: the least thinking the model allows, except while a tool call has
+        # no result in the history yet. Whether writing wants more is not settled.
         return RoundInput(list(self._history), think=self._late.pending)
 
     async def _settle(

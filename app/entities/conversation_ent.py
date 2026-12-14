@@ -518,20 +518,14 @@ class ConversationEntityClass:
         """When the settings written down first differed from those of the gem's last request.
 
         Its last request that is not a compaction's own (`cache`), as for a cold start
-        (see `cold_start.py`): if the model, instructions, tools or thinking level last
-        written down differ from those it was made with, the time of the first
-        `settings.changed` after it.
+        (see `cold_start.py`): if the model, instructions or tools last written down differ
+        from those it was made with, the time of the first `settings.changed` after it.
         None if they do not differ, or there was no such request since the gem was last
         reset.
         """
         if cache.cached is None:
             return None
-        then: dict[str, Any] = {
-            "model": None,
-            "instructions": None,
-            "tools": None,
-            "thinking": None,
-        }
+        then: dict[str, Any] = {"model": None, "instructions": None, "tools": None}
         now = dict(then)
         first: datetime | None = None
         for changed in await self._store.of_kind(gem_id, "settings.changed"):
@@ -544,14 +538,8 @@ class ConversationEntityClass:
         return first if now != then else None
 
     async def _settings(self, gem_id: ObjectId, *, upto: int) -> dict[str, Any]:
-        """The model, instructions, tools and thinking level in force before entry
-        `upto`, as last written."""
-        parts: dict[str, Any] = {
-            "model": None,
-            "instructions": None,
-            "tools": None,
-            "thinking": None,
-        }
+        """The model, instructions and tools in force before entry `upto`, as last written."""
+        parts: dict[str, Any] = {"model": None, "instructions": None, "tools": None}
         for changed in await self._store.of_kind(gem_id, "settings.changed"):
             if changed.seq >= upto:
                 break

@@ -20,10 +20,10 @@ in the background, and answers it. Every frame and field the app reads is in
   is given that name, the worker instructions (`WORKER_INSTRUCTIONS` in
   [`gem_ent.py`](../app/entities/gem_ent.py): you work for a gem, you get a task, you do
   it with your tools, your last message is your answer and all your gem sees), and the
-  model, thinking level and built-in tools its boss has then. Its boss can name a model
-  for it ([below](#the-model-of-a-worker)). The worker keeps its own settings after
-  creation, and the user can change them. Its name is its own among its boss's workers
-  only, whatever its case.
+  model and built-in tools its boss has then, or the model its boss names for it
+  ([below](#the-model-of-a-worker)). From there they are its own, the user's to change
+  as a gem's are: its boss's model can change and its own stays. Its name is its own
+  among its boss's workers only, whatever its case.
 - **It is not told the Darbar text**
   ([`instructions.py`](../app/entities/instructions.py)): only its own instructions.
 - **It may use exactly the connections its boss may use**, with the same narrowings for

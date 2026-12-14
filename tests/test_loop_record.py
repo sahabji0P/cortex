@@ -32,7 +32,7 @@ class _Model:
         self.requests: list[tuple[list[Item], str, bool]] = []
 
     async def round(
-        self, items: list[Item], *, instructions: str, think: bool, level: object = None
+        self, items: list[Item], *, instructions: str, think: bool
     ) -> AsyncGenerator[ModelEvent]:
         self.requests.append((list(items), instructions, think))
         for event in self._rounds.pop(0):

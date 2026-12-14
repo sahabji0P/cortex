@@ -44,8 +44,8 @@ What that means in practice:
   keeps its own copy of the app's playback schedule and judges interruptions by it, so
   if those rules change, `src/audio.rs` must too.
 - **A gem's config lives here.** The app shows and saves all of it: name, description,
-  picture, instructions, model, thinking level, whether it speaks first, and its tools.
-  Its voice and speed are kept but no call uses them yet, so the app shows them as "coming soon".
+  picture, instructions, model, whether it speaks first, and its tools. Its voice and
+  speed are kept but no call uses them yet, so the app shows them as "coming soon".
   A gem made with blank instructions is given the default ones (how to talk in a call
   and how to write), and the app shows what comes back. No two gems have one name,
   whatever its case: making or renaming a gem with another's name is a 409, which the

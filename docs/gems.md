@@ -11,13 +11,12 @@ it. It is in [`app/entities/gem_ent.py`](../app/entities/gem_ent.py).
 
 | Field | Meaning |
 | --- | --- |
-| `version` | the version of the config's shape, 6 today. Every stored config carries it |
+| `version` | the version of the config's shape, 5 today. Every stored config carries it |
 | `name` | what the gem is called: required, trimmed, at most 100 characters. No other gem has it, whatever its case (a deleted gem aside): another gem's name is a 409 when a gem is made or renamed. A save that keeps a gem's name never fails for it |
 | `description` | one line on what the gem is for, shown under its name. The model is not told it. May be empty; at most 200 characters |
 | `image` | the gem's picture, as one value the backend does not read: today the app's built-in face and colour, later perhaps the address of a picture. Null for none; at most 500 characters |
 | `instructions` | plain text saying who the gem is and how it behaves. A gem made with none, or blank ones, is given the default instructions: how to talk in a call and how to write. After that they are stored as they are sent, so blank means the user removed them. At most 20,000 characters |
 | `model` | a `name` from `GET /v1/voice/models`, or null for the configured default (`VOICE_MODEL`). A stored name that is no longer offered is read as null |
-| `thinking` | how much the gem asks its model to think: `low`, `medium`, `high` or `max`, or null for none, which is what the model does without a setting (each model's least, and a little more while a search has no result yet). Each model maps it onto what it offers, never below its own least ([Models](models.md#thinking-levels)). A stored level this code does not know is read as null |
 | `speaks_first` | whether the gem greets the user when a call connects. Default false |
 | `tools` | the names of the built-in tools it may use, no name twice. Default `["web_search"]`, the only one there is today. Any other name is refused when a gem is made or changed. A connection's tools are not named here: who may use them is said on the connection (see [Connections](connections.md#who-may-use-what)) |
 | `voice` | the voice its replies are spoken in, as the app names it. Null for none chosen; at most 100 characters. Kept, but a call does not use it yet |
@@ -45,8 +44,6 @@ brings older configs up to the new shape (`upgrade_gem_document`):
   a blank line, then the default instructions (or the defaults alone if it had none).
 - **Version 4** added `boss`. An older config reads as a gem's: `boss` null.
 - **Version 5** added `deleted_at`. An older config reads as a gem not deleted.
-- **Version 6** added `thinking`. An older config reads as one that asks for no level,
-  as every gem did.
 
 An older config is stored in the new shape the next time it is changed, whatever the
 change. A delete is not such a change: it sets `deleted_at` alone, so even a config this
@@ -160,7 +157,7 @@ uv run python -m scripts.gems import gems.json --db other        # into another 
 | `GET /v1/gems` | lists them in the order they were made. Changing a gem does not move it. A worker is not listed, nor a deleted gem |
 | `GET /v1/gems/deleted` | lists the deleted gems, the latest deleted first. A worker is not listed |
 | `GET /v1/gems/{gem_id}` | one gem, deleted or not |
-| `PATCH /v1/gems/{gem_id}` | changes only the fields sent. Only `model`, `thinking`, `image` and `voice` may be null. A new name that another gem has is a 409 |
+| `PATCH /v1/gems/{gem_id}` | changes only the fields sent. Only `model`, `image` and `voice` may be null. A new name that another gem has is a 409 |
 | `DELETE /v1/gems/{gem_id}` | deletes it (204), and its workers with it, and keeps them with their logs (see [Deleting a gem](#deleting-a-gem)) |
 | `GET /v1/gems/{gem_id}/workers` | its workers, the newest first (see [the contract](chat-contract.md#workers)). Every route here works with a worker's id. A worker's name is its own among its boss's workers: a save that takes another's is a 409 |
 | `GET /v1/gems/{gem_id}/chat` | its conversation so far, calls included |

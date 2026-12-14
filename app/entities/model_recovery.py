@@ -22,7 +22,6 @@ from app.entities.model import (
     StreamFailure,
     Structured,
     TextDelta,
-    Thinking,
     is_openai,
     model_for,
     provider_of,
@@ -43,8 +42,6 @@ class ModelTarget:
     llm: LLM
     model: Model
     layers: list[Layer]
-    # How much the gem asks to think, written down with the rest of its settings.
-    thinking: Thinking | None = None
 
     @classmethod
     def prepare(
@@ -52,7 +49,7 @@ class ModelTarget:
     ) -> ModelTarget:
         model = model_for(llm, name, tools.specs, cache_key=str(gem.id))
         layers = instruction_layers(darbar=darbar, gem=gem, model_needs=model.own_instructions)
-        return cls(name, llm, model, layers, gem.thinking)
+        return cls(name, llm, model, layers)
 
     @property
     def route(self) -> tuple[ModelName, str]:
@@ -92,7 +89,6 @@ class ModelPlan:
             via=lambda: target.route[1],
             layers=target.layers,
             tools=self.tools.tools,
-            thinking=target.thinking,
             announce=announce,
         )
 
@@ -197,13 +193,10 @@ async def stream_round(
         request = sent(attempt)
         produced: list[str] = []
         done: RoundDone | None = None
-        level = None if target is None else target.thinking
         events = (
-            active.round(items, instructions=instructions, think=think, level=level)
+            active.round(items, instructions=instructions, think=think)
             if structured is None
-            else active.round(
-                items, instructions=instructions, think=think, level=level, structured=structured
-            )
+            else active.round(items, instructions=instructions, think=think, structured=structured)
         )
         try:
             async with contextlib.aclosing(events):

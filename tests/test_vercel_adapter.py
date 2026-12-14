@@ -290,17 +290,6 @@ async def test_thinking_is_asked_for_at_a_higher_effort() -> None:
 
 
 @pytest.mark.parametrize(
-    ("level", "effort"), [("low", "minimal"), ("medium", "low"), ("high", "high"), ("max", "xhigh")]
-)
-async def test_a_gems_level_is_asked_of_the_gateway_model(level: str, effort: str) -> None:
-    llm = _Gateway([_chunk(content="ok", finish="stop")])
-
-    await _round(_model(llm), [{"role": "user", "content": "x"}], level=level)
-
-    assert llm.requests[0]["reasoning_effort"] == effort
-
-
-@pytest.mark.parametrize(
     ("named", "quiet"),
     [
         ("Gemini 3.6 Flash", "minimal"),

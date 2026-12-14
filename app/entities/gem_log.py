@@ -165,7 +165,6 @@ from app.entities.model import (
     ModelName,
     Provider,
     ProviderStreamError,
-    Thinking,
     Usage,
     is_reasoning,
 )
@@ -662,14 +661,12 @@ class Recording:
         via: Callable[[], str],
         layers: Sequence[Layer],
         tools: Sequence[Tool],
-        thinking: Thinking | None = None,
         announce: bool = True,
     ) -> bool:
         """Say what the conversation's requests are made with, and write down what changed.
 
         `via` is asked again at every request: the way to a provider can change while a
-        call is open. `thinking` is the gem's level, or None for what the model does by
-        itself. When `announce` is false, the next request writes any change.
+        call is open. When `announce` is false, the next request writes any change.
         Otherwise returns whether anything
         differs from what the gem's last request was made with, not counting a
         compaction's own: the conversation then starts cold. That is not always what was
@@ -696,7 +693,6 @@ class Recording:
                 "model": {"name": model, "provider": provider, "via": via()},
                 "instructions": instructions,
                 "tools": told,
-                "thinking": thinking,
             }
 
         self._settings = settings

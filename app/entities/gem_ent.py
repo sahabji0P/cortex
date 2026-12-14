@@ -45,7 +45,7 @@ from app.core.errors import ConflictError, NotFoundError
 from app.core.times import UtcDatetime
 
 # The one place the model names are imported. Everything else uses `GemModelName`.
-from app.entities.model import MODELS, THINKING_LEVELS, ModelName, Thinking
+from app.entities.model import MODELS, ModelName
 from app.entities.tools import GEM_TOOL_NAMES
 
 __all__ = [
@@ -61,7 +61,6 @@ __all__ = [
     "GemModelName",
     "GemName",
     "GemSpeechSpeed",
-    "GemThinking",
     "GemTools",
     "GemToolsToSave",
     "GemVersionError",
@@ -72,14 +71,11 @@ __all__ = [
 _log = logging.getLogger(__name__)
 
 # The version of the config's shape. Raise it when a field is added, renamed or changed.
-GEM_CONFIG_VERSION = 6
+GEM_CONFIG_VERSION = 5
 
 # The models a gem can be answered by: the same names a call accepts.
 type GemModelName = ModelName
 _MODEL_NAMES = frozenset(info.name for info in MODELS)
-# How much a gem asks its model to think (see `model.Thinking`), or None for what the
-# model does without a setting.
-type GemThinking = Thinking
 
 # The tools a new gem may use, when it is not told which.
 DEFAULT_GEM_TOOLS: tuple[str, ...] = ("web_search",)
@@ -183,9 +179,6 @@ _INSTRUCTIONS_TO_SAVE: TypeAdapter[str] = TypeAdapter(GemInstructionsToSave)
 # The same for the model: a name that is not offered is refused when a gem is made or
 # changed. One already stored is read as no model at all (see `GemConfig._upgrade`).
 _MODEL_TO_SAVE: TypeAdapter[GemModelName | None] = TypeAdapter(GemModelName | None)
-# The same for the thinking level: a level this code does not know is refused when a gem
-# is made or changed, and read as none when it is stored (see `GemConfig._upgrade`).
-_THINKING_TO_SAVE: TypeAdapter[GemThinking | None] = TypeAdapter(GemThinking | None)
 
 
 class GemVersionError(ValueError):
@@ -220,19 +213,12 @@ def _version_4_to_5(document: dict[str, Any]) -> dict[str, Any]:
     return {"deleted_at": None, **document}
 
 
-def _version_5_to_6(document: dict[str, Any]) -> dict[str, Any]:
-    """Version 6 added `thinking`: a config stored before it asks for no level, as every
-    one did."""
-    return {"thinking": None, **document}
-
-
 # One step per version: the step under key N takes a document from version N to N + 1.
 _UPGRADES: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     1: _version_1_to_2,
     2: _version_2_to_3,
     3: _version_3_to_4,
     4: _version_4_to_5,
-    5: _version_5_to_6,
 }
 
 
@@ -279,9 +265,6 @@ class GemConfig(BaseModel):
     instructions: str = ""
     # The model that answers. None means the configured default.
     model: GemModelName | None = None
-    # How much it is asked to think. None means the model's own least, as every gem did
-    # before it could be set.
-    thinking: GemThinking | None = None
     # Whether the gem greets the user when a call connects.
     speaks_first: bool = False
     # The tools this gem may use, by name.
@@ -310,9 +293,6 @@ class GemConfig(BaseModel):
         # with it the whole list of gems.
         if document.get("model") not in _MODEL_NAMES:
             document["model"] = None
-        # The same for a thinking level this code does not know: it asks for none.
-        if document.get("thinking") not in THINKING_LEVELS:
-            document["thinking"] = None
         return document
 
 
@@ -324,7 +304,6 @@ _EDITABLE = frozenset(
         "image",
         "instructions",
         "model",
-        "thinking",
         "speaks_first",
         "tools",
         "voice",
@@ -374,9 +353,8 @@ class GemEntityClass:
         self._workers_changed: list[Callable[[str, str], None]] = []
         # One for each gem, by its id: see `lock`.
         self._locks: dict[str, asyncio.Lock] = {}
-        # Hold from reading the config or checking the name until the save finishes.
-        # Every edit writes a full config, so two partial edits must merge in order.
-        self._saving = asyncio.Lock()
+        # Held from the check that no other gem has a name until the gem is saved with it.
+        self._naming = asyncio.Lock()
 
     def lock(self, gem_id: str) -> asyncio.Lock:
         """The gem's lock. A delete holds it, and so does whatever makes a worker or a
@@ -407,7 +385,6 @@ class GemEntityClass:
         image: str | None = None,
         instructions: str = "",
         model: GemModelName | None = None,
-        thinking: GemThinking | None = None,
         speaks_first: bool = False,
         tools: list[str] | None = None,
         voice: str | None = None,
@@ -429,7 +406,6 @@ class GemEntityClass:
                 if instructions.strip()
                 else DEFAULT_GEM_INSTRUCTIONS,
                 "model": _MODEL_TO_SAVE.validate_python(model),
-                "thinking": _THINKING_TO_SAVE.validate_python(thinking),
                 "speaks_first": speaks_first,
                 "tools": _TOOLS_TO_SAVE.validate_python(
                     list(DEFAULT_GEM_TOOLS) if tools is None else tools
@@ -440,7 +416,7 @@ class GemEntityClass:
                 "updated_at": now,
             }
         )
-        async with self._saving:
+        async with self._naming:
             await self._check_name_free(gem)
             return await self._docdb.insert(gem)
 
@@ -450,8 +426,7 @@ class GemEntityClass:
         """Make one of a gem's workers, named as the gem named it.
 
         It is given `WORKER_INSTRUCTIONS`, the built-in tools its boss has now, and
-        `model`, or with none its boss's model now: and its boss's thinking level.
-        Raises `ValueError` for a name or a
+        `model`, or with none its boss's model now. Raises `ValueError` for a name or a
         model that cannot be one, and `ConflictError` if the gem has a worker of that
         name already, or is a worker itself.
         """
@@ -466,7 +441,6 @@ class GemEntityClass:
                 "name": name,
                 "instructions": WORKER_INSTRUCTIONS,
                 "model": _MODEL_TO_SAVE.validate_python(model or boss.model),
-                "thinking": boss.thinking,
                 # A tool the boss has that has since gone is not given.
                 "tools": [tool for tool in boss.tools if tool in GEM_TOOL_NAMES],
                 "boss": str(boss.id),
@@ -595,8 +569,10 @@ class GemEntityClass:
         Instructions are stored as they are sent: blank ones mean the user removed them.
         Raises `ConflictError` for a name another gem has, or another worker of its boss.
         """
-        async with self._saving:
-            return await self._update(gem_id, changes)
+        if "name" in changes:
+            async with self._naming:
+                return await self._update(gem_id, changes)
+        return await self._update(gem_id, changes)
 
     async def _update(self, gem_id: str, changes: Mapping[str, Any]) -> GemConfig:
         if unknown := set(changes) - _EDITABLE:
@@ -605,11 +581,6 @@ class GemEntityClass:
             changes = {**changes, "tools": _TOOLS_TO_SAVE.validate_python(changes["tools"])}
         if "model" in changes:
             changes = {**changes, "model": _MODEL_TO_SAVE.validate_python(changes["model"])}
-        if "thinking" in changes:
-            changes = {
-                **changes,
-                "thinking": _THINKING_TO_SAVE.validate_python(changes["thinking"]),
-            }
         if "instructions" in changes:
             changes = {
                 **changes,

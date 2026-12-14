@@ -30,7 +30,6 @@ from app.entities.model import (
     RoundDone,
     Structured,
     TextDelta,
-    Thinking,
     ToolSpec,
     Usage,
     model_for,
@@ -575,38 +574,6 @@ async def test_each_anthropic_model_is_asked_to_think_as_little_as_it_can(
     assert request["output_config"] == output_config
 
 
-@pytest.mark.parametrize(
-    ("name", "least", "least_effort"),
-    [
-        ("Haiku 5.5", {"type": "disabled"}, omit),
-        ("Sonnet 5.5", {"type": "between_tools"}, omit),
-        ("Opus 5.5", omit, {"effort": "low"}),
-    ],
-)
-@pytest.mark.parametrize("level", ["low", "medium", "high", "max"])
-async def test_a_gems_level_is_asked_of_an_anthropic_model(
-    name: str, level: Thinking, least: object, least_effort: object
-) -> None:
-    llm = _Claude([_text("Paris."), _final()])
-    model = model_for(cast("AnthropicAdapterClass", llm), name, [_SEARCH])
-
-    async for _ in model.round(
-        [{"role": "user", "content": "hi"}],
-        instructions="",
-        think=False,
-        level=level,
-    ):
-        pass
-
-    (request,) = llm.requests
-    if level == "low":
-        assert request["thinking"] == least
-        assert request["output_config"] == least_effort
-    else:
-        assert request["thinking"] == {"type": "adaptive", "display": "summarized"}
-        assert request["output_config"] == {"effort": level}
-
-
 class _OpenAI:
     """The OpenAI adapter: every call says one word, then gives the next scripted output
     (none once they run out) with `usage`, and is written down."""
@@ -658,40 +625,6 @@ async def test_each_openai_model_is_called_by_name_and_thinks_only_as_much_as_it
         normally,
         asked_to_think,
     ]
-
-
-@pytest.mark.parametrize(
-    ("name", "least"), [("6 Luna", "none"), ("6.1 Terra", "none"), ("6.1 Sol", "low")]
-)
-@pytest.mark.parametrize("level", ["low", "medium", "high", "max"])
-async def test_a_gems_level_is_asked_of_an_openai_model(
-    name: str, least: str, level: Thinking
-) -> None:
-    llm = _OpenAI()
-    model = model_for(cast("OpenAIAdapterClass", llm), name, [_SEARCH])
-
-    async for _ in model.round(
-        [{"role": "user", "content": "hi"}],
-        instructions="",
-        think=False,
-        level=level,
-    ):
-        pass
-
-    assert llm.requests[0]["reasoning"]["effort"] == (least if level == "low" else level)
-
-
-@pytest.mark.parametrize(("level", "effort"), [("low", "low"), ("high", "high"), ("max", "max")])
-async def test_a_pending_search_sets_a_minimum_effort(level: Thinking, effort: str) -> None:
-    llm = _OpenAI()
-    model = model_for(cast("OpenAIAdapterClass", llm), "6 Luna", [_SEARCH])
-
-    async for _ in model.round(
-        [{"role": "user", "content": "hi"}], instructions="", think=True, level=level
-    ):
-        pass
-
-    assert llm.requests[0]["reasoning"]["effort"] == effort
 
 
 async def test_openai_reasoning_is_captured_with_its_encrypted_block() -> None:
@@ -1131,14 +1064,10 @@ class _EndlessBody(httpx.AsyncByteStream):
         self.closed = True
 
 
-@pytest.mark.parametrize(("level", "effort"), [(None, "none"), ("max", "max")])
-async def test_cutting_off_an_openai_reply_closes_its_connection_there_and_then(
-    level: Thinking | None, effort: str
-) -> None:
+async def test_cutting_off_an_openai_reply_closes_its_connection_there_and_then() -> None:
     body = _EndlessBody()
 
     def answer(request: httpx.Request) -> httpx.Response:
-        assert json.loads(request.content)["reasoning"] == {"effort": effort}
         return httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=body)
 
     adapter = OpenAIAdapterClass()
@@ -1149,9 +1078,7 @@ async def test_cutting_off_an_openai_reply_closes_its_connection_there_and_then(
     speaking = asyncio.Event()
 
     async def reply() -> None:
-        events = model.round(
-            [{"role": "user", "content": "hi"}], instructions="", think=False, level=level
-        )
+        events = model.round([{"role": "user", "content": "hi"}], instructions="", think=False)
         async with contextlib.aclosing(events):
             async for _ in events:
                 speaking.set()
