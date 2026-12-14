@@ -374,8 +374,9 @@ class GemEntityClass:
         self._workers_changed: list[Callable[[str, str], None]] = []
         # One for each gem, by its id: see `lock`.
         self._locks: dict[str, asyncio.Lock] = {}
-        # Held from the check that no other gem has a name until the gem is saved with it.
-        self._naming = asyncio.Lock()
+        # Hold from reading the config or checking the name until the save finishes.
+        # Every edit writes a full config, so two partial edits must merge in order.
+        self._saving = asyncio.Lock()
 
     def lock(self, gem_id: str) -> asyncio.Lock:
         """The gem's lock. A delete holds it, and so does whatever makes a worker or a
@@ -439,7 +440,7 @@ class GemEntityClass:
                 "updated_at": now,
             }
         )
-        async with self._naming:
+        async with self._saving:
             await self._check_name_free(gem)
             return await self._docdb.insert(gem)
 
@@ -594,10 +595,8 @@ class GemEntityClass:
         Instructions are stored as they are sent: blank ones mean the user removed them.
         Raises `ConflictError` for a name another gem has, or another worker of its boss.
         """
-        if "name" in changes:
-            async with self._naming:
-                return await self._update(gem_id, changes)
-        return await self._update(gem_id, changes)
+        async with self._saving:
+            return await self._update(gem_id, changes)
 
     async def _update(self, gem_id: str, changes: Mapping[str, Any]) -> GemConfig:
         if unknown := set(changes) - _EDITABLE:

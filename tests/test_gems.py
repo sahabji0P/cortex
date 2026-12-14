@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import Callable, Iterable, MutableMapping
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal, cast
@@ -885,6 +886,43 @@ async def test_the_routes_carry_a_gems_thinking_level_and_take_null_to_clear_it(
 
     patch = GemsModels.V1.Input.UpdateGem.model_validate({"thinking": None})
     assert (await service.update_gem(made.id, patch)).thinking is None
+
+
+async def test_overlapping_model_and_thinking_patches_keep_both_changes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    gems, docdb = _gems()
+    service = GemsServiceV1Class(gems)
+    made = await service.create_gem(GemsModels.V1.Input.CreateGem(name="Gem Two", model="6 Luna"))
+    saving_level, finish_level, changing_model = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    update = docdb.update
+
+    async def pause_first_save(
+        collection: type[BaseModel],
+        filters: MutableMapping[str, Any],
+        values: MutableMapping[str, Any],
+    ) -> int:
+        if not saving_level.is_set():
+            saving_level.set()
+            await finish_level.wait()
+        return await update(collection, filters, values)
+
+    async def change_model() -> None:
+        changing_model.set()
+        await service.update_gem(made.id, GemsModels.V1.Input.UpdateGem(model="6.1 Sol"))
+
+    monkeypatch.setattr(docdb, "update", pause_first_save)
+    async with asyncio.timeout(2), asyncio.TaskGroup() as tasks:
+        tasks.create_task(
+            service.update_gem(made.id, GemsModels.V1.Input.UpdateGem(thinking="high"))
+        )
+        await saving_level.wait()
+        tasks.create_task(change_model())
+        await changing_model.wait()
+        finish_level.set()
+
+    saved = await gems.get(made.id)
+    assert (saved.model, saved.thinking) == ("6.1 Sol", "high")
 
 
 def _service() -> GemsServiceV1Class:
