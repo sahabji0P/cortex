@@ -1465,7 +1465,7 @@ async def test_a_gems_thinking_level_is_what_its_request_asks_for() -> None:
     socket.send(setup.gem.id, "hello")
     await socket.until("chat.done")
 
-    assert setup.llm.requests[0]["reasoning"] == {"effort": "medium"}
+    assert setup.llm.requests[0]["reasoning"] == {"effort": "high"}
     await _close(socket, linked)
 
 

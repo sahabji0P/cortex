@@ -471,18 +471,6 @@ _OPENAI_EFFORT: dict[_OpenAIModelName, tuple[Literal["none", "low"], Literal["lo
     "6.1 Sol": ("low", "low"),
 }
 
-# Every effort OpenAI takes, least first. A gem's level is mapped onto what a model
-# offers from the least it can do (`_effort`).
-type _OpenAIEffort = Literal["none", "minimal", "low", "medium", "high", "xhigh"]
-_OPENAI_EFFORTS: tuple[_OpenAIEffort, ...] = (
-    "none",
-    "minimal",
-    "low",
-    "medium",
-    "high",
-    "xhigh",
-)
-
 
 class _OpenAIModel:
     own_instructions = ""
@@ -532,9 +520,10 @@ class _OpenAIModel:
         # Switching the effort costs one prompt-cache miss: the provider keeps a cache per
         # setting, so the first request after the switch is read in full. Going back
         # finds the earlier cache again.
-        effort: OpenAIThinking = {
-            "effort": _effort(_OPENAI_EFFORTS, quiet, thinking, level, think)
-        }
+        base_effort = thinking if think else quiet
+        effort = base_effort if level in (None, "low") else level
+        # These models accept `max` even though the pinned SDK omits it from its type.
+        thinking_config = cast("OpenAIThinking", {"effort": effort})
         if structured is not None:
             # A structured call is a new chain (a summary), so no earlier reasoning is
             # replayed into it.
@@ -542,7 +531,7 @@ class _OpenAIModel:
         if structured is None:
             stream = await self._llm.stream_response(
                 model=self._name,
-                reasoning=effort,
+                reasoning=thinking_config,
                 # Encrypted reasoning only comes back when it is asked for, and it is
                 # what lets a later request send this round's reasoning back: nothing is
                 # stored at the provider.
@@ -556,7 +545,7 @@ class _OpenAIModel:
         else:
             stream = await self._llm.stream_response(
                 model=self._name,
-                reasoning=effort,
+                reasoning=thinking_config,
                 input=to_input(items, self._deferred, self._name),
                 instructions=instructions,
                 tools=self._tools,
@@ -716,7 +705,7 @@ def to_input(
 
 
 class _AnthropicSettings(NamedTuple):
-    """What a model is sent so that it thinks as little as it can before it speaks."""
+    """Thinking mode and effort for one request."""
 
     thinking: ThinkingConfigParam | Omit
     output_config: OutputConfigParam | Omit
@@ -732,26 +721,14 @@ _ANTHROPIC_SETTINGS: dict[_AnthropicModelName, _AnthropicSettings] = {
     "Opus 5.5": _AnthropicSettings(omit, {"effort": "low"}),
 }
 
-# What a level above the least asks of a model that can be told how many tokens to think
-# with. The lowest is the least, above.
-_ANTHROPIC_BUDGET: dict[Thinking, int] = {"low": 1024, "medium": 1024, "high": 2048, "max": 4096}
-
 
 def _anthropic_settings(name: _AnthropicModelName, level: Thinking | None) -> _AnthropicSettings:
-    """What a model is sent to think as much as the gem asks for.
-
-    With no level, or the lowest, it is what the model did before there was a setting:
-    the least it can think, which is also what keeps its prompt cache. Above that, a
-    model that always thinks is asked for more effort, and one that can be told is
-    given a budget of tokens to think with.
-    """
-    least = _ANTHROPIC_SETTINGS[name]
+    """Keep the quiet settings for Auto and Low, and use adaptive effort above them."""
     if level is None or level == "low":
-        return least
-    if not isinstance(least.output_config, Omit):
-        # Directed by effort: it thinks whether or not it is asked to.
-        return _AnthropicSettings(least.thinking, {"effort": level})
-    return _AnthropicSettings({"type": "enabled", "budget_tokens": _ANTHROPIC_BUDGET[level]}, omit)
+        return _ANTHROPIC_SETTINGS[name]
+    # These models reject manual token budgets. Summaries are opt-in for adaptive thinking.
+    return _AnthropicSettings({"type": "adaptive", "display": "summarized"}, {"effort": level})
+
 
 # The Messages API has no place for a note from us in the middle of a conversation that
 # fits where ours fall (after a reply of the model's own), so a note travels inside a
@@ -828,7 +805,7 @@ class _AnthropicModel:
         # back after the history was cut, or to another model, it is refused.
         messages = to_messages(items, self._names, self._name)
         if structured is not None:
-            # The model's own setting (Opus 5.5's effort) stays, with the format beside it.
+            # Keep the requested effort alongside the structured format.
             config: OutputConfigParam = (
                 {} if isinstance(settings.output_config, Omit) else {**settings.output_config}
             )

@@ -576,19 +576,16 @@ async def test_each_anthropic_model_is_asked_to_think_as_little_as_it_can(
 
 
 @pytest.mark.parametrize(
-    ("name", "level", "thinking", "output_config"),
+    ("name", "least", "least_effort"),
     [
-        # At the lowest level, each model is what it is without a setting.
-        ("Haiku 5.5", "low", {"type": "disabled"}, omit),
-        # Above it, a model that can be told is given a budget of tokens to think with,
-        # and one that always thinks is asked for more effort.
-        ("Haiku 5.5", "high", {"type": "enabled", "budget_tokens": 2048}, omit),
-        ("Sonnet 5.5", "max", {"type": "enabled", "budget_tokens": 4096}, omit),
-        ("Opus 5.5", "high", omit, {"effort": "high"}),
+        ("Haiku 5.5", {"type": "disabled"}, omit),
+        ("Sonnet 5.5", {"type": "between_tools"}, omit),
+        ("Opus 5.5", omit, {"effort": "low"}),
     ],
 )
+@pytest.mark.parametrize("level", ["low", "medium", "high", "max"])
 async def test_a_gems_level_is_asked_of_an_anthropic_model(
-    name: str, level: str, thinking: object, output_config: object
+    name: str, level: Thinking, least: object, least_effort: object
 ) -> None:
     llm = _Claude([_text("Paris."), _final()])
     model = model_for(cast("AnthropicAdapterClass", llm), name, [_SEARCH])
@@ -597,13 +594,17 @@ async def test_a_gems_level_is_asked_of_an_anthropic_model(
         [{"role": "user", "content": "hi"}],
         instructions="",
         think=False,
-        level=cast("Thinking", level),
+        level=level,
     ):
         pass
 
     (request,) = llm.requests
-    assert request["thinking"] == thinking
-    assert request["output_config"] == output_config
+    if level == "low":
+        assert request["thinking"] == least
+        assert request["output_config"] == least_effort
+    else:
+        assert request["thinking"] == {"type": "adaptive", "display": "summarized"}
+        assert request["output_config"] == {"effort": level}
 
 
 class _OpenAI:
@@ -660,36 +661,37 @@ async def test_each_openai_model_is_called_by_name_and_thinks_only_as_much_as_it
 
 
 @pytest.mark.parametrize(
-    ("level", "effort"),
-    [("low", "none"), ("medium", "low"), ("high", "medium"), ("max", "xhigh")],
+    ("name", "least"), [("6 Luna", "none"), ("6.1 Terra", "none"), ("6.1 Sol", "low")]
 )
-async def test_a_gems_level_is_asked_of_an_openai_model(level: str, effort: str) -> None:
+@pytest.mark.parametrize("level", ["low", "medium", "high", "max"])
+async def test_a_gems_level_is_asked_of_an_openai_model(
+    name: str, least: str, level: Thinking
+) -> None:
     llm = _OpenAI()
-    model = model_for(cast("OpenAIAdapterClass", llm), "6 Luna", [_SEARCH])
+    model = model_for(cast("OpenAIAdapterClass", llm), name, [_SEARCH])
 
     async for _ in model.round(
         [{"role": "user", "content": "hi"}],
         instructions="",
         think=False,
-        level=cast("Thinking", level),
+        level=level,
     ):
         pass
 
-    assert llm.requests[0]["reasoning"]["effort"] == effort
+    assert llm.requests[0]["reasoning"]["effort"] == (least if level == "low" else level)
 
 
-async def test_a_pending_search_thinks_one_rung_more_than_the_level() -> None:
+@pytest.mark.parametrize(("level", "effort"), [("low", "low"), ("high", "high"), ("max", "max")])
+async def test_a_pending_search_sets_a_minimum_effort(level: Thinking, effort: str) -> None:
     llm = _OpenAI()
     model = model_for(cast("OpenAIAdapterClass", llm), "6 Luna", [_SEARCH])
 
     async for _ in model.round(
-        [{"role": "user", "content": "hi"}], instructions="", think=True, level="low"
+        [{"role": "user", "content": "hi"}], instructions="", think=True, level=level
     ):
         pass
 
-    # The gem's lowest level is no thinking for this model; a search with no result yet
-    # asks for a little.
-    assert llm.requests[0]["reasoning"]["effort"] == "low"
+    assert llm.requests[0]["reasoning"]["effort"] == effort
 
 
 async def test_openai_reasoning_is_captured_with_its_encrypted_block() -> None:
@@ -1129,10 +1131,14 @@ class _EndlessBody(httpx.AsyncByteStream):
         self.closed = True
 
 
-async def test_cutting_off_an_openai_reply_closes_its_connection_there_and_then() -> None:
+@pytest.mark.parametrize(("level", "effort"), [(None, "none"), ("max", "max")])
+async def test_cutting_off_an_openai_reply_closes_its_connection_there_and_then(
+    level: Thinking | None, effort: str
+) -> None:
     body = _EndlessBody()
 
     def answer(request: httpx.Request) -> httpx.Response:
+        assert json.loads(request.content)["reasoning"] == {"effort": effort}
         return httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=body)
 
     adapter = OpenAIAdapterClass()
@@ -1143,7 +1149,9 @@ async def test_cutting_off_an_openai_reply_closes_its_connection_there_and_then(
     speaking = asyncio.Event()
 
     async def reply() -> None:
-        events = model.round([{"role": "user", "content": "hi"}], instructions="", think=False)
+        events = model.round(
+            [{"role": "user", "content": "hi"}], instructions="", think=False, level=level
+        )
         async with contextlib.aclosing(events):
             async for _ in events:
                 speaking.set()
