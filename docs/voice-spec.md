@@ -286,17 +286,14 @@ Every request to the conversation model is built the same way, in this order (En
 
 Set per request:
 
-- **A little thinking while a search has no result yet.** On OpenAI, SubQ and Vercel
-  models the effort is raised for that request, over the gem's own level (or the least
-  each of them allows, when it has none: 6.1 Sol cannot run without thinking). Anthropic
-  models keep their one setting, below.
+- **Thinking uses the gem's level when the call opened.** A search waiting for a result
+  can raise the minimum effort for that request on OpenAI, SubQ and Vercel. See
+  [Thinking levels](models.md#thinking-levels).
 - **OpenAI:** nothing is stored at the provider.
 - **Anthropic:** caching is asked for up to the end of the request, and on a request of
   more than 18 blocks also at a second mark 18 blocks back (see
-  [Caching](models.md#caching)). With no level, Haiku 5.5 runs with
-  thinking off, Sonnet 5.5 is set as near to off as it allows, and Opus 5.5 is asked for
-  as little thinking as it will do; a level above the lowest asks them for more (see
-  [Thinking levels](models.md#thinking-levels)).
+  [Caching](models.md#caching)). Anthropic uses the gem's level across all requests
+  in the call, including while a search waits for a result.
 - **Vercel:** no cache key or cache mark is sent: the effort goes as `reasoning_effort`,
   which the gateway maps to the named model's maker (see
   [Models](models.md#one-history-four-providers)).
