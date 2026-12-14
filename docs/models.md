@@ -70,16 +70,11 @@ Vercel AI Gateway takes them the same way. Nothing is stored at the provider.
 
 These things differ on an Anthropic model:
 
-- **Thinking is set per request.** With no level, it is off on Haiku 5.5, as near to off
-  as Sonnet 5.5 allows, and as little as Opus 5.5 will do. A level above the lowest
-  gives Haiku and Sonnet a budget of thinking tokens, and asks Opus for more effort.
-  What a model writes as thinking
-  is read apart from its answer, and replayed to it within the reply, unchanged and with
-  its signature (see [Reasoning](#reasoning)).
-- **No thinking while a search runs.** On OpenAI the model is asked to think a little
-  while a search has no result yet, so it does not start the same search again. On
-  Anthropic this is not done, and live runs showed it is not needed
-  ([measured](voice-spec.md#measured-in-live-runs)).
+- **Thinking is set per request.** See [Thinking levels](#thinking-levels) for how the
+  gem's level sets the mode and effort. Thinking blocks are read apart from the
+  answer and sent back within the reply with their signatures. See [Reasoning](#reasoning).
+- **Pending tools keep the gem's effort.** Anthropic uses the gem's level throughout
+  the reply. See [the live measurements](voice-spec.md#measured-in-live-runs).
 - **Our lines travel in a user message**, wrapped in `<note>` tags that the instructions
   explain. The Messages API has no place for them where they fall, which is after a
   reply of the model's own.
@@ -88,12 +83,9 @@ These things differ on an Anthropic model:
 
 These things differ on a SubQ model:
 
-- **It always reasons**, at its least effort for a reply and a rung higher when it is
-  asked to think (while a search has no result, and by a gem's level: `low` is its
-  least, then `high`, and `max` at the top). The reasoning is billed as output and
-  shares
-  the ceiling with the answer. It is read apart from the answer and recorded, but never
-  replayed: this API has no reasoning input field (see [Reasoning](#reasoning)).
+- **It always reasons.** Thinking is billed as output and shares any output limit with
+  the answer. Cortex records thinking apart from the answer. The API has no reasoning
+  input field. See [Reasoning](#reasoning).
 - **No tool is deferred.** Chat Completions has no way to load a tool into the middle of
   a request, so every tool is declared at the start, deferred ones included. A search
   still works: what it finds is already callable.
@@ -106,44 +98,32 @@ These things differ on a Vercel model:
   so nothing may rely on one maker's own fields beyond what Chat Completions promises.
   Reasoning comes back apart from the answer, as on SubQ, and is recorded but never
   replayed: this surface has no reasoning input field either.
-- **How much it thinks is the gateway's to map.** Cortex asks with OpenAI's
-  `reasoning_effort`, from the least each model allows to `xhigh`, and the gem's level
-  picks where on that range: the gateway translates it to each maker's own setting, and
-  refuses one the model does not offer.
+- **How much it thinks is the gateway's to map.** Cortex sends `reasoning_effort`.
+  The gateway translates it to the serving provider's settings.
 - **No tool is deferred**, as on SubQ: every tool is declared at the start.
 - **A search is always Parallel's**: the gateway's own search tools are not used.
 
 ## Thinking levels
 
-A gem asks its model to think as much as its `thinking` says: `low`, `medium`, `high` or
-`max`, or nothing (null) for what the model does without a setting. The app sets it per
-gem, from the message box's slider. Null is what every gem had before the setting: the
-least each model allows, and a little more while a search has no result yet, so the
-model does not start the same search again. A level is the base, and a pending search
-still asks for at least that little more.
+The app sets `thinking` per gem. It can be `low`, `medium`, `high`, `max` or null for
+Auto. Auto and Low use the same quiet settings. A written reply and a compaction read
+the level when they start. A call keeps the level it opened with. Every fallback uses
+the same gem level with its own provider's settings.
 
-A level is not a provider's value. Each model maps it onto its own scale, from the least
-it can do to the most it offers, and never does less than it must:
+- **OpenAI** gets `reasoning.effort`. Auto and Low send `none` for 6 Luna and 6.1 Terra,
+  and `low` for 6.1 Sol. Medium, High and Max send `medium`, `high` and `max`.
+- **Anthropic** uses thinking disabled for Haiku 5.5, `between_tools` for Sonnet 5.5,
+  and `low` effort for Opus 5.5 at Auto and Low. Medium, High and Max use adaptive thinking
+  with the matching `output_config.effort` and request readable summaries.
+- **SubQ** uses `low` for Auto and Low, `high` for Medium and High, and `max` for Max.
+- **Vercel** gets `reasoning_effort` from each model's quiet setting up to `xhigh`. The
+  gateway decides how the requested effort maps to the serving provider.
 
-- **OpenAI** is sent `reasoning.effort`. Its scale is `none`, `minimal`, `low`, `medium`,
-  `high` and `xhigh`, from the model's own least (`none` for 6 Luna and 6.1 Terra, `low`
-  for 6.1 Sol, which cannot run without thinking): a level spreads over that range, so
-  `low` is the least and `max` is `xhigh`.
-- **Anthropic** is directed per request. At `low` each model gets its least (thinking
-  off on Haiku 5.5, `between_tools` on Sonnet 5.5, effort `low` on Opus 5.5). Above it,
-  Haiku and Sonnet are sent a budget of thinking tokens (1,024 at `medium`, 2,048 at
-  `high`, 4,096 at `max`), and Opus an effort named as the level is.
-- **SubQ** takes `low`, `high` and `max`: the `low` level is its least, `medium` and
-  `high` are `high`, and `max` is `max`.
-- **Vercel** is sent `reasoning_effort` on the same scale as OpenAI, from each model's
-  least: the gateway maps it to the maker's setting, and refuses one the model does not
-  offer.
+On OpenAI, SubQ and Vercel a tool call waiting for a result can raise the minimum
+effort for that request. This helps the model avoid repeating a search.
 
-A level changes what a model does, not what it is told. A change of level changes what
-its requests are made with, so it is written down as a `settings.changed` (see
-[Observability](observability.md)) and makes the next request a cold start
-([the contract](chat-contract.md#a-cold-start)): on OpenAI a provider keeps a cache per
-effort, so the first request after a change is read in full.
+A changed level is written down as `settings.changed` and makes the next reply start
+cold. See [A cold start](chat-contract.md#a-cold-start).
 
 ## Reasoning
 
