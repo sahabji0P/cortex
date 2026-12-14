@@ -1061,13 +1061,19 @@ async def test_a_page_comes_with_the_settings_in_force_before_it() -> None:
     last = await gems.get_log(gem_id, before=None, limit=3)
 
     # Nothing was written down before the first page: every part is unknown.
-    assert whole.settings == {"model": None, "instructions": None, "tools": None}
+    assert whole.settings == {
+        "model": None,
+        "instructions": None,
+        "tools": None,
+        "thinking": None,
+    }
     # A page that starts mid-log is told what its requests were made with.
     (changed,) = (e for e in whole.entries if e["kind"] == "settings.changed")
     assert last.settings == {
         "model": changed["model"],
         "instructions": changed["instructions"],
         "tools": changed["tools"],
+        "thinking": None,  # no level was ever set, so no change of it was written
     }
     await _close(socket, linked)
 

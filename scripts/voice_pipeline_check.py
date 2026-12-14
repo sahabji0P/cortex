@@ -59,7 +59,7 @@ class Recorder:
         self._model = model
         return self
 
-    async def round(self, items, *, instructions, think):
+    async def round(self, items, *, instructions, think, level=None):
         sent = [dict(i) for i in items]
         if self.requests:
             T._assert_only_grew(self.requests[-1]["input"], sent)
@@ -70,7 +70,7 @@ class Recorder:
             "usage": None,  # (input tokens, of which read from the cache)
         }
         self.requests.append(record)
-        events = self._model.round(items, instructions=instructions, think=think)
+        events = self._model.round(items, instructions=instructions, think=think, level=level)
         async with contextlib.aclosing(events):
             async for event in events:
                 if isinstance(event, TextDelta):

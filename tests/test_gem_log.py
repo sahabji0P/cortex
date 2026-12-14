@@ -162,6 +162,7 @@ def _described(recording: Recording, *, model: str = "6 Luna", via: str = "api",
         via=lambda: via,
         layers=parts.get("layers", [Layer("darbar", "Hello.\n\n"), Layer("gem", "You are X.\n")]),
         tools=parts.get("tools", [_tool()]),
+        thinking=parts.get("thinking"),
     )
     return recording
 
@@ -461,6 +462,24 @@ async def test_a_change_of_model_instructions_or_tools_is_written_before_the_req
             {"name": "gem", "text": "You are Y.\n"},
         ]
     }
+
+
+async def test_a_change_of_thinking_level_is_written_before_the_request() -> None:
+    docdb, conversations, _, recording = await _recording()
+    items: list[Any] = [{"role": "user", "content": "hello"}]
+    recording.remember(_user("hello"))
+
+    _described(recording, thinking="high").turn("user").sent(items, False)
+    # The same again: nothing changed, so nothing is written but the request.
+    _described(recording, thinking="high").turn("user").sent(items, False)
+    # Back to none: written as null, the model's own least.
+    _described(recording, thinking=None).turn("user").sent(items, False)
+    await conversations.log.written()
+
+    entries = _of(docdb, "settings.changed")
+    # The first writes everything, thinking among it; the last only the level, cleared.
+    assert entries[0]["thinking"] == "high"
+    assert entries[1] == {"thinking": None}
 
 
 async def test_the_way_to_a_provider_is_read_again_for_every_request() -> None:

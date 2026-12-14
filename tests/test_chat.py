@@ -1457,6 +1457,18 @@ async def test_a_message_that_cuts_a_reply_while_a_search_runs_leaves_the_search
     searches.gates[_WEATHER].set()
 
 
+async def test_a_gems_thinking_level_is_what_its_request_asks_for() -> None:
+    # 6 Luna's least is no thinking; the gem's level is mapped onto what it offers.
+    setup = await _chat(_said("Hi."), thinking="high")
+    socket, linked = await _open(setup.service())
+
+    socket.send(setup.gem.id, "hello")
+    await socket.until("chat.done")
+
+    assert setup.llm.requests[0]["reasoning"] == {"effort": "high"}
+    await _close(socket, linked)
+
+
 async def test_a_finished_search_is_stored_after_the_conversation_and_told_unasked() -> None:
     searches = _Searches(_WEATHER)
     setup = await _chat(

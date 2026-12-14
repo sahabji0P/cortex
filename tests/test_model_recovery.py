@@ -356,10 +356,8 @@ async def test_worker_billing_fallback_is_reported_to_the_boss_and_replayed(
 async def test_compaction_uses_the_fallback_schema_and_successful_attempt_boundary() -> None:
     seen = []
     subq = _subq(seen, text=json.dumps(_fields("To save.")))
-    setup = (await _chat(_said("Hello."), [_delta('{"unfinished":'), _overload()])).again(
-        subq=subq,
-        vercel=cast("Any", _NoKey()),
-    )
+    setup = await _chat(_said("Hello."), [_delta('{"unfinished":'), _overload()], thinking="max")
+    setup = setup.again(subq=subq, vercel=cast("Any", _NoKey()))
     socket, linked = await _open(setup.service())
     try:
         socket.send(setup.gem.id, "Please keep my goal.")
@@ -367,6 +365,8 @@ async def test_compaction_uses_the_fallback_schema_and_successful_attempt_bounda
         compacted = await (await _compactions(setup)).compact(str(setup.gem.id))
         assert "To save." in compacted.summary
         [request] = seen
+        assert setup.llm.requests[-1]["reasoning"] == {"effort": "max"}
+        assert request["reasoning_effort"] == "max"
         assert request["messages"][0] == {"role": "system", "content": INSTRUCTIONS}
         assert request["response_format"]["json_schema"]["schema"] == SCHEMA
         log, _ = await setup.conversations.log_page(str(setup.gem.id))
@@ -377,6 +377,7 @@ async def test_compaction_uses_the_fallback_schema_and_successful_attempt_bounda
         rebuilt = await setup.conversations.log_sent(str(setup.gem.id), chosen["seq"])
         assert rebuilt["exact"]
         assert rebuilt["model"]["provider"] == "SubQ"
+        assert rebuilt["thinking"] == "max"
         assert rebuilt["instructions"] == [{"name": "compaction", "text": INSTRUCTIONS}]
     finally:
         await _close(socket, linked)

@@ -62,12 +62,13 @@ from app.adapters.subq_adp import (
     ResponseFormatJSONSchema,
     SubQAdapterClass,
 )
-from app.adapters.vercel_adp import ReasoningEffort, VercelAdapterClass
+from app.adapters.vercel_adp import VercelAdapterClass
 
 __all__ = [
     "LLM",
     "MODELS",
     "SEARCH_TOOL",
+    "THINKING_LEVELS",
     "Call",
     "CallResult",
     "CallStarted",
@@ -83,6 +84,7 @@ __all__ = [
     "RoundDone",
     "Structured",
     "TextDelta",
+    "Thinking",
     "ToolSpec",
     "Usage",
     "adapter_for",
@@ -111,6 +113,13 @@ type _VercelModelName = Literal[
 type ModelName = _OpenAIModelName | _AnthropicModelName | _SubQModelName | _VercelModelName
 type Provider = Literal["OpenAI", "Anthropic", "SubQ", "Vercel"]
 type LLM = OpenAIAdapterClass | AnthropicAdapterClass | SubQAdapterClass | VercelAdapterClass
+
+# How much a gem asks its model to think, least first. It is the user's setting, one per
+# gem (`GemConfig.thinking`), and no level names a provider's own value: each model maps
+# it onto what it offers, and never does less than it must. None is the gem's default:
+# what the model does without a setting, which is the least it can think.
+type Thinking = Literal["low", "medium", "high", "max"]
+THINKING_LEVELS: tuple[Thinking, ...] = ("low", "medium", "high", "max")
 
 
 class ModelInfo(NamedTuple):
@@ -385,15 +394,39 @@ class Model(Protocol):
         *,
         instructions: str,
         think: bool,
+        level: Thinking | None = None,
         structured: Structured | None = None,
     ) -> AsyncGenerator[ModelEvent]:
         """Run one model call over the history and yield what it produces.
 
-        `think` asks for a little thinking before the reply. The model may call any of
-        its tools, unless the call is `structured`: then it only writes JSON. A call
-        that fails, is refused or stops early raises.
+        `think` asks for a little thinking before the reply, more than the model would
+        do by itself: a tool call has no result yet, and the model should not repeat it.
+        `level` is how much the gem asks to think, or None for what the model does
+        without a setting. The model may call any of its tools, unless the call is
+        `structured`: then it only writes JSON. A call that fails, is refused or stops
+        early raises.
         """
         ...
+
+
+def _effort[T](scale: Sequence[T], least: str, more: str, level: Thinking | None, think: bool) -> T:
+    """How much of a model's effort `scale` to ask for.
+
+    `least` is what the model does without a setting, and `more` what it is asked for
+    while a search has no result yet (`think`), so with no level it gets exactly what it
+    did before a gem could set one. With a level, the levels spread over the scale from
+    the model's least to its most: the first is its least, the last the most it offers,
+    and the ones between fall nearest to theirs. A model with one rung takes them all as
+    that one. A pending search still gets at least `more`.
+    """
+    if level is None:
+        wanted = more if think else least
+        return scale[next(at for at, rung in enumerate(scale) if rung == wanted)]
+    rungs = list(scale)[next(at for at, rung in enumerate(scale) if rung == least) :]
+    at = round((THINKING_LEVELS.index(level) / (len(THINKING_LEVELS) - 1)) * (len(rungs) - 1))
+    if think:
+        at = max(at, next((at for at, rung in enumerate(rungs) if rung == more), 0))
+    return rungs[at]
 
 
 # A spoken reply is a sentence or two. This is a ceiling against a runaway reply, far
@@ -477,6 +510,7 @@ class _OpenAIModel:
         *,
         instructions: str,
         think: bool,
+        level: Thinking | None = None,
         structured: Structured | None = None,
     ) -> AsyncGenerator[ModelEvent]:
         # No ceiling is sent to this provider. A structured call is still told of every
@@ -486,7 +520,10 @@ class _OpenAIModel:
         # Switching the effort costs one prompt-cache miss: the provider keeps a cache per
         # setting, so the first request after the switch is read in full. Going back
         # finds the earlier cache again.
-        effort: OpenAIThinking = {"effort": thinking if think else quiet}
+        base_effort = thinking if think else quiet
+        effort = base_effort if level in (None, "low") else level
+        # These models accept `max` even though the pinned SDK omits it from its type.
+        thinking_config = cast("OpenAIThinking", {"effort": effort})
         if structured is not None:
             # A structured call is a new chain (a summary), so no earlier reasoning is
             # replayed into it.
@@ -494,7 +531,7 @@ class _OpenAIModel:
         if structured is None:
             stream = await self._llm.stream_response(
                 model=self._name,
-                reasoning=effort,
+                reasoning=thinking_config,
                 # Encrypted reasoning only comes back when it is asked for, and it is
                 # what lets a later request send this round's reasoning back: nothing is
                 # stored at the provider.
@@ -508,7 +545,7 @@ class _OpenAIModel:
         else:
             stream = await self._llm.stream_response(
                 model=self._name,
-                reasoning=effort,
+                reasoning=thinking_config,
                 input=to_input(items, self._deferred, self._name),
                 instructions=instructions,
                 tools=self._tools,
@@ -668,7 +705,7 @@ def to_input(
 
 
 class _AnthropicSettings(NamedTuple):
-    """What a model is sent so that it thinks as little as it can before it speaks."""
+    """Thinking mode and effort for one request."""
 
     thinking: ThinkingConfigParam | Omit
     output_config: OutputConfigParam | Omit
@@ -683,6 +720,15 @@ _ANTHROPIC_SETTINGS: dict[_AnthropicModelName, _AnthropicSettings] = {
     # it can. Expect a longer wait for its first word than from the others.
     "Opus 5.5": _AnthropicSettings(omit, {"effort": "low"}),
 }
+
+
+def _anthropic_settings(name: _AnthropicModelName, level: Thinking | None) -> _AnthropicSettings:
+    """Keep the quiet settings for Auto and Low, and use adaptive effort above them."""
+    if level is None or level == "low":
+        return _ANTHROPIC_SETTINGS[name]
+    # These models reject manual token budgets. Summaries are opt-in for adaptive thinking.
+    return _AnthropicSettings({"type": "adaptive", "display": "summarized"}, {"effort": level})
+
 
 # The Messages API has no place for a note from us in the middle of a conversation that
 # fits where ours fall (after a reply of the model's own), so a note travels inside a
@@ -743,13 +789,14 @@ class _AnthropicModel:
         *,
         instructions: str,
         think: bool,
+        level: Thinking | None = None,
         structured: Structured | None = None,
     ) -> AsyncGenerator[ModelEvent]:
         # `think` is not acted on. Each change of the thinking setting makes this
         # provider read the whole conversation again once, and the gain it was measured
         # to bring was measured on the other provider's model. So on this provider
         # nothing is done about a model that searches again while a search is pending.
-        settings = _ANTHROPIC_SETTINGS[self._name]
+        settings = _anthropic_settings(self._name, level)
         if structured is not None:
             # A structured call is a new chain (a summary), so no earlier reasoning is
             # replayed into it.
@@ -758,7 +805,7 @@ class _AnthropicModel:
         # back after the history was cut, or to another model, it is refused.
         messages = to_messages(items, self._names, self._name)
         if structured is not None:
-            # The model's own setting (Opus 5.5's effort) stays, with the format beside it.
+            # Keep the requested effort alongside the structured format.
             config: OutputConfigParam = (
                 {} if isinstance(settings.output_config, Omit) else {**settings.output_config}
             )
@@ -984,6 +1031,10 @@ _SUBQ_EFFORT: dict[_SubQModelName, tuple[Literal["low"], Literal["high"]]] = {
     "Savant 1.4": ("low", "high"),
 }
 
+# Every effort SubQ takes, least first (`max` is its own top effort).
+type _SubQEffort = Literal["low", "high", "max"]
+_SUBQ_EFFORTS: tuple[_SubQEffort, ...] = ("low", "high", "max")
+
 
 class _SubQModel:
     """SubQ Savant over Chat Completions, which keeps no history of its own.
@@ -1024,10 +1075,11 @@ class _SubQModel:
         *,
         instructions: str,
         think: bool,
+        level: Thinking | None = None,
         structured: Structured | None = None,
     ) -> AsyncGenerator[ModelEvent]:
         quiet, thinking = _SUBQ_EFFORT[self._name]
-        effort = thinking if think else quiet
+        effort = _effort(_SUBQ_EFFORTS, quiet, thinking, level, think)
         # The instructions are the request's first message, the history follows whole.
         messages: list[ChatCompletionMessageParam] = [
             {"role": "system", "content": instructions},
@@ -1128,11 +1180,16 @@ class _PartialCall:
     arguments: str = ""
 
 
+# Every effort the gateway takes, least first. What each model behind it offers is the
+# gateway's to refuse.
+type _VercelEffort = Literal["none", "minimal", "low", "medium", "high", "xhigh"]
+_VERCEL_EFFORTS: tuple[_VercelEffort, ...] = ("none", "minimal", "low", "medium", "high", "xhigh")
+
 # How much each Vercel model reasons before it speaks: normally, and when asked to think
 # a little (`think`). Normally that is the least the model can think, which is what a
 # call wants: there the wait is worse than the gain. The gateway maps an effort to each
 # maker's own setting, and refuses one the model does not offer.
-_VERCEL_EFFORT: dict[_VercelModelName, tuple[ReasoningEffort, ReasoningEffort]] = {
+_VERCEL_EFFORT: dict[_VercelModelName, tuple[_VercelEffort, _VercelEffort]] = {
     "Gemini 3.6 Flash": ("minimal", "low"),
     "Kimi K2.5": ("none", "low"),
     "DeepSeek V4 Pro": ("none", "low"),
@@ -1178,10 +1235,11 @@ class _VercelModel:
         *,
         instructions: str,
         think: bool,
+        level: Thinking | None = None,
         structured: Structured | None = None,
     ) -> AsyncGenerator[ModelEvent]:
         quiet, thinking = _VERCEL_EFFORT[self._name]
-        effort = thinking if think else quiet
+        effort = _effort(_VERCEL_EFFORTS, quiet, thinking, level, think)
         # The instructions are the request's first message, the history follows whole.
         messages: list[ChatCompletionMessageParam] = [
             {"role": "system", "content": instructions},
