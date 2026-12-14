@@ -1,0 +1,95 @@
+tests/test_probe_pr_gems.py::test_a_gem_is_stored_and_read_back_as_it_was_made
+tests/test_probe_pr_gems.py::test_a_new_gem_has_the_defaults
+tests/test_probe_pr_gems.py::test_a_gem_that_breaks_a_rule_is_not_stored[empty name]
+tests/test_probe_pr_gems.py::test_a_gem_that_breaks_a_rule_is_not_stored[blank name]
+tests/test_probe_pr_gems.py::test_a_gem_that_breaks_a_rule_is_not_stored[name too long]
+tests/test_probe_pr_gems.py::test_a_gem_that_breaks_a_rule_is_not_stored[tool twice]
+tests/test_probe_pr_gems.py::test_a_gem_that_breaks_a_rule_is_not_stored[description too long]
+tests/test_probe_pr_gems.py::test_a_gem_that_breaks_a_rule_is_not_stored[empty image]
+tests/test_probe_pr_gems.py::test_a_gem_that_breaks_a_rule_is_not_stored[image too long]
+tests/test_probe_pr_gems.py::test_a_gem_that_breaks_a_rule_is_not_stored[empty voice]
+tests/test_probe_pr_gems.py::test_a_gem_that_breaks_a_rule_is_not_stored[speech too slow]
+tests/test_probe_pr_gems.py::test_a_gem_that_breaks_a_rule_is_not_stored[speech too fast]
+tests/test_probe_pr_gems.py::test_a_gem_can_only_be_given_a_tool_there_is
+tests/test_probe_pr_gems.py::test_every_tool_a_gem_can_be_given_is_a_tool_there_is
+tests/test_probe_pr_gems.py::test_a_time_the_database_hands_back_without_a_zone_is_read_as_utc
+tests/test_probe_pr_gems.py::test_a_stored_gem_with_a_tool_that_has_gone_still_loads_and_can_be_changed
+tests/test_probe_pr_gems.py::test_a_gem_cannot_be_given_a_model_that_does_not_exist
+tests/test_probe_pr_gems.py::test_a_stored_gem_whose_model_has_gone_is_answered_by_the_default
+tests/test_probe_pr_gems.py::test_an_update_changes_only_the_fields_given
+tests/test_probe_pr_gems.py::test_an_update_is_checked_like_a_new_gem
+tests/test_probe_pr_gems.py::test_gems_are_listed_in_the_order_they_were_made_whatever_was_changed_since
+tests/test_probe_pr_gems.py::test_a_deleted_gem_is_gone
+tests/test_probe_pr_gems.py::test_a_deleted_gem_is_kept_as_it_was_with_when_it_was_deleted
+tests/test_probe_pr_gems.py::test_deleted_gems_are_listed_apart_the_latest_deleted_first
+tests/test_probe_pr_gems.py::test_a_deleted_gem_whose_config_cannot_be_read_is_left_out_of_the_list
+tests/test_probe_pr_gems.py::test_a_deleted_gems_name_is_free_again
+tests/test_probe_pr_gems.py::test_a_missing_or_malformed_id_is_not_found[not-an-id]
+tests/test_probe_pr_gems.py::test_a_missing_or_malformed_id_is_not_found[]
+tests/test_probe_pr_gems.py::test_a_config_in_the_current_version_is_read_as_it_is
+tests/test_probe_pr_gems.py::test_a_config_from_a_newer_version_is_refused
+tests/test_probe_pr_gems.py::test_a_config_whose_version_is_not_a_version_is_refused[0]
+tests/test_probe_pr_gems.py::test_a_config_whose_version_is_not_a_version_is_refused[-1]
+tests/test_probe_pr_gems.py::test_a_config_whose_version_is_not_a_version_is_refused[1]
+tests/test_probe_pr_gems.py::test_a_config_whose_version_is_not_a_version_is_refused[True]
+tests/test_probe_pr_gems.py::test_a_config_whose_version_is_not_a_version_is_refused[None]
+tests/test_probe_pr_gems.py::test_a_config_without_a_version_is_read_as_version_1_and_brought_up_to_date
+tests/test_probe_pr_gems.py::test_a_version_1_config_gains_what_version_2_added_with_nothing_chosen
+tests/test_probe_pr_gems.py::test_a_version_1_config_is_stored_in_the_new_shape_once_it_is_changed
+tests/test_probe_pr_gems.py::test_a_version_2_config_has_the_default_instructions_after_its_own[A patient tutor.-A patient tutor.\n\nIn a call:\n- Talk like a person on a call: short, natural sentences. Keep to one or two sentences unless the user asks for more.\n- Use plain words only: no markdown, lists, emoji, links or symbols. Write numbers the way they are said.\n- If the user interrupts to ask or say something, answer that first, then go back to what you were saying if it is still worth finishing. If it was only a sound, or a word like "yes" or "okay", carry on from where you stopped. When you carry on after being cut off, continue from there instead of starting again.\n- When what you are about to do will keep the user waiting for more than a second, such as looking something up, first say in a few words what you are going to do, the way a person would, and do it in that same turn: the user hears nothing else while they wait.\n\nIn writing:\n- Write the way a person writes a message: plainly, and only as long as the answer needs.\n- Write plain text, with no markdown or other formatting marks. The window shows your words exactly as you write them.\n- When what you are about to do will keep the user waiting, such as looking something up, first say in a few words what you are going to do, the way a person would.\n\nAlways:\n- When you answer from search results, name the source.]
+tests/test_probe_pr_gems.py::test_a_version_2_config_has_the_default_instructions_after_its_own[A patient tutor.\n\n-A patient tutor.\n\nIn a call:\n- Talk like a person on a call: short, natural sentences. Keep to one or two sentences unless the user asks for more.\n- Use plain words only: no markdown, lists, emoji, links or symbols. Write numbers the way they are said.\n- If the user interrupts to ask or say something, answer that first, then go back to what you were saying if it is still worth finishing. If it was only a sound, or a word like "yes" or "okay", carry on from where you stopped. When you carry on after being cut off, continue from there instead of starting again.\n- When what you are about to do will keep the user waiting for more than a second, such as looking something up, first say in a few words what you are going to do, the way a person would, and do it in that same turn: the user hears nothing else while they wait.\n\nIn writing:\n- Write the way a person writes a message: plainly, and only as long as the answer needs.\n- Write plain text, with no markdown or other formatting marks. The window shows your words exactly as you write them.\n- When what you are about to do will keep the user waiting, such as looking something up, first say in a few words what you are going to do, the way a person would.\n\nAlways:\n- When you answer from search results, name the source.]
+tests/test_probe_pr_gems.py::test_a_version_2_config_has_the_default_instructions_after_its_own[-In a call:\n- Talk like a person on a call: short, natural sentences. Keep to one or two sentences unless the user asks for more.\n- Use plain words only: no markdown, lists, emoji, links or symbols. Write numbers the way they are said.\n- If the user interrupts to ask or say something, answer that first, then go back to what you were saying if it is still worth finishing. If it was only a sound, or a word like "yes" or "okay", carry on from where you stopped. When you carry on after being cut off, continue from there instead of starting again.\n- When what you are about to do will keep the user waiting for more than a second, such as looking something up, first say in a few words what you are going to do, the way a person would, and do it in that same turn: the user hears nothing else while they wait.\n\nIn writing:\n- Write the way a person writes a message: plainly, and only as long as the answer needs.\n- Write plain text, with no markdown or other formatting marks. The window shows your words exactly as you write them.\n- When what you are about to do will keep the user waiting, such as looking something up, first say in a few words what you are going to do, the way a person would.\n\nAlways:\n- When you answer from search results, name the source.]
+tests/test_probe_pr_gems.py::test_a_version_2_config_has_the_default_instructions_after_its_own[  \n-In a call:\n- Talk like a person on a call: short, natural sentences. Keep to one or two sentences unless the user asks for more.\n- Use plain words only: no markdown, lists, emoji, links or symbols. Write numbers the way they are said.\n- If the user interrupts to ask or say something, answer that first, then go back to what you were saying if it is still worth finishing. If it was only a sound, or a word like "yes" or "okay", carry on from where you stopped. When you carry on after being cut off, continue from there instead of starting again.\n- When what you are about to do will keep the user waiting for more than a second, such as looking something up, first say in a few words what you are going to do, the way a person would, and do it in that same turn: the user hears nothing else while they wait.\n\nIn writing:\n- Write the way a person writes a message: plainly, and only as long as the answer needs.\n- Write plain text, with no markdown or other formatting marks. The window shows your words exactly as you write them.\n- When what you are about to do will keep the user waiting, such as looking something up, first say in a few words what you are going to do, the way a person would.\n\nAlways:\n- When you answer from search results, name the source.]
+tests/test_probe_pr_gems.py::test_a_version_3_config_is_a_gem_and_no_worker
+tests/test_probe_pr_gems.py::test_a_version_4_config_is_of_a_gem_not_deleted
+tests/test_probe_pr_gems.py::test_a_version_4_config_deleted_keeps_its_time_when_read
+tests/test_probe_pr_gems.py::test_a_worker_is_made_with_its_bosss_model_and_tools_and_the_worker_instructions
+tests/test_probe_pr_gems.py::test_the_gem_list_holds_gems_and_a_gems_workers_are_listed_newest_first
+tests/test_probe_pr_gems.py::test_a_workers_name_is_its_own_among_its_bosss_workers_whatever_its_case
+tests/test_probe_pr_gems.py::test_a_worker_has_no_workers_and_a_name_that_is_not_one_is_refused
+tests/test_probe_pr_gems.py::test_a_workers_boss_cannot_be_changed_and_its_name_stays_its_own
+tests/test_probe_pr_gems.py::test_deleting_a_gem_deletes_its_workers_and_deleting_a_worker_tells_its_boss
+tests/test_probe_pr_gems.py::test_a_gem_not_deleted_has_no_workers_deleted_with_it
+tests/test_probe_pr_gems.py::test_a_deleted_gem_whose_config_cannot_be_read_gives_all_its_deleted_workers
+tests/test_probe_pr_gems.py::test_a_gem_has_no_say_in_when_it_is_compacted
+tests/test_probe_pr_gems.py::test_an_older_gem_with_long_instructions_still_loads_and_can_be_changed
+tests/test_probe_pr_gems.py::test_an_older_gem_changed_twice_has_the_default_instructions_once[2]
+tests/test_probe_pr_gems.py::test_an_older_gem_changed_twice_has_the_default_instructions_once[None]
+tests/test_probe_pr_gems.py::test_a_new_gem_keeps_its_instructions_or_is_given_the_defaults_for_blank[empty]
+tests/test_probe_pr_gems.py::test_a_new_gem_keeps_its_instructions_or_is_given_the_defaults_for_blank[spaces]
+tests/test_probe_pr_gems.py::test_a_new_gem_keeps_its_instructions_or_is_given_the_defaults_for_blank[newlines]
+tests/test_probe_pr_gems.py::test_a_new_gem_keeps_its_instructions_or_is_given_the_defaults_for_blank[its own]
+tests/test_probe_pr_gems.py::test_instructions_changed_to_blank_are_stored_blank
+tests/test_probe_pr_gems.py::test_a_gem_keeps_what_the_app_shows_of_it_and_how_it_is_to_be_spoken
+tests/test_probe_pr_gems.py::test_a_patch_may_set_the_picture_and_the_voice_to_null_but_not_the_rest
+tests/test_probe_pr_gems.py::test_the_routes_are_the_ones_a_client_expects
+tests/test_probe_pr_gems.py::test_the_service_hands_out_a_gem_with_its_id_as_text_and_its_version
+tests/test_probe_pr_gems.py::test_the_service_changes_only_what_a_patch_sends
+tests/test_probe_pr_gems.py::test_the_service_deletes_a_gem_and_keeps_it_apart
+tests/test_probe_pr_gems.py::test_a_new_gem_that_breaks_a_rule_is_refused[body0]
+tests/test_probe_pr_gems.py::test_a_new_gem_that_breaks_a_rule_is_refused[body1]
+tests/test_probe_pr_gems.py::test_a_new_gem_that_breaks_a_rule_is_refused[body2]
+tests/test_probe_pr_gems.py::test_a_new_gem_that_breaks_a_rule_is_refused[body3]
+tests/test_probe_pr_gems.py::test_a_new_gem_that_breaks_a_rule_is_refused[body4]
+tests/test_probe_pr_gems.py::test_a_patch_cannot_set_a_field_other_than_the_model_to_null[name]
+tests/test_probe_pr_gems.py::test_a_patch_cannot_set_a_field_other_than_the_model_to_null[instructions]
+tests/test_probe_pr_gems.py::test_a_patch_cannot_set_a_field_other_than_the_model_to_null[speaks_first]
+tests/test_probe_pr_gems.py::test_a_patch_cannot_set_a_field_other_than_the_model_to_null[tools]
+tests/test_probe_pr_gems.py::test_a_patch_cannot_give_a_tool_there_is_not
+tests/test_probe_pr_gems.py::test_a_patch_keeps_only_the_fields_sent_and_a_null_model
+tests/test_probe_pr_gems_transfer.py::test_a_round_trip_gives_identical_documents
+tests/test_probe_pr_gems_transfer.py::test_a_gem_brings_its_workers_and_their_logs
+tests/test_probe_pr_gems_transfer.py::test_no_ids_exports_every_gem_with_its_workers
+tests/test_probe_pr_gems_transfer.py::test_a_deleted_gem_is_exported_with_its_workers_and_imported_as_deleted
+tests/test_probe_pr_gems_transfer.py::test_a_worker_a_missing_id_and_a_bad_id_are_refused
+tests/test_probe_pr_gems_transfer.py::test_an_id_in_the_database_already_refuses_the_whole_import
+tests/test_probe_pr_gems_transfer.py::test_a_dry_run_writes_nothing
+tests/test_probe_pr_gems_transfer.py::test_a_write_that_fails_part_way_is_taken_out_again[7]
+tests/test_probe_pr_gems_transfer.py::test_a_write_that_fails_part_way_is_taken_out_again[16]
+tests/test_probe_pr_gems_transfer.py::test_an_import_interrupted_part_way_is_taken_out_again_and_can_be_run_again
+tests/test_probe_pr_gems_transfer.py::test_an_import_that_cannot_be_taken_out_says_what_is_left
+tests/test_probe_pr_gems_transfer.py::test_a_file_that_is_not_an_export_is_refused
+tests/test_probe_stress.py::test_patch_may_keep_or_recase_its_own_name_and_a_case_change_is_stored
+tests/test_probe_stress.py::test_a_workers_name_is_not_a_gems_name_in_either_direction
+tests/test_probe_stress.py::test_a_worker_in_the_file_may_have_the_name_of_a_gem_in_the_database
+tests/test_probe_stress.py::test_an_id_already_in_the_database_is_still_refused_whatever_its_name

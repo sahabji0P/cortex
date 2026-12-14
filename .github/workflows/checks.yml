@@ -1,0 +1,23 @@
+name: checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --all-extras
+      - run: uv run ruff check app tests scripts
+      - run: uv run ruff format --check app tests scripts
+      - run: uv run pyright
+      - run: uv run pytest -q
+      - name: every commit says a contract change, and passes by itself
+        if: github.event_name == 'pull_request'
+        run: python scripts/check_commits.py --each-passes origin/${{ github.base_ref }} HEAD

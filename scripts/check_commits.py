@@ -1,0 +1,60 @@
+"""Check the commits of a branch: `python scripts/check_commits.py BASE [HEAD]`.
+
+- A commit that changes the contract (`tests/contract.json`) says "Contract change:".
+- With `--each-passes`, every commit passes `ruff check` and `pytest` by itself.
+
+It uses only git and the standard library, so CI can run it before anything is installed.
+"""
+
+import subprocess
+import sys
+
+_CONTRACT = "tests/contract.json"
+
+
+def _git(*args: str) -> str:
+    return subprocess.run(["git", *args], check=True, capture_output=True, text=True).stdout
+
+
+def main(argv: list[str]) -> int:
+    each_passes = "--each-passes" in argv
+    refs = [arg for arg in argv if not arg.startswith("--")]
+    if not 1 <= len(refs) <= 2:
+        print(__doc__)
+        return 2
+    base, head = refs[0], refs[1] if len(refs) == 2 else "HEAD"
+    commits = _git("rev-list", "--reverse", "--no-merges", f"{base}..{head}").split()
+    wrong: list[str] = []
+    for commit in commits:
+        title = _git("log", "-1", "--format=%h %s", commit).strip()
+        # Only a change: the commit that first writes the file pins what was already there.
+        changed = _git(
+            "diff-tree", "--no-commit-id", "--name-only", "-r", "--diff-filter=M", commit
+        )
+        message = _git("log", "-1", "--format=%B", commit)
+        if _CONTRACT in changed.split() and "Contract change:" not in message:
+            wrong.append(f"{title}: changes the contract but does not say 'Contract change:'")
+    if each_passes and commits:
+        start = _git("rev-parse", "--abbrev-ref", "HEAD").strip()
+        start = _git("rev-parse", "HEAD").strip() if start == "HEAD" else start
+        try:
+            for commit in commits:
+                _git("checkout", "-q", commit)
+                for check in (["ruff", "check", "app", "tests"], ["pytest", "-q", "-x"]):
+                    run = subprocess.run(
+                        ["uv", "run", "--no-sync", *check], capture_output=True, check=False
+                    )
+                    if run.returncode:
+                        title = _git("log", "-1", "--format=%h %s", commit).strip()
+                        wrong.append(f"{title}: `{' '.join(check)}` fails")
+                        break
+        finally:
+            _git("checkout", "-q", start)
+    for line in wrong:
+        print(line)
+    print(f"{len(commits)} commits checked, {len(wrong)} wrong")
+    return 1 if wrong else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

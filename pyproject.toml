@@ -72,5 +72,7 @@ reportUnknownMemberType = "none"
 reportUnknownVariableType = "none"
 
 [tool.pytest.ini_options]
+# evals/ holds probe tests for other trees: they are run by its harness, not here.
+testpaths = ["tests"]
 asyncio_mode = "auto"
 pythonpath = ["."]
