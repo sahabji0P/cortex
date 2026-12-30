@@ -152,6 +152,7 @@ from app.entities.conversation_store import (
     RESET,
     ConversationStoreClass,
     LogEntry,
+    LogKind,
     remembered,
     stamp,
 )
@@ -337,7 +338,7 @@ class LogEntityClass:
         return Recording(self, gem_id, mode)
 
     def note(
-        self, gem_id: ObjectId, kind: str, turn: int | None, data: dict[str, Any]
+        self, gem_id: ObjectId, kind: LogKind, turn: int | None, data: dict[str, Any]
     ) -> int | None:
         """Write down one thing that happened, and return its number. It never raises, and
         never waits.
@@ -757,7 +758,7 @@ class Recording:
         """A compaction `by` someone begins: write that down. Its number is its id."""
         return CompactionRecord(self, self.note("compaction.started", None, {"by": by}))
 
-    def note(self, kind: str, turn: int | None, data: dict[str, Any]) -> int | None:
+    def note(self, kind: LogKind, turn: int | None, data: dict[str, Any]) -> int | None:
         """Write down one thing that happened, and return its number, if it has one."""
         if self._log is not None and self._gem_id is not None:
             return self._log.note(self._gem_id, kind, turn, data)

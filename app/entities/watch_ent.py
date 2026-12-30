@@ -31,6 +31,7 @@ from app.config import settings
 from app.core.errors import AppError, InvalidError, NotFoundError
 from app.core.times import UtcDatetime
 from app.core.webhooks import WHSEC_PREFIX, standard_webhook_id, whsec, whsec_key
+from app.entities.conversation_store import LogKind
 from app.entities.gem_ent import GemEntityClass
 from app.entities.gem_event import (
     EVENT_TEXT_LIMIT,
@@ -880,7 +881,7 @@ class WatchEntityClass:
         document = watch.model_dump(by_alias=True, include=set(fields))
         return await self._docdb.update(Watch, {"id": watch.id}, document) > 0
 
-    async def _note(self, gem_id: ObjectId, kind: str, data: dict[str, Any]) -> None:
+    async def _note(self, gem_id: ObjectId, kind: LogKind, data: dict[str, Any]) -> None:
         """Write down in the gem's log that something happened. It never raises."""
         try:
             await self._log.open(gem_id)

@@ -1,0 +1,1918 @@
+{
+ "bodies": {
+  "Account": {
+   "properties": {
+    "active": {
+     "type": "boolean"
+    },
+    "email": {
+     "type": "string"
+    },
+    "plan": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "problem": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    }
+   },
+   "required": [
+    "email",
+    "plan",
+    "active",
+    "problem"
+   ],
+   "type": "object"
+  },
+  "Chat": {
+   "properties": {
+    "messages": {
+     "items": {
+      "$ref": "#/components/schemas/ChatMessage"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "messages"
+   ],
+   "type": "object"
+  },
+  "ChatMessage": {
+   "properties": {
+    "at": {
+     "format": "date-time",
+     "type": "string"
+    },
+    "role": {
+     "enum": [
+      "user",
+      "boss",
+      "gem",
+      "tool",
+      "event"
+     ],
+     "type": "string"
+    },
+    "text": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "role",
+    "text",
+    "at"
+   ],
+   "type": "object"
+  },
+  "Compacted": {
+   "properties": {
+    "summary": {
+     "type": "string"
+    },
+    "through": {
+     "type": "integer"
+    }
+   },
+   "required": [
+    "summary",
+    "through"
+   ],
+   "type": "object"
+  },
+  "Connection": {
+   "properties": {
+    "checked_at": {
+     "format": "date-time",
+     "type": "string"
+    },
+    "created_at": {
+     "format": "date-time",
+     "type": "string"
+    },
+    "deferred": {
+     "type": "boolean"
+    },
+    "enabled": {
+     "type": "boolean"
+    },
+    "events": {
+     "items": {
+      "$ref": "#/components/schemas/Event"
+     },
+     "type": "array"
+    },
+    "gems": {
+     "anyOf": [
+      {
+       "const": "all",
+       "type": "string"
+      },
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      }
+     ]
+    },
+    "headers": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "icons": {
+     "items": {
+      "$ref": "#/components/schemas/Icon"
+     },
+     "type": "array"
+    },
+    "id": {
+     "type": "string"
+    },
+    "key": {
+     "type": "string"
+    },
+    "name": {
+     "type": "string"
+    },
+    "sign_in": {
+     "anyOf": [
+      {
+       "$ref": "#/components/schemas/app__routers__connections__models__ConnectionsModels__V1__Output__SignIn"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "tools": {
+     "items": {
+      "$ref": "#/components/schemas/Tool"
+     },
+     "type": "array"
+    },
+    "tools_left_out": {
+     "type": "integer"
+    },
+    "updated_at": {
+     "format": "date-time",
+     "type": "string"
+    },
+    "url": {
+     "type": "string"
+    },
+    "website_url": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    }
+   },
+   "required": [
+    "id",
+    "key",
+    "name",
+    "url",
+    "headers",
+    "enabled",
+    "deferred",
+    "gems",
+    "tools",
+    "tools_left_out",
+    "events",
+    "icons",
+    "website_url",
+    "sign_in",
+    "checked_at",
+    "created_at",
+    "updated_at"
+   ],
+   "type": "object"
+  },
+  "ConnectionHeaders": {
+   "additionalProperties": {
+    "type": "string"
+   },
+   "type": "object"
+  },
+  "ConnectionName": {
+   "type": "string"
+  },
+  "ConnectionUrl": {
+   "type": "string"
+  },
+  "Context": {
+   "properties": {
+    "cache_until": {
+     "anyOf": [
+      {
+       "format": "date-time",
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "compact_cost_usd": {
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "compact_from": {
+     "anyOf": [
+      {
+       "format": "date-time",
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "keep_cost_usd": {
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "tokens": {
+     "type": "integer"
+    }
+   },
+   "required": [
+    "tokens",
+    "cache_until",
+    "compact_from",
+    "keep_cost_usd",
+    "compact_cost_usd"
+   ],
+   "type": "object"
+  },
+  "CreateConnection": {
+   "properties": {
+    "deferred": {
+     "default": true,
+     "type": "boolean"
+    },
+    "enabled": {
+     "default": true,
+     "type": "boolean"
+    },
+    "gems": {
+     "$ref": "#/components/schemas/GemScope"
+    },
+    "headers": {
+     "$ref": "#/components/schemas/ConnectionHeaders"
+    },
+    "name": {
+     "$ref": "#/components/schemas/ConnectionName"
+    },
+    "url": {
+     "$ref": "#/components/schemas/ConnectionUrl"
+    }
+   },
+   "required": [
+    "name",
+    "url"
+   ],
+   "type": "object"
+  },
+  "CreateGem": {
+   "properties": {
+    "image": {
+     "anyOf": [
+      {
+       "$ref": "#/components/schemas/GemImage"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "instructions": {
+     "$ref": "#/components/schemas/GemInstructionsToSave",
+     "default": ""
+    },
+    "model": {
+     "anyOf": [
+      {
+       "$ref": "#/components/schemas/GemModelName"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "name": {
+     "$ref": "#/components/schemas/GemName"
+    },
+    "speaks_first": {
+     "default": false,
+     "type": "boolean"
+    },
+    "speech_speed": {
+     "$ref": "#/components/schemas/GemSpeechSpeed",
+     "default": 1.0
+    },
+    "tools": {
+     "$ref": "#/components/schemas/GemToolsToSave"
+    },
+    "voice": {
+     "anyOf": [
+      {
+       "$ref": "#/components/schemas/GemVoice"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    }
+   },
+   "required": [
+    "name"
+   ],
+   "type": "object"
+  },
+  "Darbar": {
+   "properties": {
+    "is_default": {
+     "type": "boolean"
+    },
+    "text": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "text",
+    "is_default"
+   ],
+   "type": "object"
+  },
+  "DarbarText": {
+   "maxLength": 4000,
+   "type": "string"
+  },
+  "Event": {
+   "properties": {
+    "delivery": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "name": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "name",
+    "description",
+    "delivery"
+   ],
+   "type": "object"
+  },
+  "Gem": {
+   "properties": {
+    "boss": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "created_at": {
+     "format": "date-time",
+     "type": "string"
+    },
+    "deleted_at": {
+     "anyOf": [
+      {
+       "format": "date-time",
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "id": {
+     "type": "string"
+    },
+    "image": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "instructions": {
+     "type": "string"
+    },
+    "model": {
+     "anyOf": [
+      {
+       "$ref": "#/components/schemas/GemModelName"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "name": {
+     "type": "string"
+    },
+    "speaks_first": {
+     "type": "boolean"
+    },
+    "speech_speed": {
+     "type": "number"
+    },
+    "tools": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "updated_at": {
+     "format": "date-time",
+     "type": "string"
+    },
+    "version": {
+     "type": "integer"
+    },
+    "voice": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    }
+   },
+   "required": [
+    "id",
+    "version",
+    "name",
+    "description",
+    "image",
+    "instructions",
+    "model",
+    "speaks_first",
+    "tools",
+    "voice",
+    "speech_speed",
+    "boss",
+    "deleted_at",
+    "created_at",
+    "updated_at"
+   ],
+   "type": "object"
+  },
+  "GemDescription": {
+   "maxLength": 200,
+   "type": "string"
+  },
+  "GemImage": {
+   "maxLength": 500,
+   "minLength": 1,
+   "type": "string"
+  },
+  "GemInstructionsToSave": {
+   "maxLength": 20000,
+   "type": "string"
+  },
+  "GemModelName": {
+   "anyOf": [
+    {
+     "$ref": "#/components/schemas/_OpenAIModelName"
+    },
+    {
+     "$ref": "#/components/schemas/_AnthropicModelName"
+    }
+   ]
+  },
+  "GemName": {
+   "type": "string"
+  },
+  "GemScope": {
+   "anyOf": [
+    {
+     "const": "all",
+     "type": "string"
+    },
+    {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    }
+   ]
+  },
+  "GemSpeechSpeed": {
+   "maximum": 2.0,
+   "minimum": 0.5,
+   "type": "number"
+  },
+  "GemTools": {
+   "items": {
+    "maxLength": 64,
+    "type": "string"
+   },
+   "maxItems": 32,
+   "type": "array"
+  },
+  "GemToolsToSave": {
+   "$ref": "#/components/schemas/GemTools"
+  },
+  "GemVoice": {
+   "maxLength": 100,
+   "minLength": 1,
+   "type": "string"
+  },
+  "HTTPValidationError": {
+   "properties": {
+    "detail": {
+     "items": {
+      "$ref": "#/components/schemas/ValidationError"
+     },
+     "type": "array"
+    }
+   },
+   "type": "object"
+  },
+  "Hook": {
+   "properties": {
+    "address": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "content_type": {
+     "type": "string"
+    },
+    "secret": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "address",
+    "secret",
+    "content_type"
+   ],
+   "type": "object"
+  },
+  "Icon": {
+   "properties": {
+    "mime_type": {
+     "type": "string"
+    },
+    "sizes": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "src": {
+     "type": "string"
+    },
+    "theme": {
+     "anyOf": [
+      {
+       "enum": [
+        "light",
+        "dark"
+       ],
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    }
+   },
+   "required": [
+    "src",
+    "mime_type",
+    "sizes",
+    "theme"
+   ],
+   "type": "object"
+  },
+  "Log": {
+   "properties": {
+    "entries": {
+     "items": {
+      "additionalProperties": true,
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "settings": {
+     "additionalProperties": true,
+     "type": "object"
+    }
+   },
+   "required": [
+    "entries",
+    "settings"
+   ],
+   "type": "object"
+  },
+  "Model": {
+   "properties": {
+    "available": {
+     "type": "boolean"
+    },
+    "default": {
+     "type": "boolean"
+    },
+    "label": {
+     "type": "string"
+    },
+    "listed": {
+     "type": "boolean"
+    },
+    "name": {
+     "$ref": "#/components/schemas/ModelName"
+    },
+    "provider": {
+     "$ref": "#/components/schemas/Provider"
+    }
+   },
+   "required": [
+    "name",
+    "provider",
+    "label",
+    "available",
+    "default",
+    "listed"
+   ],
+   "type": "object"
+  },
+  "ModelName": {
+   "anyOf": [
+    {
+     "$ref": "#/components/schemas/_OpenAIModelName"
+    },
+    {
+     "$ref": "#/components/schemas/_AnthropicModelName"
+    }
+   ]
+  },
+  "OpenAIRoute": {
+   "properties": {
+    "accounts": {
+     "anyOf": [
+      {
+       "items": {
+        "$ref": "#/components/schemas/Account"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "api": {
+     "type": "boolean"
+    },
+    "manageable": {
+     "type": "boolean"
+    },
+    "proxy": {
+     "type": "boolean"
+    },
+    "via": {
+     "$ref": "#/components/schemas/OpenAIVia"
+    }
+   },
+   "required": [
+    "via",
+    "api",
+    "proxy",
+    "manageable",
+    "accounts"
+   ],
+   "type": "object"
+  },
+  "OpenAIVia": {
+   "enum": [
+    "api",
+    "proxy"
+   ],
+   "type": "string"
+  },
+  "Provider": {
+   "enum": [
+    "OpenAI",
+    "Anthropic"
+   ],
+   "type": "string"
+  },
+  "SetDarbar": {
+   "properties": {
+    "text": {
+     "$ref": "#/components/schemas/DarbarText"
+    }
+   },
+   "required": [
+    "text"
+   ],
+   "type": "object"
+  },
+  "SetOpenAIRoute": {
+   "properties": {
+    "via": {
+     "$ref": "#/components/schemas/OpenAIVia"
+    }
+   },
+   "required": [
+    "via"
+   ],
+   "type": "object"
+  },
+  "SignInStart": {
+   "properties": {
+    "url": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "url"
+   ],
+   "type": "object"
+  },
+  "SignInStarted": {
+   "properties": {
+    "state": {
+     "type": "string"
+    },
+    "url": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "url",
+    "state"
+   ],
+   "type": "object"
+  },
+  "Tool": {
+   "properties": {
+    "gems": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "name": {
+     "type": "string"
+    },
+    "offered_as": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "name",
+    "title",
+    "description",
+    "offered_as",
+    "gems"
+   ],
+   "type": "object"
+  },
+  "UpdateConnection": {
+   "properties": {
+    "deferred": {
+     "anyOf": [
+      {
+       "type": "boolean"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "enabled": {
+     "anyOf": [
+      {
+       "type": "boolean"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "gems": {
+     "anyOf": [
+      {
+       "$ref": "#/components/schemas/GemScope"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "headers": {
+     "anyOf": [
+      {
+       "$ref": "#/components/schemas/ConnectionHeaders"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "name": {
+     "anyOf": [
+      {
+       "$ref": "#/components/schemas/ConnectionName"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "tool_gems": {
+     "anyOf": [
+      {
+       "additionalProperties": {
+        "anyOf": [
+         {
+          "items": {
+           "type": "string"
+          },
+          "type": "array"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "type": "object"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "url": {
+     "anyOf": [
+      {
+       "$ref": "#/components/schemas/ConnectionUrl"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    }
+   },
+   "type": "object"
+  },
+  "UpdateGem": {
+   "properties": {
+    "image": {
+     "anyOf": [
+      {
+       "$ref": "#/components/schemas/GemImage"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "instructions": {
+     "anyOf": [
+      {
+       "$ref": "#/components/schemas/GemInstructionsToSave"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "model": {
+     "anyOf": [
+      {
+       "$ref": "#/components/schemas/GemModelName"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "name": {
+     "anyOf": [
+      {
+       "$ref": "#/components/schemas/GemName"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "speaks_first": {
+     "anyOf": [
+      {
+       "type": "boolean"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "speech_speed": {
+     "anyOf": [
+      {
+       "$ref": "#/components/schemas/GemSpeechSpeed"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "tools": {
+     "anyOf": [
+      {
+       "$ref": "#/components/schemas/GemToolsToSave"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "voice": {
+     "anyOf": [
+      {
+       "$ref": "#/components/schemas/GemVoice"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    }
+   },
+   "type": "object"
+  },
+  "ValidationError": {
+   "properties": {
+    "ctx": {
+     "type": "object"
+    },
+    "input": {},
+    "loc": {
+     "items": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "integer"
+       }
+      ]
+     },
+     "type": "array"
+    },
+    "msg": {
+     "type": "string"
+    },
+    "type": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "loc",
+    "msg",
+    "type"
+   ],
+   "type": "object"
+  },
+  "Watch": {
+   "properties": {
+    "about": {
+     "type": "string"
+    },
+    "arguments": {
+     "anyOf": [
+      {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "connection": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "created_at": {
+     "format": "date-time",
+     "type": "string"
+    },
+    "delivery": {
+     "anyOf": [
+      {
+       "$ref": "#/components/schemas/WatchDelivery"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "event": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "events": {
+     "type": "integer"
+    },
+    "every_minutes": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "gem": {
+     "type": "string"
+    },
+    "has_address": {
+     "type": "boolean"
+    },
+    "id": {
+     "type": "string"
+    },
+    "last_event_at": {
+     "anyOf": [
+      {
+       "format": "date-time",
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "last_refused_at": {
+     "anyOf": [
+      {
+       "format": "date-time",
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "next_at": {
+     "anyOf": [
+      {
+       "format": "date-time",
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "reason": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "refused": {
+     "type": "integer"
+    },
+    "signed": {
+     "type": "boolean"
+    },
+    "source": {
+     "$ref": "#/components/schemas/WatchSource"
+    },
+    "state": {
+     "$ref": "#/components/schemas/WatchState"
+    }
+   },
+   "required": [
+    "id",
+    "gem",
+    "about",
+    "source",
+    "delivery",
+    "state",
+    "reason",
+    "connection",
+    "event",
+    "arguments",
+    "every_minutes",
+    "next_at",
+    "has_address",
+    "created_at",
+    "last_event_at",
+    "events",
+    "refused",
+    "last_refused_at",
+    "signed"
+   ],
+   "type": "object"
+  },
+  "WatchDelivery": {
+   "enum": [
+    "push",
+    "webhook",
+    "poll"
+   ],
+   "type": "string"
+  },
+  "WatchSource": {
+   "enum": [
+    "mcp",
+    "webhook",
+    "timer"
+   ],
+   "type": "string"
+  },
+  "WatchState": {
+   "enum": [
+    "active",
+    "failing",
+    "paused"
+   ],
+   "type": "string"
+  },
+  "Worker": {
+   "properties": {
+    "context_tokens": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "created_at": {
+     "format": "date-time",
+     "type": "string"
+    },
+    "ended_at": {
+     "anyOf": [
+      {
+       "format": "date-time",
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "id": {
+     "type": "string"
+    },
+    "last_active_at": {
+     "anyOf": [
+      {
+       "format": "date-time",
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "name": {
+     "type": "string"
+    },
+    "started_at": {
+     "anyOf": [
+      {
+       "format": "date-time",
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "state": {
+     "enum": [
+      "idle",
+      "compacting",
+      "working"
+     ],
+     "type": "string"
+    },
+    "task": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "turns": {
+     "type": "integer"
+    }
+   },
+   "required": [
+    "id",
+    "name",
+    "state",
+    "task",
+    "started_at",
+    "ended_at",
+    "last_active_at",
+    "context_tokens",
+    "turns",
+    "created_at"
+   ],
+   "type": "object"
+  },
+  "_AnthropicModelName": {
+   "enum": [
+    "Haiku 5.5",
+    "Sonnet 5.5",
+    "Opus 5.5"
+   ],
+   "type": "string"
+  },
+  "_OpenAIModelName": {
+   "enum": [
+    "6 Luna",
+    "6.1 Terra",
+    "6.1 Sol"
+   ],
+   "type": "string"
+  },
+  "app__routers__connections__models__ConnectionsModels__V1__Output__SignIn": {
+   "properties": {
+    "expires_at": {
+     "anyOf": [
+      {
+       "format": "date-time",
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "renews": {
+     "type": "boolean"
+    },
+    "state": {
+     "enum": [
+      "signed_in",
+      "sign_in_needed"
+     ],
+     "type": "string"
+    }
+   },
+   "required": [
+    "state",
+    "expires_at",
+    "renews"
+   ],
+   "type": "object"
+  },
+  "app__routers__providers__models__ProvidersModels__V1__Output__SignIn": {
+   "properties": {
+    "email": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "reason": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "status": {
+     "enum": [
+      "wait",
+      "ok",
+      "error"
+     ],
+     "type": "string"
+    }
+   },
+   "required": [
+    "status",
+    "reason",
+    "email"
+   ],
+   "type": "object"
+  }
+ },
+ "frames": {
+  "ChatEvent": {
+   "properties": {
+    "boss": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "gem": {
+     "type": "string"
+    },
+    "text": {
+     "type": "string"
+    },
+    "type": {
+     "enum": [
+      "chat.result",
+      "chat.event",
+      "chat.task",
+      "chat.text",
+      "chat.tool",
+      "chat.done",
+      "chat.cut",
+      "chat.error"
+     ],
+     "type": "string"
+    }
+   },
+   "required": [
+    "type",
+    "gem",
+    "text"
+   ],
+   "type": "object"
+  },
+  "Input.CallPlayback": {
+   "properties": {
+    "delay": {
+     "minimum": 0,
+     "type": "number"
+    },
+    "type": {
+     "const": "call.playback",
+     "type": "string"
+    }
+   },
+   "required": [
+    "type",
+    "delay"
+   ],
+   "type": "object"
+  },
+  "Input.CallStart": {
+   "$defs": {
+    "_TimeZone": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    }
+   },
+   "properties": {
+    "first": {
+     "anyOf": [
+      {
+       "enum": [
+        "user",
+        "assistant"
+       ],
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "gem": {
+     "type": "string"
+    },
+    "time_zone": {
+     "$ref": "#/$defs/_TimeZone",
+     "default": null
+    },
+    "type": {
+     "const": "call.start",
+     "type": "string"
+    }
+   },
+   "required": [
+    "type",
+    "gem"
+   ],
+   "type": "object"
+  },
+  "Input.ChatSend": {
+   "$defs": {
+    "_TimeZone": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    }
+   },
+   "properties": {
+    "gem": {
+     "type": "string"
+    },
+    "text": {
+     "maxLength": 20000,
+     "type": "string"
+    },
+    "time_zone": {
+     "$ref": "#/$defs/_TimeZone",
+     "default": null
+    },
+    "type": {
+     "const": "chat.send",
+     "type": "string"
+    }
+   },
+   "required": [
+    "type",
+    "gem",
+    "text"
+   ],
+   "type": "object"
+  },
+  "Input.Frame": {
+   "properties": {
+    "type": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "type"
+   ],
+   "type": "object"
+  },
+  "Input.LogWatch": {
+   "properties": {
+    "gem": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "type": {
+     "enum": [
+      "log.watch",
+      "log.unwatch"
+     ],
+     "type": "string"
+    }
+   },
+   "required": [
+    "type"
+   ],
+   "type": "object"
+  },
+  "Output.CallEnded": {
+   "properties": {
+    "text": {
+     "default": "",
+     "type": "string"
+    },
+    "type": {
+     "const": "call.ended",
+     "default": "call.ended",
+     "type": "string"
+    }
+   },
+   "type": "object"
+  },
+  "Output.CallEvent": {
+   "properties": {
+    "text": {
+     "default": "",
+     "type": "string"
+    },
+    "type": {
+     "enum": [
+      "call.user.partial",
+      "call.user.final",
+      "call.assistant.done",
+      "call.tool.call",
+      "call.interrupt",
+      "call.error"
+     ],
+     "type": "string"
+    }
+   },
+   "required": [
+    "type"
+   ],
+   "type": "object"
+  },
+  "Output.CallFailed": {
+   "properties": {
+    "text": {
+     "type": "string"
+    },
+    "type": {
+     "const": "call.failed",
+     "default": "call.failed",
+     "type": "string"
+    }
+   },
+   "required": [
+    "text"
+   ],
+   "type": "object"
+  },
+  "Output.CallReady": {
+   "properties": {
+    "type": {
+     "const": "call.ready",
+     "default": "call.ready",
+     "type": "string"
+    }
+   },
+   "type": "object"
+  },
+  "Output.CallRefused": {
+   "properties": {
+    "text": {
+     "type": "string"
+    },
+    "type": {
+     "const": "call.refused",
+     "default": "call.refused",
+     "type": "string"
+    }
+   },
+   "required": [
+    "text"
+   ],
+   "type": "object"
+  },
+  "Output.CallWord": {
+   "properties": {
+    "start": {
+     "type": "integer"
+    },
+    "text": {
+     "type": "string"
+    },
+    "type": {
+     "const": "call.assistant.word",
+     "default": "call.assistant.word",
+     "type": "string"
+    }
+   },
+   "required": [
+    "text",
+    "start"
+   ],
+   "type": "object"
+  },
+  "Output.ConnectionChanged": {
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "type": {
+     "const": "connection.changed",
+     "default": "connection.changed",
+     "type": "string"
+    }
+   },
+   "required": [
+    "id"
+   ],
+   "type": "object"
+  },
+  "Output.ContextChanged": {
+   "properties": {
+    "gem": {
+     "type": "string"
+    },
+    "type": {
+     "const": "context.changed",
+     "default": "context.changed",
+     "type": "string"
+    }
+   },
+   "required": [
+    "gem"
+   ],
+   "type": "object"
+  },
+  "Output.Error": {
+   "properties": {
+    "answers": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "gem": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "text": {
+     "type": "string"
+    },
+    "type": {
+     "const": "error",
+     "default": "error",
+     "type": "string"
+    }
+   },
+   "required": [
+    "text"
+   ],
+   "type": "object"
+  },
+  "Output.LogEntry": {
+   "properties": {
+    "entry": {
+     "additionalProperties": true,
+     "type": "object"
+    },
+    "gem": {
+     "type": "string"
+    },
+    "type": {
+     "const": "log.entry",
+     "default": "log.entry",
+     "type": "string"
+    }
+   },
+   "required": [
+    "gem",
+    "entry"
+   ],
+   "type": "object"
+  },
+  "Output.Ready": {
+   "properties": {
+    "type": {
+     "const": "link.ready",
+     "default": "link.ready",
+     "type": "string"
+    },
+    "version": {
+     "const": 10,
+     "default": 10,
+     "type": "integer"
+    }
+   },
+   "type": "object"
+  },
+  "Output.WatchChanged": {
+   "properties": {
+    "gem": {
+     "type": "string"
+    },
+    "type": {
+     "const": "watch.changed",
+     "default": "watch.changed",
+     "type": "string"
+    },
+    "watch": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "gem",
+    "watch"
+   ],
+   "type": "object"
+  },
+  "Output.WorkerChanged": {
+   "properties": {
+    "gem": {
+     "type": "string"
+    },
+    "type": {
+     "const": "worker.changed",
+     "default": "worker.changed",
+     "type": "string"
+    },
+    "worker": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "gem",
+    "worker"
+   ],
+   "type": "object"
+  },
+  "VoiceEvent": {
+   "properties": {
+    "start": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "text": {
+     "default": "",
+     "type": "string"
+    },
+    "type": {
+     "enum": [
+      "user.partial",
+      "user.final",
+      "assistant.word",
+      "assistant.done",
+      "tool.call",
+      "interrupt",
+      "error"
+     ],
+     "type": "string"
+    }
+   },
+   "required": [
+    "type"
+   ],
+   "type": "object"
+  }
+ },
+ "log_kinds": [
+  "cache.cold",
+  "call.closed",
+  "call.opened",
+  "compaction.ended",
+  "compaction.started",
+  "context.compacted",
+  "event.came",
+  "event.received",
+  "gem.reset",
+  "gem.said",
+  "note.written",
+  "request.done",
+  "request.sent",
+  "search.ran",
+  "settings.changed",
+  "tool.backgrounded",
+  "tool.called",
+  "tool.done",
+  "tool.result",
+  "tool.started",
+  "turn.closed",
+  "turn.opened",
+  "user.said",
+  "watch.added",
+  "watch.removed",
+  "worker.sent"
+ ],
+ "routes": [
+  "DELETE /v1/connections/{connection_id}",
+  "DELETE /v1/darbar",
+  "DELETE /v1/gems/{gem_id}",
+  "DELETE /v1/gems/{gem_id}/watches/{watch_id}",
+  "GET /v1/connections",
+  "GET /v1/connections/sign-in/callback",
+  "GET /v1/connections/{connection_id}",
+  "GET /v1/connections/{connection_id}/sign-in/start",
+  "GET /v1/darbar",
+  "GET /v1/gems",
+  "GET /v1/gems/deleted",
+  "GET /v1/gems/{gem_id}",
+  "GET /v1/gems/{gem_id}/chat",
+  "GET /v1/gems/{gem_id}/context",
+  "GET /v1/gems/{gem_id}/log",
+  "GET /v1/gems/{gem_id}/log/{seq}",
+  "GET /v1/gems/{gem_id}/log/{seq}/sent",
+  "GET /v1/gems/{gem_id}/watches",
+  "GET /v1/gems/{gem_id}/watches/{watch_id}/hook",
+  "GET /v1/gems/{gem_id}/workers",
+  "GET /v1/providers/openai",
+  "GET /v1/providers/openai/sign-in/{state}",
+  "GET /v1/voice/models",
+  "PATCH /v1/connections/{connection_id}",
+  "PATCH /v1/gems/{gem_id}",
+  "POST /v1/connections",
+  "POST /v1/connections/{connection_id}/refresh",
+  "POST /v1/connections/{connection_id}/sign-in",
+  "POST /v1/gems",
+  "POST /v1/gems/{gem_id}/compact",
+  "POST /v1/gems/{gem_id}/reset",
+  "POST /v1/hooks/{token}",
+  "POST /v1/providers/openai/sign-in",
+  "PUT /v1/darbar",
+  "PUT /v1/providers/openai",
+  "WS /v1/link"
+ ]
+}
