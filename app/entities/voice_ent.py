@@ -77,8 +77,8 @@ __all__ = ["VoiceConversation", "VoiceEntityClass", "VoiceEvent", "VoiceLine"]
 # user has called, if there is one. The model's own words never open a call: its
 # opening line is an answer to this.
 _GREETING_NOTE = (
-    "The call has just connected and the user has not said anything yet. Greet them in "
-    "one short sentence and ask what you can do for them."
+    "The call has just connected and the user has not said anything yet. "
+    "It's your turn to speak."
 )
 
 # Added to the history when a turn with no words in it cut off a reply that was being
@@ -663,7 +663,7 @@ class VoiceEntityClass:
         """Connect speech recognition for a call with `gem`, before its conversation opens.
 
         The call answers with the gem's model, or the configured one if it names none.
-        With `speaks_first` the gem greets the user as soon as the conversation opens, or
+        With `speaks_first` the gem speaks as soon as the conversation opens, or
         waits for the user to speak; left out, the gem's config says which. Raises
         `LookupError` if the model's provider has no key: said now, not as a failed
         reply after the user has spoken. The caller owns the line: it opens the
