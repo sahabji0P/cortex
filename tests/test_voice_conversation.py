@@ -758,9 +758,9 @@ async def test_a_call_s_history_opens_with_the_line_that_says_a_call_has_started
     await f.conversation.close()
 
 
-async def test_asked_to_speak_first_the_assistant_greets_before_the_user_says_anything() -> None:
+async def test_asked_to_speak_first_the_assistant_speaks_before_the_user_says_anything() -> None:
     llm = _LLM(
-        [_delta("Hi, "), _delta("how can I help?"), _completed(_message("Hi, how can I help?"))],
+        [_delta("Ready for "), _delta("round two?"), _completed(_message("Ready for round two?"))],
         [_delta("Paris."), _completed(_message("Paris."))],
     )
     f = _conversation(llm, speaks_first=True)
@@ -770,8 +770,8 @@ async def test_asked_to_speak_first_the_assistant_greets_before_the_user_says_an
     # The greeting answers a note of ours: the model's own words never open the history.
     assert _shape(_after_the_call_start(llm.requests[0])) == ["developer"]
     assert "has not said anything yet" in _after_the_call_start(llm.requests[0])[0]["content"]
-    assert outputs[-1].text == "Hi, how can I help?"
-    assert _audio_seconds(outputs) == 5
+    assert outputs[-1].text == "Ready for round two?"
+    assert _audio_seconds(outputs) == 4
     assert "user.final" not in _types(outputs)
 
     # The conversation then goes on as any other.
@@ -780,7 +780,7 @@ async def test_asked_to_speak_first_the_assistant_greets_before_the_user_says_an
     await _read_until(f.conversation, "assistant.done")
     sent = _after_the_call_start(llm.requests[1])
     assert _shape(sent) == ["developer", "assistant", "user"]
-    assert sent[1]["content"] == "Hi, how can I help?"
+    assert sent[1]["content"] == "Ready for round two?"
     await f.conversation.close()
 
 

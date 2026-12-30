@@ -282,7 +282,7 @@ class GemConfig(BaseModel):
     # How much it is asked to think. None means the model's own least, as every gem did
     # before it could be set.
     thinking: GemThinking | None = None
-    # Whether the gem greets the user when a call connects.
+    # Whether the gem speaks first when a call connects.
     speaks_first: bool = False
     # The tools this gem may use, by name.
     tools: GemTools = Field(default_factory=lambda: list(DEFAULT_GEM_TOOLS))

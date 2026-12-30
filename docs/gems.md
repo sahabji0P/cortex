@@ -18,7 +18,7 @@ it. It is in [`app/entities/gem_ent.py`](../app/entities/gem_ent.py).
 | `instructions` | plain text saying who the gem is and how it behaves. A gem made with none, or blank ones, is given the default instructions: how to talk in a call and how to write. After that they are stored as they are sent, so blank means the user removed them. At most 20,000 characters |
 | `model` | a `name` from `GET /v1/voice/models`, or null for the configured default (`VOICE_MODEL`). A stored name that is no longer offered is read as null |
 | `thinking` | how much the gem asks its model to think: `low`, `medium`, `high` or `max`, or null for none, which is what the model does without a setting (each model's least, and a little more while a search has no result yet). Each model maps it onto what it offers, never below its own least ([Models](models.md#thinking-levels)). A stored level this code does not know is read as null |
-| `speaks_first` | whether the gem greets the user when a call connects. Default false |
+| `speaks_first` | whether the gem speaks first when a call connects. Default false |
 | `tools` | the names of the built-in tools it may use, no name twice. Default `["web_search"]`, the only one there is today. Any other name is refused when a gem is made or changed. A connection's tools are not named here: who may use them is said on the connection (see [Connections](connections.md#who-may-use-what)) |
 | `voice` | the voice its replies are spoken in, as the app names it. Null for none chosen; at most 100 characters. Kept, but a call does not use it yet |
 | `speech_speed` | how fast it is spoken, 0.5 to 2.0. Default 1.0. Kept, but a call does not use it yet |
