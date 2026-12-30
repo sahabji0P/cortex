@@ -750,7 +750,7 @@ async def test_a_call_s_history_opens_with_the_line_that_says_a_call_has_started
         {
             "role": "developer",
             "content": "The call has just connected and the user has not said anything yet. "
-            "Greet them in one short sentence and ask what you can do for them.",
+            "It's your turn to speak.",
         }
         if speaks_first
         else {"role": "user", "content": "hello"}
