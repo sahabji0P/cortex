@@ -6,6 +6,7 @@ from app.adapters.cartesia_tts_adp import CartesiaTTSAdapterClass
 from app.adapters.cliproxy_adp import CLIProxyAdapterClass
 from app.adapters.docdb_adp import DocDBAdapterClass
 from app.adapters.mcp_adp import McpAdapterClass
+from app.adapters.mcp_gateway_adp import McpGatewayAdapterClass
 from app.adapters.openai_adp import OpenAIAdapterClass
 from app.adapters.parallel_adp import ParallelAdapterClass
 from app.adapters.subq_adp import SubQAdapterClass
@@ -23,6 +24,7 @@ class AdapterRegistry:
         self.CartesiaTTS = CartesiaTTSAdapterClass()
         self.Parallel = ParallelAdapterClass()
         self.Mcp = McpAdapterClass()
+        self.McpGateway = McpGatewayAdapterClass()
         self.CLIProxy = CLIProxyAdapterClass()
         await asyncio.gather(
             self.DocDB.initialize(),
@@ -34,6 +36,7 @@ class AdapterRegistry:
             self.CartesiaTTS.initialize(),
             self.Parallel.initialize(),
             self.Mcp.initialize(),
+            self.McpGateway.initialize(),
             self.CLIProxy.initialize(),
         )
 
@@ -48,6 +51,7 @@ class AdapterRegistry:
             self.CartesiaTTS.close(),
             self.Parallel.close(),
             self.Mcp.close(),
+            self.McpGateway.close(),
             self.CLIProxy.close(),
         )
 

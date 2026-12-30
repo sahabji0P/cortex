@@ -2,6 +2,7 @@ from fastapi import APIRouter
 
 from app.routers.connections.controller import router as connections_router
 from app.routers.darbar.controller import router as darbar_router
+from app.routers.gateway.controller import router as gateway_router
 from app.routers.gems.controller import router as gems_router
 from app.routers.hooks.controller import router as hooks_router
 from app.routers.link.controller import router as link_router
@@ -17,6 +18,7 @@ V1: tuple[APIRouter, ...] = (
     watches_router,
     darbar_router,
     connections_router,
+    gateway_router,
     providers_router,
     hooks_router,
     link_router,

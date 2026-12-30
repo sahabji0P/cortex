@@ -17,6 +17,7 @@ import pytest
 from bson import ObjectId
 
 from app.adapters.mcp_adp import McpAdapterClass, McpAuthServer, McpFailure
+from app.entities.agent_ent import AgentEntityClass
 from app.entities.connection_ent import Connection, ConnectionEntityClass, ConnectionEvent
 from app.entities.conversation_store import ConversationStoreClass
 from app.entities.gem_ent import GemConfig, GemEntityClass
@@ -58,7 +59,9 @@ async def _setup(server: EventsServer) -> AsyncGenerator[_Setup]:
             docdb=docdb,
             served=served,
             mcp=mcp,
-            connections=ConnectionEntityClass(docdb=adapter, mcp=mcp, gems=gems),
+            connections=ConnectionEntityClass(
+                docdb=adapter, mcp=mcp, gems=gems, agents=AgentEntityClass(docdb=adapter)
+            ),
             one=await gems.create(name="Gem One", model="6 Luna"),
             two=await gems.create(name="Gem Two", model="6 Luna"),
         )
