@@ -411,8 +411,7 @@ async def test_a_call_in_which_nothing_was_said_leaves_the_lines_that_opened_it(
 
     # A line of ours is final when it is written: the call happened, and it is stored.
     stored = await world.stored()
-    assert stored[:2] == [_CALLED, TIME_LINE]
-    assert len(stored) == (2 if how == "silence" else 3)
+    assert stored == [_CALLED, TIME_LINE]
     assert world.conversations._kept == {}
     # So whatever the call sent the model is what the next request starts with.
     sent_in_the_call = [request["input"] for request in world.llm.requests]
@@ -647,6 +646,32 @@ async def test_a_call_straight_after_a_call_opens_with_its_own_line() -> None:
         _user("it's me again"),
         _gem_said("Hello again."),
     ]
+
+
+async def test_speaking_first_on_a_second_call_keeps_the_first_call_intact() -> None:
+    world = await _world(
+        _spoken("Hi, how can I help?"),
+        _spoken("Understood."),
+        _spoken("Back to the trip?"),
+        speaks_first=True,
+    )
+    call, f, keeping = await world.call()
+    await _read_until(f.conversation, "assistant.done")
+    f.clock.advance(60)
+    await _said_and_heard(f, "Skip the usual greeting next time.")
+    await _hang_up(call, keeping)
+    first = await world.stored()
+
+    call, f, keeping = await world.call()
+    await _read_until(f.conversation, "assistant.done")
+    await _hang_up(call, keeping)
+
+    assert first[-3:] == [
+        _gem_said("Hi, how can I help?"),
+        _user("Skip the usual greeting next time."),
+        _gem_said("Understood."),
+    ]
+    assert world.llm.requests[-1]["input"] == [*first, _CALLED, TIME_LINE]
 
 
 # ---- one writer at a time

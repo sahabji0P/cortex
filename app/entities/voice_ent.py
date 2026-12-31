@@ -73,14 +73,6 @@ from app.entities.worker_roster import RosterNote
 
 __all__ = ["VoiceConversation", "VoiceEntityClass", "VoiceEvent", "VoiceLine"]
 
-# Opens a call in which the assistant is to speak first, after the line that says the
-# user has called, if there is one. The model's own words never open a call: its
-# opening line is an answer to this.
-_GREETING_NOTE = (
-    "The call has just connected and the user has not said anything yet. "
-    "It's your turn to speak."
-)
-
 # Added to the history when a turn with no words in it cut off a reply that was being
 # heard. It records what happened and no more: what to do about it is in the
 # instructions. Something has to stand there, because the history would otherwise end
@@ -270,9 +262,7 @@ class VoiceConversation:
             self._add(time_line(time_told.zone))
         self._listening = asyncio.create_task(self._listen())
         if speaks_first:
-            # Otherwise nothing is said until the user has spoken.
             turn = self._record.turn("gem")
-            self._add(*of_turn([line(_GREETING_NOTE, "greeting")], turn.number))
             self._unstarted = turn
             self._producing = asyncio.create_task(self._respond(turn))
         # A result that came in before the call opened is told in it.

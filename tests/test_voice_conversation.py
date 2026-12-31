@@ -736,7 +736,7 @@ async def test_a_call_s_history_opens_with_the_line_that_says_a_call_has_started
     speaks_first: bool,
 ) -> None:
     # The gem is told the same instructions in a call as in writing: this line is what
-    # says the conversation is spoken. A greeting note, if any, follows it.
+    # says the conversation is spoken.
     llm = _LLM([_delta("Hi."), _completed(_message("Hi."))])
     f = _conversation(llm, speaks_first=speaks_first)
 
@@ -744,16 +744,8 @@ async def test_a_call_s_history_opens_with_the_line_that_says_a_call_has_started
         f.stt.say("hello")
     await _read_until(f.conversation, "assistant.done")
 
-    [first, second] = llm.requests[0]["input"]
-    assert first == _CALL_STARTED
-    assert second == (
-        {
-            "role": "developer",
-            "content": "The call has just connected and the user has not said anything yet. "
-            "It's your turn to speak.",
-        }
-        if speaks_first
-        else {"role": "user", "content": "hello"}
+    assert _after_the_call_start(llm.requests[0]) == (
+        [] if speaks_first else [{"role": "user", "content": "hello"}]
     )
     await f.conversation.close()
 
@@ -767,9 +759,6 @@ async def test_asked_to_speak_first_the_assistant_speaks_before_the_user_says_an
 
     outputs = await _read_until(f.conversation, "assistant.done")
 
-    # The greeting answers a note of ours: the model's own words never open the history.
-    assert _shape(_after_the_call_start(llm.requests[0])) == ["developer"]
-    assert "has not said anything yet" in _after_the_call_start(llm.requests[0])[0]["content"]
     assert outputs[-1].text == "Ready for round two?"
     assert _audio_seconds(outputs) == 4
     assert "user.final" not in _types(outputs)
@@ -779,8 +768,8 @@ async def test_asked_to_speak_first_the_assistant_speaks_before_the_user_says_an
     f.stt.say("capital of France?")
     await _read_until(f.conversation, "assistant.done")
     sent = _after_the_call_start(llm.requests[1])
-    assert _shape(sent) == ["developer", "assistant", "user"]
-    assert sent[1]["content"] == "Ready for round two?"
+    assert _shape(sent) == ["assistant", "user"]
+    assert sent[0]["content"] == "Ready for round two?"
     await f.conversation.close()
 
 
@@ -798,8 +787,8 @@ async def test_a_greeting_the_user_talks_over_keeps_only_the_words_they_heard() 
 
     assert _event(outputs, "interrupt").text == "Hi, how…"
     sent = _after_the_call_start(llm.requests[1])
-    assert _shape(sent) == ["developer", "assistant", "user"]
-    assert sent[1]["content"] == "Hi, how…"
+    assert _shape(sent) == ["assistant", "user"]
+    assert sent[0]["content"] == "Hi, how…"
     await f.conversation.close()
 
 
@@ -816,7 +805,7 @@ async def test_a_greeting_cut_off_before_a_word_of_it_was_heard_leaves_no_trace(
     outputs = await _read_until(f.conversation, "assistant.done")
 
     assert outputs[-1].text == "Paris."
-    assert _shape(_after_the_call_start(llm.requests[1])) == ["developer", "user"]
+    assert _shape(_after_the_call_start(llm.requests[1])) == ["user"]
     await f.conversation.close()
 
 
@@ -834,9 +823,9 @@ async def test_a_greeting_cut_off_by_a_noise_is_picked_up_again() -> None:
 
     assert outputs[-1].text == "can I help?"
     sent = _after_the_call_start(llm.requests[1])
-    assert _shape(sent) == ["developer", "assistant", "developer"]
-    assert sent[1]["content"] == "Hi, how…"
-    assert "no words" in sent[2]["content"]
+    assert _shape(sent) == ["assistant", "developer"]
+    assert sent[0]["content"] == "Hi, how…"
+    assert "no words" in sent[1]["content"]
     await f.conversation.close()
 
 
