@@ -457,9 +457,8 @@ async def test_a_call_is_written_down_from_its_opening_to_its_close() -> None:
         # The line that opens the call, and the one that gives the time.
         "note.written",
         "note.written",
-        # The gem speaks first: a line of ours asks it to.
+        # The gem speaks first using the history as it stands.
         "turn.opened",
-        "note.written",
         "request.sent",
         "request.done",
         # The greeting is settled when the user next speaks, and their turn opens.
@@ -477,10 +476,9 @@ async def test_a_call_is_written_down_from_its_opening_to_its_close() -> None:
     assert [note["source"] for note in _shown(log, "note.written")] == [
         "call-line",
         "time-line",
-        "greeting",
     ]
-    # The lines that open the call belong to no turn. The greeting's line does.
-    assert [note["turn"] for note in _shown(log, "note.written")] == [None, None, 1]
+    # Both lines belong to the call, before the first turn.
+    assert [note["turn"] for note in _shown(log, "note.written")] == [None, None]
     assert _shown(log, "note.written")[1]["item"] == TIME_LINE
     opened = _shown(log, "turn.opened")
     assert [(turn["by"], turn["mode"]) for turn in opened] == [("gem", "call"), ("user", "call")]
@@ -489,12 +487,11 @@ async def test_a_call_is_written_down_from_its_opening_to_its_close() -> None:
     assert [(e["kind"], e["source"], e["mode"]) for e in log if e["kind"] in REMEMBERED] == [
         ("note.written", "call-line", "call"),
         ("note.written", "time-line", "call"),
-        ("note.written", "greeting", "call"),
         ("gem.said", "gem", "call"),
         ("user.said", "user", "call"),
         ("gem.said", "gem", "call"),
     ]
-    assert [sent["count"] for sent in _shown(log, "request.sent")] == [3, 5]
+    assert [sent["count"] for sent in _shown(log, "request.sent")] == [2, 4]
     await _sent_is_what_the_model_was_given(world.conversations, world.gem.id, world.llm.requests)
 
 
@@ -663,18 +660,15 @@ async def test_a_call_closed_as_it_opens_leaves_no_turn_open_in_the_log() -> Non
         "note.written",
         "note.written",
         "turn.opened",
-        "note.written",
         "turn.closed",
         "call.closed",
     ]
     (closed,) = _shown(log, "turn.closed")
     assert (closed["turn"], closed["outcome"]) == (1, "cut")
-    # Nothing was said. What is remembered is our three lines: the call, the time, and
-    # the greeting that was asked for.
+    # Nothing was said. Only the call and time lines remain.
     assert [e["source"] for e in log if e["kind"] in REMEMBERED] == [
         "call-line",
         "time-line",
-        "greeting",
     ]
 
 

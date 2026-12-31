@@ -75,7 +75,7 @@ type Mode = Literal["call", "chat"]
 #                  went on in the background after its reply was over, and that result
 # - `lost-call`    the stub that closes a call lost to a restart, and its result
 # - `call-line`, `chat-line`  our line that says a call started, or ended
-# - `greeting`     our line that asks the gem to speak first in a call
+# - `greeting`     a speak-first note in older call logs
 # - `no-words`     our line that says the user made a sound with no words in it
 # - `time-line`    our line that gives the date and the time
 # - `worker-roster`  our note with the names and models of the gem's workers

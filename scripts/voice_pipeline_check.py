@@ -22,12 +22,12 @@ import contextlib
 import json
 import re
 import sys
+from dataclasses import replace
 
 from app.adapters.anthropic_adp import AnthropicAdapterClass
 from app.adapters.cartesia_tts_adp import CartesiaTTSSession, CartesiaTTSWord
 from app.adapters.openai_adp import OpenAIAdapterClass
 from app.adapters.parallel_adp import ParallelAdapterClass
-from app.entities import voice_ent
 from app.entities.gem_ent import DEFAULT_GEM_INSTRUCTIONS
 from app.entities.model import RoundDone, TextDelta, is_openai
 from app.entities.voice_ent import VoiceConversation, VoiceEvent
@@ -242,16 +242,12 @@ class Talk:
             search=self.search,
             gem=GEM,
             model=MODEL,
-            speaks_first=False,
+            speaks_first=speaks_first,
             clock=self.clock,
         )
-        self.c._model = self.llm.wrap(self.c._model)
-        if speaks_first:
-            # Started here, not by the conversation, so that the greeting is recorded too.
-            turn = self.c._record.turn("gem")
-            self.c._history.append({"role": "developer", "content": voice_ent._GREETING_NOTE})
-            self.c._unstarted = turn
-            self.c._producing = asyncio.create_task(self.c._respond(turn))
+        # Wrap the primary model before yielding to the conversation's first turn.
+        plan = self.c._model
+        plan.primary = replace(plan.primary, model=self.llm.wrap(plan.primary.model))
         self.events = []
         OPEN.append(self)
 
@@ -637,24 +633,21 @@ async def scenario_15(llm, par, replies):
 async def scenario_16(llm, par, replies):
     """the assistant speaks first"""
     t = Talk(llm, par, speaks_first=True)
-    greeting = await t.until("assistant.done")
+    opening = await t.until("assistant.done")
     t.clock.advance(600)
     said_first = "user.final" not in [k for k, _ in t.events]
     a = await t.ask("What is the capital of France?")
     b = await t.ask("Who won the most recent Formula One race?")
-    replies += [greeting, a, b]
-    greetings = sum(1 for r in (a, b) if re.search(r"\b(hi|hello|hey)\b", r.lower()))
+    replies += [opening, a, b]
     note(
-        "speaks first: greets, then carries on as usual",
+        "speaks first, then carries on as usual",
         said_first
-        and 0 < len(greeting.split()) <= 25
+        and opening.strip()
         and "Paris" in a
         and t.search.count >= 1
         and len(b) > 20
-        and not greetings
         and not t.errors(),
-        f"greeting {greeting!r}; then {a!r}; then {b[:80]!r}; searches {t.search.count}; "
-        f"greeted again in {greetings} later replies",
+        f"opening {opening!r}; then {a!r}; then {b[:80]!r}; searches {t.search.count}",
     )
     await t.close()
 

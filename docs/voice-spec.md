@@ -86,8 +86,9 @@ mic ─▶ speech to text ─▶ conversation ─▶ model ─▶ text to speech
   it: a message gets `chat.error`, and another `call.start` for the gem is refused. A
   reply being written when the call starts is cut, and the call opens once it is stored.
 - **Who speaks first.** (Enforced) The user, unless the call's gem speaks first or
-  `call.start` asks for `first: "assistant"`. Then the history so far is followed by a
-  note saying it is the gem's turn to speak. The gem chooses how to open the call.
+  `call.start` asks for `first: "assistant"`. Then the gem answers immediately from
+  the existing conversation, including the usual call-start and time lines. The gem
+  chooses how to open the call.
 
 ## Input path
 
@@ -361,10 +362,10 @@ it; it is never remembered. SubQ and Vercel record it in the log but cannot repl
   is stored after the gem's conversation, in order, the moment it is added: our lines,
   the user's words, the replies as heard, tool calls and results, and background
   results. A reply that can still be cut is not stored. A call in which nothing was said
-  leaves the line that opened it, and the greeting's line if the gem was to speak
-  first. All of it is stored before the call's last frame. If it cannot be, the call
-  fails with "the conversation could not be stored", and what could not be stored is
-  dropped, never stored later. Each stored item is marked `call`.
+  leaves the call-start and time lines. All of it is stored before the call's last
+  frame. If it cannot be, the call fails with "the conversation could not be stored".
+  Anything that could not be stored is dropped, never stored later. Each stored item
+  is marked `call`.
 - **The next request after a call starts with the whole of the call's last one.**
   (Enforced) Everything a call sent the model is stored, so the history only grows
   across a call too, unless the call failed because it could not be stored.
@@ -500,9 +501,8 @@ Everything in the history that neither the user nor the model wrote (all Enforce
 | --- | --- | --- | --- |
 | Call-start line | Note, after the stored conversation | Every call, as it opens (also straight after another call) | "The user has called you. From here on the conversation is spoken." |
 | Call-ended line | Note, written by chat | The first written turn after a call | "The call has ended. From here on the conversation is written." |
-| Time line | Note, right after the call-start line, before a greeting | Every call as it opens. In writing, before a message when none has been written, the last is over ten minutes old, or the date has changed in the user's zone | "It is {weekday}, {day} {month} {year}, {h:mm} {am/pm} in {time zone}." in the zone the app sent on `call.start` or `chat.send`; with none, "It is ... {h:mm} {am/pm} UTC. The user's time zone is not known." |
+| Time line | Note, right after the call-start line | Every call as it opens. In writing, before a message when none has been written, the last is over ten minutes old, or the date has changed in the user's zone | "It is {weekday}, {day} {month} {year}, {h:mm} {am/pm} in {time zone}." in the zone the app sent on `call.start` or `chat.send`; with none, "It is ... {h:mm} {am/pm} UTC. The user's time zone is not known." |
 | Worker roster | Note, at the end of the boss's history before its first request of a turn | When the boss needs a roster update, as in writing | Worker names and configured models. See [Workers](workers.md#the-model-of-a-worker) |
-| Greeting note | Note, after the stored conversation and the call-start line | The call opens with the assistant speaking first | "The call has just connected and the user has not said anything yet. It's your turn to speak." |
 | Lost stub | A call written by the server, then its result | A placeholder whose search was lost to a restart, when the call opens | "This call was lost before it finished, and its result will not arrive. Make it again if it is still needed." |
 | Cut mark | The end of a reply's text | A reply was cut part-way | "…" |
 | Expired result | In place of a stored result's output, in what is sent only | A call or a reply in writing starts cold: each tool result sent before, but some (which: [the contract](chat-contract.md#a-cold-start)) | "[Result expired: no longer kept. If you need it, call the tool again. If it was an action, it already happened: do not repeat it.]" |

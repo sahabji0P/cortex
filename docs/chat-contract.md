@@ -652,7 +652,7 @@ and the line that marks where the conversation ends, sent last (see
 | --- | --- |
 | `item` | The thing remembered, exactly as a model is sent it: `{"role": "user" \| "assistant" \| "developer", "content": text}`, `{"type": "function_call", "call_id", "name", "arguments"}` or `{"type": "function_call_output", "call_id", "output"}` |
 | `mode` | `call` or `chat`: whether it was added in a call or in writing |
-| `source` | Who wrote it: `user`, `boss` (for a worker, a task its gem sent it, see [Workers](#workers)), `gem` (its text, or a tool call it made), `tool` (a tool's result), `placeholder` (the result we gave a call that went on in the background), `background-result` (the stub call we wrote to carry the result of a call that went on in the background, and that result), `lost-call` (the same, for a call lost to a restart), or which line of ours it is: `call-line` (a call started), `chat-line` (the conversation is written again), `greeting` (the gem is asked to speak first), `no-words` (the user made a sound with no words), `time-line` (the date and the time, see [The time](#the-time)), `worker-roster` (the boss’s worker roster, see [Workers](workers.md#the-model-of-a-worker)), or `event` (an event the gem was told, see [An event](#an-event)) |
+| `source` | Who wrote it: `user`, `boss` (for a worker, a task its gem sent it, see [Workers](#workers)), `gem` (its text, or a tool call it made), `tool` (a tool's result), `placeholder` (the result we gave a call that went on in the background), `background-result` (the stub call we wrote to carry the result of a call that went on in the background, and that result), `lost-call` (the same, for a call lost to a restart), or which line of ours it is: `call-line` (a call started), `chat-line` (the conversation is written again), `greeting` (a note from older calls where the gem spoke first), `no-words` (the user made a sound with no words), `time-line` (the date and the time, see [The time](#the-time)), `worker-roster` (the boss’s worker roster, see [Workers](workers.md#the-model-of-a-worker)), or `event` (an event the gem was told, see [An event](#an-event)) |
 | `shown` | On a tool call of the gem's: what its `chat.tool` or `call.tool.call` frame said. On an `event.received`: what came in, as its `chat.event` says it. Left out when it said nothing |
 | `mark` | On a tool's result only: `placeholder`, or `cancelled` (the answer of a `cancel_tool_call` that stopped a call). Left out otherwise |
 | `delivers` | On a stub call of ours and its result: the `call_id` of the call whose result they carry. On an `event.received`: the `seq` of the `event.came` it tells, a number. Left out otherwise |
@@ -660,7 +660,7 @@ and the line that marks where the conversation ends, sent last (see
 | `kind` | Its `item` | Its `turn` |
 | --- | --- | --- |
 | `user.said` | What the user said or wrote, as one `user` message. Added the moment it is said or sent. For a worker, a task from its gem, the same way, with `source` `boss` | The turn it opened |
-| `note.written` | A line of ours, as a `developer` message. Added the moment it is written | `call-line`, `chat-line`, `time-line` and `worker-roster`: none. `greeting` and `no-words`: the turn they ask a reply of |
+| `note.written` | A line of ours, as a `developer` message. Added the moment it is written | `call-line`, `chat-line`, `time-line` and `worker-roster`: none. `no-words` and, in older logs, `greeting`: the turn they belong to |
 | `gem.said` | The gem's own text, as an `assistant` message: what was delivered of it, as heard in a call or as sent in writing, ending in "…" if it was cut. Text said before a tool call is added, whole, when it is sent back to the model with the result; the rest when the reply is settled | The turn of the reply |
 | `tool.called` | A tool call: the gem's own, or a stub of ours | The gem's own: the turn of the reply. A stub: see [The life of a tool call](#the-life-of-a-tool-call) |
 | `tool.result` | A call's result, as the gem was given it: the result itself, the placeholder of a call that went on in the background, or what a stub carries | As its call |
@@ -925,7 +925,7 @@ cannot be read (anything that is not an IANA name this backend knows), it is in 
 says so: `It is Friday, 20 November 2026, 2:16 pm UTC. The user's time zone is not
 known.` A zone that cannot be read never refuses a frame. One is written:
 
-- in a call, as it opens, straight after the call's opening line, before a greeting;
+- in a call, as it opens, straight after the call's opening line, before the gem speaks;
 - in writing, before a message, when none has been written yet, the last is more than
   ten minutes old, or the date has changed since in the user's zone. A line a
   compaction summed up does not count: the last is the last one still sent whole. It is the last thing

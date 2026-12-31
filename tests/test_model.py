@@ -1100,14 +1100,17 @@ def test_a_history_that_opens_with_a_note_still_starts_with_the_user_side() -> N
     # A conversation in which the assistant speaks first opens with a note of ours.
     messages = to_messages(
         [
-            {"role": "developer", "content": "Greet the user."},
+            {
+                "role": "developer",
+                "content": "The user has called you. From here on the conversation is spoken.",
+            },
             {"role": "assistant", "content": "Hi, how can I help?"},
             {"role": "user", "content": "capital of France?"},
         ]
     )
 
     assert [message["role"] for message in messages] == ["user", "assistant", "user"]
-    assert messages[0]["content"] == [{"type": "text", "text": "<note>Greet the user.</note>"}]
+    assert messages[0]["content"] == [_CALL_STARTED]
 
 
 # ---- the OpenAI side, through the real SDK
